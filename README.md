@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-informational.svg)](Cargo.toml)
+[![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational.svg)](Cargo.toml)
 [![Tests: 72 passing](https://img.shields.io/badge/tests-72%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 

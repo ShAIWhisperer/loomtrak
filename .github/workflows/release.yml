@@ -334,8 +334,8 @@ jobs:
           cat > notes.md <<EOF
           # LoomTrak ${TAG}
 
-          First public release of **LoomTrak**, a dual-engine retro tracker for
-          FastTracker II XM and ProTracker MOD modules, written in Rust.
+          **LoomTrak ${TAG}** — a dual-engine retro tracker for FastTracker II XM
+          and ProTracker MOD modules, written in Rust.
 
           ## Downloads
 
@@ -350,6 +350,13 @@ jobs:
           - **Windows (x64 installer):** run \`LoomTrak-*-windows-x64-setup.exe\`.
           - **Windows (portable .zip):** extract and run \`loomtrak.exe\`.
           - \`SHA256SUMS.txt\` contains checksums for every asset.
+
+          ## What's new
+
+          - F3/F4 piano-key preview works and applies volume/panning envelopes and auto-vibrato
+          - Instrument-editor envelope shortcuts moved to Shift+V/P/E/S/L (plain S/V/E play notes)
+          - Debian package now shows the menu icon reliably on Linux Mint/Cinnamon and refreshes icon caches
+          - Added Linux AppImage, Arch `.pkg.tar.zst`, macOS universal `.dmg`/`.zip`, and Windows installer/zip builds
 
           ## Highlights
 
