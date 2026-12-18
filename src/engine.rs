@@ -310,6 +310,18 @@ struct PreviewState {
     sample_idx: usize,
     pos: f64,
     step: f64,
+    base_period: i32,
+    tick_frames: f64,
+    env_acc: f64,
+    env_vol: f32,
+    env_pan: f32,
+    vol_env_tick: i32,
+    vol_env_pos: usize,
+    pan_env_tick: i32,
+    pan_env_pos: usize,
+    auto_vib_pos: u8,
+    auto_vib_amp: u16,
+    auto_vib_sweep: u16,
     volume: f32,
     pan: f32,
 }
@@ -1738,11 +1750,34 @@ impl Engine {
         }
         let period = note_period(self.module.linear(), actual, smp.finetune);
         let step = period_to_step(period, self.module.linear(), self.mix_rate);
+        let tick_frames = self.mix_rate as f64 * 2.5 / self.bpm.max(1) as f64;
+        let depth = ins.vibrato.depth as u16;
+        let (auto_vib_amp, auto_vib_sweep) = if depth > 0 {
+            if ins.vibrato.sweep > 0 {
+                (0, (depth << 8) / ins.vibrato.sweep as u16)
+            } else {
+                (depth << 8, 0)
+            }
+        } else {
+            (0, 0)
+        };
         self.preview = Some(PreviewState {
             instrument,
             sample_idx,
             pos: 0.0,
             step,
+            base_period: period,
+            tick_frames,
+            env_acc: tick_frames,
+            env_vol: 1.0,
+            env_pan: 128.0,
+            vol_env_tick: -1,
+            vol_env_pos: 0,
+            pan_env_tick: -1,
+            pan_env_pos: 0,
+            auto_vib_pos: 0,
+            auto_vib_amp,
+            auto_vib_sweep,
             volume: 0.62,
             pan: 128.0,
         });
@@ -1832,6 +1867,8 @@ impl Engine {
 
     fn mix_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
         let Some(mut pv) = self.preview else { return };
+        let linear = self.module.linear();
+        let mix_rate = self.mix_rate;
         let Some(ins) = self
             .module
             .instruments
@@ -1853,11 +1890,73 @@ impl Engine {
             self.preview = None;
             return;
         }
+        // Advance instrument envelopes and auto-vibrato at tracker tick rate.
+        pv.env_acc += 1.0;
+        if pv.tick_frames > 0.0 && pv.env_acc >= pv.tick_frames {
+            pv.env_acc -= pv.tick_frames;
+            if ins.vol_env.enabled() {
+                let mut st = EnvEval {
+                    tick: pv.vol_env_tick,
+                    pos: pv.vol_env_pos,
+                };
+                let val = eval_envelope(&ins.vol_env, &mut st, false);
+                pv.vol_env_tick = st.tick;
+                pv.vol_env_pos = st.pos;
+                pv.env_vol = val as f32 / 64.0;
+            } else {
+                pv.env_vol = 1.0;
+            }
+            if ins.pan_env.enabled() {
+                let mut st = EnvEval {
+                    tick: pv.pan_env_tick,
+                    pos: pv.pan_env_pos,
+                };
+                let val = eval_envelope(&ins.pan_env, &mut st, false);
+                pv.pan_env_tick = st.tick;
+                pv.pan_env_pos = st.pos;
+                let pan_mul = (pv.pan - 128.0).abs() + 128.0;
+                pv.env_pan = (pv.pan + (val as f32 - 32.0) * pan_mul / 32.0).clamp(0.0, 255.0);
+            } else {
+                pv.env_pan = pv.pan;
+            }
+            let depth = ins.vibrato.depth as u16;
+            if depth > 0 {
+                if pv.auto_vib_sweep > 0 {
+                    let next = pv.auto_vib_amp.saturating_add(pv.auto_vib_sweep);
+                    if next > (depth << 8) {
+                        pv.auto_vib_amp = depth << 8;
+                        pv.auto_vib_sweep = 0;
+                    } else {
+                        pv.auto_vib_amp = next;
+                    }
+                }
+                pv.auto_vib_pos = pv.auto_vib_pos.wrapping_add(ins.vibrato.rate);
+                let pos = pv.auto_vib_pos as usize;
+                let val: i32 = match ins.vibrato.kind & 3 {
+                    1 => {
+                        if pv.auto_vib_pos > 127 {
+                            64
+                        } else {
+                            -64
+                        }
+                    }
+                    2 => ((((pv.auto_vib_pos >> 1) as i32) + 64) & 127) - 64,
+                    3 => ((-((pv.auto_vib_pos >> 1) as i32) + 64) & 127) - 64,
+                    _ => auto_vib_sine()[pos] as i32,
+                };
+                let delta = (val * pv.auto_vib_amp as i32) >> 14;
+                let period = (pv.base_period + delta).clamp(1, 31999);
+                pv.step = period_to_step(period, linear, mix_rate);
+            } else {
+                pv.step = period_to_step(pv.base_period, linear, mix_rate);
+            }
+        }
         let v = read_sample_cubic(smp, pv.pos).clamp(-4.0, 4.0);
-        let pan = (pv.pan / 255.0).clamp(0.0, 1.0);
+        let pan = (pv.env_pan / 255.0).clamp(0.0, 1.0);
         let ang = pan * FRAC_PI_2;
-        *out_l += v * pv.volume * ang.cos();
-        *out_r += v * pv.volume * ang.sin();
+        let gain = pv.volume * pv.env_vol.clamp(0.0, 1.0);
+        *out_l += v * gain * ang.cos();
+        *out_r += v * gain * ang.sin();
         pv.pos += pv.step;
         self.preview = Some(pv);
     }
@@ -2094,6 +2193,69 @@ mod tests {
         let rel: Vec<i32> = (0..7).map(|_| eval_envelope(&env, &mut st, true)).collect();
         // After key-off it moves through the loop.
         assert!(rel.iter().any(|&v| v > 32));
+    }
+
+    #[test]
+    fn preview_applies_volume_and_pan_envelopes() {
+        let mut m = Module::new(2);
+        m.instruments[0] = Instrument {
+            name: "S".into(),
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                name: "dc".into(),
+                data: vec![0.5; 64],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 64,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        let rms = |buf: &[f32]| -> f32 {
+            (buf.iter().map(|x| x * x).sum::<f32>() / buf.len() as f32).sqrt()
+        };
+        let mut e = Engine::new(m.clone(), 44100);
+        e.preview_note_on(1, 49);
+        let mut flat = vec![0.0f32; 2 * 10000];
+        e.render(&mut flat);
+        let flat_rms = rms(&flat);
+        assert!(flat_rms > 0.01);
+
+        // A volume envelope that drops to zero after one tick must reduce preview output.
+        m.instruments[0].vol_env = Envelope {
+            points: vec![(0, 64), (1, 0)],
+            flags: 0x01,
+            ..Envelope::default()
+        };
+        let mut e = Engine::new(m.clone(), 44100);
+        e.preview_note_on(1, 49);
+        let mut shaped = vec![0.0f32; 2 * 10000];
+        e.render(&mut shaped);
+        assert!(
+            rms(&shaped) < flat_rms * 0.45,
+            "volume envelope should shape preview: flat={flat_rms} shaped={}",
+            rms(&shaped)
+        );
+
+        // A hard-right panning envelope must push preview output to the right channel.
+        m.instruments[0].vol_env = Envelope::default();
+        m.instruments[0].pan_env = Envelope {
+            points: vec![(0, 64), (63, 64)],
+            flags: 0x01,
+            ..Envelope::default()
+        };
+        let mut e = Engine::new(m, 44100);
+        e.preview_note_on(1, 49);
+        let mut panned = vec![0.0f32; 2 * 2000];
+        e.render(&mut panned);
+        let left: f32 = panned.iter().step_by(2).map(|v| v.abs()).sum();
+        let right: f32 = panned.iter().skip(1).step_by(2).map(|v| v.abs()).sum();
+        assert!(
+            right > left * 4.0,
+            "panning envelope should shift preview right: L={left} R={right}"
+        );
     }
 
     #[test]

@@ -212,8 +212,9 @@ snapshot.
   `<` / `>` buttons change instrument. `Rename` sets the instrument name.
 - **Preview:** with no numeric field active, play the piano keys
   (`Z S X D C V G B H N J M` / `Q 2 W 3 E R 5 T 6 Y 7 U`, octave with `[`/`]`)
-  to audition the selected instrument. In `F4` the keys preview the selected
-  sample directly.
+  to audition the selected instrument. Volume/panning envelopes and
+  auto-vibrato apply to the preview; fade-out runs after key-off during
+  playback. In `F4` the keys preview the selected sample directly.
 - **Envelopes:** `VOL` / `PAN` select the envelope; click the graph to add a
   point (envelope switches on), drag points to move them, `Delete` removes the
   selected point (two points minimum). `ON`, `SUS`, `LOOP` toggle flags.

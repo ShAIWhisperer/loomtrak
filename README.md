@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-informational.svg)](Cargo.toml)
-[![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-brightgreen.svg)](#testing)
+[![Tests: 72 passing](https://img.shields.io/badge/tests-72%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -204,7 +204,7 @@ Song Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 71 tests: 45 unit + 26 UI integration
+cargo test                     # 72 tests: 46 unit + 26 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -341,7 +341,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 71 tests: 45 library unit tests + 26 UI integration tests
+cargo test          # 72 tests: 46 library unit tests + 26 UI integration tests
 cargo test --release
 cargo build --release
 ```

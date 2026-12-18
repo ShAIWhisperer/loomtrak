@@ -254,6 +254,8 @@ FX Assist edits the effect column; volume-column shortcuts (`V`, `D/U`, `F/G`,
 - Piano keys (`Z S X D C V G B H N J M` and `Q 2 W 3 E R 5 T 6 Y 7 U`, with
   `[`/`]` changing octave) preview the selected instrument using the current
   sample map. Hold a key to sustain a looped sample; releasing stops it.
+  Volume/panning envelopes and auto-vibrato are applied to previews; fade-out
+  runs when a note is keyed off (`OFF`/`1`/`Kxx`) during pattern/song playback.
 - `Tab` switches between volume and panning envelopes. The `VOL`/`PAN` buttons
   select the active envelope; `ON`, `SUS`, `LOOP` toggle flags. Keyboard
   shortcuts when no field is selected: `Shift+V`/`Shift+P` select envelope,
@@ -499,7 +501,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (71 tests)
+cargo test                 # library unit tests + UI integration tests (72 tests)
 cargo build --release
 ```
 
