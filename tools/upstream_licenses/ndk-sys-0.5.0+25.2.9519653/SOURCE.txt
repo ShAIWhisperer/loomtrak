@@ -1,0 +1,3 @@
+Repository: https://github.com/rust-mobile/ndk
+Commit: f414cabc12211ebcba4edb3da90950967d4a1933
+Source files: LICENSE-APACHE, LICENSE-MIT

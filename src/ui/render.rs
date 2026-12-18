@@ -1,0 +1,4761 @@
+//! Screen rendering for the tracker UI, written into a 960x540 logical framebuffer.
+
+use crate::engine::{Engine, PlayMode, SCOPE_LEN};
+use crate::model::*;
+
+use super::app::*;
+use super::fb::*;
+use super::fx_assist;
+use super::input::FILE_VISIBLE_ROWS;
+use super::layout::*;
+use super::tutorial;
+
+pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
+    let mut f = Frame::new();
+    let mut spots: Vec<Hotspot> = Vec::new();
+    draw_top_bar(&mut f, app, eng, &mut spots);
+    draw_deck(&mut f, app, eng, &mut spots);
+    draw_tabs(&mut f, app, eng, &mut spots);
+    match app.screen {
+        Screen::Pattern => draw_pattern(&mut f, app, eng),
+        Screen::Instrument => {
+            draw_instrument(&mut f, app, eng, &mut spots);
+            draw_instrument_bottom(&mut f, app, eng);
+        }
+        Screen::Sample => {
+            draw_sample(&mut f, app, eng, &mut spots);
+            draw_sample_stats(&mut f, app, eng);
+        }
+        Screen::Orders => draw_orders(&mut f, app, eng, &mut spots),
+        Screen::Arranger => draw_arranger(&mut f, app, eng, &mut spots),
+        Screen::Jam => draw_jam(&mut f, app, eng, &mut spots),
+        Screen::Help => draw_help(&mut f),
+        Screen::Tutorial => draw_tutorial(&mut f, app, &mut spots),
+    }
+    draw_sidebar(&mut f, app, eng, &mut spots);
+    draw_status(&mut f, app, eng);
+    if let Some(dialog) = &app.dialog {
+        spots.clear();
+        draw_modal(&mut f, app, eng, dialog, &mut spots);
+    }
+    (f, spots)
+}
+
+fn hex(v: u32, digits: usize) -> String {
+    format!("{:0width$X}", v, width = digits)
+}
+
+fn spot(spots: &mut Vec<Hotspot>, x: i32, y: i32, w: i32, h: i32, action: Action) {
+    spots.push(Hotspot { x, y, w, h, action });
+}
+
+fn draw_parts_owned(f: &mut Frame, x: i32, y: i32, parts: &[(String, u32)]) -> i32 {
+    let mut cx = x;
+    for (s, c) in parts {
+        cx = f.text(cx, y, s, *c);
+    }
+    cx
+}
+
+// ---------------------------------------------------------------------------
+// Top bar, deck, tabs, status
+// ---------------------------------------------------------------------------
+
+fn draw_top_bar(f: &mut Frame, _app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    f.fill(0, 0, SCREEN_W as i32, TOP_H, PANEL_HEAD);
+    f.hline(0, TOP_H - 1, SCREEN_W as i32, BLACK);
+    f.text(6, 4, "Loom", LCYAN);
+    f.text(6 + 4 * 8, 4, "Trak", YELLOW);
+    // Engine badge (XM linear vs ProTracker/Amiga periods). Click to toggle.
+    let badge = if eng.module.linear() {
+        "XM-LIN"
+    } else {
+        "PT-AMI"
+    };
+    let badge_bg = if eng.module.linear() {
+        0x000066
+    } else {
+        0x223300
+    };
+    f.fill(78, 2, 56, 12, badge_bg);
+    f.rect(
+        78,
+        2,
+        56,
+        12,
+        if eng.module.linear() { LCYAN } else { LGREEN },
+    );
+    f.text(
+        86,
+        4,
+        badge,
+        if eng.module.linear() { LCYAN } else { LGREEN },
+    );
+    spots.push(Hotspot {
+        x: 78,
+        y: 2,
+        w: 56,
+        h: 12,
+        action: Action::ToggleLinear,
+    });
+
+    let module = &eng.module;
+    let mut name = if !module.name.is_empty() {
+        module.name.clone()
+    } else if let Some(p) = &module.path {
+        p.file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "untitled".into())
+    } else {
+        "untitled".to_string()
+    };
+    name = take_chars(&name, 28);
+    f.text(144, 4, &name, LCYAN);
+    if module.modified {
+        f.text(144 + name.chars().count() as i32 * 8, 4, "*", YELLOW);
+    }
+    spot(spots, 144, 0, 238, TOP_H, Action::SongInfo);
+
+    let song_active = eng.playing && eng.mode == PlayMode::Song && !eng.paused;
+    let pat_active = eng.playing && eng.mode == PlayMode::Pattern && !eng.paused;
+    f.button(392, 2, 60, 12, "PLAY", LGRAY, 0x000066, song_active);
+    spot(spots, 392, 2, 60, 12, Action::PlaySong);
+    f.button(456, 2, 48, 12, "PTN", LGRAY, 0x000066, pat_active);
+    spot(spots, 456, 2, 48, 12, Action::PlayPattern);
+    f.button(508, 2, 58, 12, "STOP", LGRAY, 0x000066, false);
+    spot(spots, 508, 2, 58, 12, Action::Stop);
+    let paused = eng.playing && eng.paused;
+    f.button(
+        570,
+        2,
+        56,
+        12,
+        if paused { "RESUME" } else { "PAUSE" },
+        LGRAY,
+        0x000066,
+        paused,
+    );
+    spot(spots, 570, 2, 56, 12, Action::PauseResume);
+    let (state, col) = if eng.playing {
+        if eng.paused {
+            ("PAUSED", YELLOW)
+        } else {
+            match eng.mode {
+                PlayMode::Song => ("SONG", YELLOW),
+                PlayMode::Pattern => ("PTN", YELLOW),
+                PlayMode::Jam => ("JAM", LCYAN),
+            }
+        }
+    } else {
+        ("STOPPED", LGRAY)
+    };
+    f.text(634, 4, state, col);
+    f.text(696, 4, "DUAL-ENGINE TRACKER", 0x5577AA);
+    f.text(878, 4, "F1 HELP", 0x446688);
+}
+
+fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let ins_num = app.current_instrument_number();
+    let ins = &module.instruments[(ins_num - 1) as usize];
+
+    // ---- Panel A: instrument -------------------------------------------
+    f.panel(0, DECK_Y, 224, DECK_H, "INSTRUMENT", YELLOW);
+    let y = DECK_Y + 12;
+    f.text(6, y, "INS", DGRAY);
+    f.button(30, y - 2, 14, 12, "<", WHITE, 0x000066, false);
+    spot(spots, 30, y - 2, 14, 12, Action::InstrPrev);
+    f.fill(46, y - 2, 24, 12, BLACK);
+    f.rect(46, y - 2, 24, 12, PANEL_LINE_DIM);
+    f.text(50, y, &hex(ins_num as u32, 2), YELLOW);
+    f.button(72, y - 2, 14, 12, ">", WHITE, 0x000066, false);
+    spot(spots, 72, y - 2, 14, 12, Action::InstrNext);
+    let iname = if ins.name.is_empty() {
+        "(unnamed)"
+    } else {
+        &ins.name
+    };
+    f.text_lim(
+        92,
+        y,
+        iname,
+        if ins.name.is_empty() { DGRAY } else { WHITE },
+        16,
+    );
+
+    let y2 = y + 12;
+    f.text(6, y2, "SMP", DGRAY);
+    let nsmp = ins.samples.len();
+    f.button(
+        30,
+        y2 - 2,
+        14,
+        12,
+        "<",
+        if nsmp > 0 { WHITE } else { DGRAY },
+        0x000066,
+        false,
+    );
+    spot(spots, 30, y2 - 2, 14, 12, Action::SamplePrev);
+    f.fill(46, y2 - 2, 24, 12, BLACK);
+    f.rect(46, y2 - 2, 24, 12, PANEL_LINE_DIM);
+    f.text(
+        48,
+        y2,
+        &format!(
+            "{}/{}",
+            if nsmp == 0 {
+                0
+            } else {
+                app.selected_sample + 1
+            },
+            nsmp
+        ),
+        if nsmp > 0 { YELLOW } else { DGRAY },
+    );
+    f.button(
+        72,
+        y2 - 2,
+        14,
+        12,
+        ">",
+        if nsmp > 0 { WHITE } else { DGRAY },
+        0x000066,
+        false,
+    );
+    spot(spots, 72, y2 - 2, 14, 12, Action::SampleNext);
+    let sname = ins
+        .samples
+        .get(app.selected_sample)
+        .map(|s| s.name.as_str())
+        .unwrap_or("(no sample)");
+    f.text_lim(
+        92,
+        y2,
+        if sname.is_empty() { "(unnamed)" } else { sname },
+        if nsmp > 0 { LCYAN } else { DGRAY },
+        16,
+    );
+
+    let smp = ins.samples.get(app.selected_sample);
+    let y3 = y + 24;
+    if let Some(s) = smp {
+        let parts: [(String, u32); 4] = [
+            (format!("VOL {}", hex(s.volume as u32, 2)), LGRAY),
+            (format!(" FIN {}", hex(s.finetune as u8 as u32, 2)), LGRAY),
+            (format!(" PAN {}", hex(s.panning as u32, 2)), LGRAY),
+            (format!(" REL {}", hex(s.rel_note as u8 as u32, 2)), LGRAY),
+        ];
+        draw_parts_owned(f, 6, y3, &parts);
+        let loop_txt = match s.loop_type {
+            LoopType::None => "OFF".to_string(),
+            LoopType::Forward => format!("F{:04X}+{:04X}", s.loop_start, s.loop_length),
+            LoopType::PingPong => format!("P{:04X}+{:04X}", s.loop_start, s.loop_length),
+        };
+        let line4 = format!("LEN {:5}  LOOP {}", s.data.len(), loop_txt);
+        f.text_lim(6, y3 + 10, &line4, LGRAY, 27);
+    } else {
+        f.text(6, y3, "No sample in this instrument", DGRAY);
+    }
+
+    // Mini envelope graph + waveform preview.
+    let gy = 74;
+    let gh = 48;
+    let gx1 = 6;
+    let gw = 104;
+    let gx2 = 114;
+    for (gx, _) in [(gx1, 0), (gx2, 1)] {
+        f.fill(gx, gy, gw, gh, SCOPE_BG);
+        f.rect(gx, gy, gw, gh, PANEL_LINE_DIM);
+    }
+    // Envelope preview
+    let max_tick = env_view_ticks(&ins.vol_env).max(env_view_ticks(&ins.pan_env));
+    let draw_mini_env = |f: &mut Frame, env: &Envelope, color: u32| {
+        if env.points.is_empty() {
+            return;
+        }
+        let c = if env.enabled() { color } else { DGRAY };
+        let mut prev: Option<(i32, i32)> = None;
+        for &(tx, val) in &env.points {
+            let (px, py) = env_point_px(max_tick, gx1, gy, gw, gh, tx as i32, val as i32);
+            if let Some((ox, oy)) = prev {
+                f.line(ox, oy, px, py, c);
+            }
+            f.fill(px - 1, py - 1, 3, 3, c);
+            prev = Some((px, py));
+        }
+    };
+    draw_mini_env(f, &ins.vol_env, LGREEN);
+    // Pan env needs its own coordinate closure; redo inline.
+    if !ins.pan_env.points.is_empty() {
+        let c = if ins.pan_env.enabled() { YELLOW } else { DGRAY };
+        let mut prev: Option<(i32, i32)> = None;
+        for &(tx, val) in &ins.pan_env.points {
+            let (px, py) = env_point_px(max_tick, gx1, gy, gw, gh, tx as i32, val as i32);
+            if let Some((ox, oy)) = prev {
+                f.line(ox, oy, px, py, c);
+            }
+            f.fill(px - 1, py - 1, 3, 3, c);
+            prev = Some((px, py));
+        }
+    }
+    // Waveform preview
+    if let Some(s) = smp {
+        if !s.data.is_empty() {
+            draw_waveform_view(
+                f,
+                gx2 + 2,
+                gy + 2,
+                gw - 4,
+                gh - 4,
+                &s.data,
+                None,
+                LCYAN,
+                false,
+            );
+        } else {
+            f.text_center(gx2 + gw / 2, gy + gh / 2 - 4, "NO SAMPLE", DGRAY);
+        }
+    }
+
+    // ---- Panel B: module + scope ---------------------------------------
+    f.panel(224, DECK_Y, 208, DECK_H, "MODULE", YELLOW);
+    let mname = if module.name.is_empty() {
+        "(untitled)"
+    } else {
+        &module.name
+    };
+    f.text_lim(286, DECK_Y, mname, LCYAN, 17);
+    let playing_song = eng.playing && matches!(eng.mode, PlayMode::Song | PlayMode::Jam);
+    let disp_order = if playing_song {
+        eng.song_pos
+    } else {
+        app.selected_order
+            .min(module.orders.len().saturating_sub(1))
+    };
+    let disp_pat = if eng.playing {
+        eng.pattern_index
+    } else {
+        module.pattern_for_order(disp_order)
+    };
+    let disp_rows = module.pattern_at(disp_pat).map(|p| p.rows).unwrap_or(64);
+    let disp_row = if eng.playing { eng.row } else { app.cursor_row };
+    let speed = if eng.playing {
+        eng.speed
+    } else {
+        module.speed as u32
+    };
+    let bpm = if eng.playing {
+        eng.bpm
+    } else {
+        module.bpm as u32
+    };
+    let gvol = if eng.playing { eng.global_volume } else { 64 };
+    let my = DECK_Y + 12;
+    draw_parts_owned(
+        f,
+        228,
+        my,
+        &[
+            ("ORD ".into(), DGRAY),
+            (hex(disp_order as u32, 2), YELLOW),
+            ("/".into(), DGRAY),
+            (hex(module.orders.len() as u32, 2), LGRAY),
+            ("  PAT ".into(), DGRAY),
+            (hex(disp_pat as u32, 2), YELLOW),
+        ],
+    );
+    draw_parts_owned(
+        f,
+        228,
+        my + 11,
+        &[
+            ("ROW ".into(), DGRAY),
+            (hex(disp_row as u32, 2), WHITE),
+            ("/".into(), DGRAY),
+            (hex(disp_rows as u32, 2), LGRAY),
+            (" SPD ".into(), DGRAY),
+            (hex(speed, 2), YELLOW),
+            (" BPM ".into(), DGRAY),
+            (format!("{:03}", bpm), YELLOW),
+        ],
+    );
+    draw_parts_owned(
+        f,
+        228,
+        my + 22,
+        &[
+            ("CH ".into(), DGRAY),
+            (hex(module.channels as u32, 2), WHITE),
+            (" GVOL ".into(), DGRAY),
+            (hex(gvol as u32, 2), YELLOW),
+            ("  ".into(), DGRAY),
+            (
+                if module.linear() {
+                    "LINEAR".into()
+                } else {
+                    "AMIGA".into()
+                },
+                LCYAN,
+            ),
+        ],
+    );
+    let secs = if eng.playing {
+        eng.elapsed_seconds
+    } else {
+        0.0
+    };
+    let mm = (secs / 60.0) as u32;
+    let ss = (secs % 60.0) as u32;
+    draw_parts_owned(
+        f,
+        228,
+        my + 33,
+        &[
+            ("TIME ".into(), DGRAY),
+            (format!("{:02}:{:02}", mm, ss), WHITE),
+            ("  ORD ".into(), DGRAY),
+            (
+                format!("{:02X}/{:02X}", disp_order, module.orders.len()),
+                LCYAN,
+            ),
+        ],
+    );
+    // Master scope
+    let sx = 228;
+    let sy = 72;
+    let sw = 200;
+    let sh = 46;
+    f.fill(sx, sy, sw, sh, SCOPE_BG);
+    f.rect(sx, sy, sw, sh, PANEL_LINE_DIM);
+    f.hline(sx + 1, sy + sh / 2, sw - 2, 0x14243C);
+    for k in 1..4 {
+        f.vline(sx + k * sw / 4, sy + 1, sh - 2, 0x101A2C);
+    }
+    if eng.playing {
+        let mut prev: Option<(i32, i32)> = None;
+        for i in 0..sw - 2 {
+            // Show the most recent sw-2 samples from the ring buffer.
+            let back = (sw - 3 - i) as usize;
+            let idx = (eng.scope_pos + SCOPE_LEN * 2 - back) % SCOPE_LEN;
+            let v = eng.scope[idx].clamp(-1.0, 1.0);
+            let py = sy + sh / 2 - (v * (sh as f32 / 2.0 - 2.0)) as i32;
+            let px = sx + 1 + i;
+            if let Some((ox, oy)) = prev {
+                f.line(ox, oy, px, py, LGREEN);
+            }
+            prev = Some((px, py));
+        }
+    } else {
+        f.hline(sx + 1, sy + sh / 2, sw - 2, DGRAY);
+    }
+    f.text(sx + 3, sy + 2, "SCOPE", DGRAY);
+
+    // ---- Panel C left: deck order list ---------------------------------
+    let ox = 432;
+    let ow = 104;
+    f.panel(ox, DECK_Y, ow, DECK_H, "ORDER", YELLOW);
+    let total = module.orders.len();
+    let visible = DECK_ORDER_VISIBLE;
+    let playing_order = if playing_song {
+        Some(eng.song_pos)
+    } else {
+        None
+    };
+    let mut scroll = app.deck_order_scroll.min(total.saturating_sub(visible));
+    let ensure = |s: &mut usize, idx: usize| {
+        if idx < *s {
+            *s = idx;
+        } else if idx >= *s + visible {
+            *s = idx + 1 - visible;
+        }
+    };
+    ensure(&mut scroll, app.selected_order.min(total.saturating_sub(1)));
+    if let Some(po) = playing_order {
+        if app.follow_playback {
+            ensure(&mut scroll, po);
+        }
+    }
+    for i in 0..visible {
+        let oi = scroll + i;
+        if oi >= total {
+            break;
+        }
+        let ry = DECK_ORDER_Y + i as i32 * DECK_ORDER_ROW_H;
+        let sel = oi == app.selected_order;
+        let play = playing_order == Some(oi);
+        let bg = if play {
+            PLAY_BG
+        } else if sel {
+            CURSOR_BG
+        } else {
+            PANEL_BG
+        };
+        f.fill(ox + 2, ry, ow - 12, DECK_ORDER_ROW_H, bg);
+        let pat = module.orders[oi];
+        let txt = format!("{:02X} P{:02X}", oi, pat);
+        f.text(ox + 5, ry, &txt, if play || sel { YELLOW } else { LGRAY });
+        if play {
+            f.text(ox + ow - 12, ry, "*", WHITE);
+        }
+        spot(
+            spots,
+            ox + 2,
+            ry,
+            ow - 10,
+            DECK_ORDER_ROW_H,
+            Action::OrderSelect(oi),
+        );
+    }
+    f.scrollbar_v(
+        DECK_ORDER_SCROLL_X,
+        DECK_ORDER_SCROLL_Y,
+        DECK_ORDER_SCROLL_W,
+        DECK_ORDER_SCROLL_H,
+        total,
+        visible,
+        scroll,
+    );
+
+    // ---- Panel C right: channels / VU ----------------------------------
+    let cx = 536;
+    let cw = 104;
+    let total_ch = module.channels.max(1);
+    let pages = total_ch.div_ceil(DECK_CH_VISIBLE).max(1);
+    let page = app.ch_page.min(pages - 1);
+    let first_ch = page * DECK_CH_VISIBLE;
+    let shown = (total_ch - first_ch).min(DECK_CH_VISIBLE);
+    let ch_title = if pages > 1 {
+        format!("CH {}-{}/{}", first_ch + 1, first_ch + shown, total_ch)
+    } else {
+        "CHANNELS".to_string()
+    };
+    f.panel(cx, DECK_Y, cw, DECK_H, &ch_title, YELLOW);
+    for slot in 0..shown {
+        let i = first_ch + slot;
+        let ry = DECK_CH_Y + slot as i32 * DECK_CH_ROW_H;
+        let muted = eng.is_muted_by_user(i);
+        let soloed = eng.solo.get(i).copied().unwrap_or(false);
+        if slot % 2 == 0 {
+            f.fill(cx + 2, ry, cw - 4, DECK_CH_ROW_H, 0x060C1C);
+        }
+        let num_col = if eng.mute.get(i).copied().unwrap_or(false) {
+            RED
+        } else if soloed {
+            YELLOW
+        } else {
+            LBLUE
+        };
+        f.text(cx + 4, ry, &format!("{:02}", i + 1), num_col);
+        let (ntxt, ncol) = if eng.playing && eng.channel_is_active(i) {
+            let n = eng.channel_note(i);
+            if n > 0 && n < NOTE_OFF {
+                (note_to_string(n), LGRAY)
+            } else {
+                ("...".into(), DGRAY)
+            }
+        } else {
+            ("...".into(), DGRAY)
+        };
+        f.text(cx + 20, ry, &ntxt, ncol);
+        let level = if eng.playing && !muted {
+            eng.vu_l[i].max(eng.vu_r[i])
+        } else {
+            0.0
+        };
+        f.vu_bar(cx + 48, ry + 1, cx + cw - 5, level, true);
+        spot(
+            spots,
+            cx + 2,
+            ry,
+            cw - 4,
+            DECK_CH_ROW_H,
+            Action::ChannelMute(i),
+        );
+    }
+}
+
+fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    f.fill(0, TABS_Y, MAIN_W, TABS_H, 0x000010);
+    f.hline(0, TABS_Y + TABS_H - 1, MAIN_W, PANEL_LINE_DIM);
+    let tabs: [(Screen, &str, i32); 7] = [
+        (Screen::Pattern, "F2 PATTERN", 88),
+        (Screen::Instrument, "F3 INST", 64),
+        (Screen::Sample, "F4 SAMPLE", 80),
+        (Screen::Orders, "F12 ORDERS", 88),
+        (Screen::Arranger, "MATRIX", 52),
+        (Screen::Jam, "JAM", 40),
+        (Screen::Help, "F1 HELP", 64),
+    ];
+    let mut x = 2;
+    for (scr, label, w) in tabs {
+        f.button(
+            x,
+            TABS_Y + 1,
+            w,
+            TABS_H - 2,
+            label,
+            LGRAY,
+            0x000028,
+            app.screen == scr,
+        );
+        spot(spots, x, TABS_Y + 1, w, TABS_H - 2, Action::Tab(scr));
+        x += w + 1;
+    }
+    let module = &eng.module;
+    let info = match app.screen {
+        Screen::Pattern => {
+            let pat_idx = app.current_pattern_index(module);
+            let rows = module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
+            format!(
+                "P{:02X} R{:02X} C{} O{} {}",
+                pat_idx,
+                app.cursor_row.min(rows.saturating_sub(1)),
+                app.cursor_channel + 1,
+                app.octave,
+                if app.edit_mode { "EDIT" } else { "JAZZ" }
+            )
+        }
+        Screen::Instrument => {
+            let n = module
+                .instruments
+                .get((app.selected_instrument - 1) as usize)
+                .map(|i| i.samples.len())
+                .unwrap_or(0);
+            format!(
+                "INS {:02X} S{}/{} {}",
+                app.selected_instrument,
+                if n == 0 { 0 } else { app.selected_sample + 1 },
+                n,
+                match app.env_edit {
+                    EnvKind::Vol => "VOL",
+                    EnvKind::Pan => "PAN",
+                }
+            )
+        }
+        Screen::Sample => {
+            let s = module
+                .instruments
+                .get((app.selected_instrument - 1) as usize)
+                .and_then(|i| i.samples.get(app.selected_sample));
+            let n = module
+                .instruments
+                .get((app.selected_instrument - 1) as usize)
+                .map(|i| i.samples.len())
+                .unwrap_or(0);
+            match s {
+                Some(s) => format!(
+                    "I{:02X} S{}/{} {}FR",
+                    app.selected_instrument,
+                    app.selected_sample + 1,
+                    n,
+                    s.data.len()
+                ),
+                None => format!("I{:02X} S0/{}", app.selected_instrument, n),
+            }
+        }
+        Screen::Orders => format!(
+            "SNG {:02X} ORD {:02X} PAT",
+            module.orders.len(),
+            module.patterns.len()
+        ),
+        Screen::Arranger => format!(
+            "SLOT {:02X}/{:02X} OVR {:02X}",
+            app.selected_order
+                .min(module.orders.len().saturating_sub(1)),
+            module.orders.len(),
+            module.arranger_override_count()
+        ),
+        Screen::Jam => {
+            let total = module.orders.len().max(1);
+            let pages = app.jam_page_count(total);
+            format!(
+                "JAM PG {}/{} CLIPS {}",
+                app.jam_page.min(pages - 1) + 1,
+                pages,
+                total
+            )
+        }
+        Screen::Help => format!("LoomTrak {}", env!("CARGO_PKG_VERSION")),
+        Screen::Tutorial => {
+            let total = tutorial::step_count();
+            format!(
+                "GUIDE {:02}/{:02}",
+                app.tutorial_step.min(total.saturating_sub(1)) + 1,
+                total
+            )
+        }
+    };
+    let info = take_chars(&info, 18);
+    let ix = MAIN_W - 4 - info.chars().count() as i32 * 8;
+    f.text(ix, TABS_Y + 4, &info, LGRAY);
+}
+
+fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
+    f.fill(0, STATUS_Y, SCREEN_W as i32, STATUS_H, 0x000044);
+    f.hline(0, STATUS_Y, SCREEN_W as i32, PANEL_LINE);
+    let default_hint = match app.screen {
+        Screen::Pattern => "Enter FX Assist  Space Edit  [ ] Octave  Ctrl+Z Undo  F5/F6 Play",
+        Screen::Instrument => "Click graph to add/drag points. Click fields to edit.",
+        Screen::Sample => "Drag wave=select; top lane=loop; LoopSel uses selection.",
+        Screen::Orders => "Up/Dn order  Left/Right pattern  Ins/Del add/remove",
+        Screen::Arranger => "Enter pick  Del prim  O off  Ins +slot  U new pat  Ctrl+Del -slot",
+        Screen::Jam => "Space play/stop  Enter launch  Click=queue  Shift+click=now",
+        Screen::Help => "F2-F4 editors  F12 Orders  F9 Open  F10 Save  F11 Export",
+        Screen::Tutorial => "Left/Right lessons  Enter next  Esc exit  Ctrl+T tour",
+    };
+    let (msg, msg_col) = if let Some(m) = app.status_message() {
+        (take_chars(m, 58), YELLOW)
+    } else {
+        (default_hint.to_string(), LGRAY)
+    };
+    f.text(6, STATUS_Y + 4, &msg, msg_col);
+
+    let right = match app.screen {
+        Screen::Pattern => format!(
+            "OCT{} CH{:02} INS{:02X} {}",
+            app.octave,
+            app.cursor_channel + 1,
+            app.selected_instrument,
+            if app.edit_mode { "EDIT" } else { "JAZZ" }
+        ),
+        Screen::Instrument | Screen::Sample => {
+            let n = eng
+                .module
+                .instruments
+                .get((app.selected_instrument - 1) as usize)
+                .map(|i| i.samples.len())
+                .unwrap_or(0);
+            format!(
+                "INS{:02X} SMP{}/{}",
+                app.selected_instrument,
+                if n == 0 { 0 } else { app.selected_sample + 1 },
+                n
+            )
+        }
+        Screen::Orders => format!(
+            "ORD {:02X}/{:02X}",
+            app.selected_order,
+            eng.module.orders.len()
+        ),
+        Screen::Arranger => format!(
+            "SLOT {:02X}/{:02X} CH{:02X}",
+            app.selected_order
+                .min(eng.module.orders.len().saturating_sub(1)),
+            eng.module.orders.len(),
+            app.cursor_channel + 1
+        ),
+        Screen::Jam => {
+            let total = eng.module.orders.len().max(1);
+            let pages = app.jam_page_count(total);
+            format!(
+                "JAM {:02X}/{:02X} PG {}/{}",
+                app.selected_order.min(total - 1),
+                total,
+                app.jam_page.min(pages - 1) + 1,
+                pages
+            )
+        }
+        Screen::Help => "Ctrl+T guided tour".to_string(),
+        Screen::Tutorial => {
+            let total = tutorial::step_count();
+            format!(
+                "TOUR {:02}/{:02}",
+                app.tutorial_step.min(total.saturating_sub(1)) + 1,
+                total
+            )
+        }
+    };
+    let right = take_chars(&right, 20);
+    let rx = SCREEN_W as i32 - 6 - right.chars().count() as i32 * 8;
+    f.text(rx, STATUS_Y + 4, &right, LCYAN);
+}
+
+// ---------------------------------------------------------------------------
+// Waveform / envelope drawing helpers
+// ---------------------------------------------------------------------------
+
+fn draw_waveform_view(
+    f: &mut Frame,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    data: &[f32],
+    selection: Option<(usize, usize)>,
+    color: u32,
+    highlight_selection: bool,
+) {
+    if data.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let len = data.len();
+    let cy = y + h / 2;
+    let amp = (h as f32 / 2.0 - 1.0).max(1.0);
+    let sel = selection.filter(|(a, b)| b > a && *b <= len);
+    for px in 0..w {
+        let start = (px as usize * len) / w as usize;
+        let mut end = ((px as usize + 1) * len) / w as usize;
+        if end <= start {
+            end = (start + 1).min(len);
+        }
+        if start >= len {
+            break;
+        }
+        let mut mn = f32::INFINITY;
+        let mut mx = f32::NEG_INFINITY;
+        for &v in &data[start..end.min(len)] {
+            if v < mn {
+                mn = v;
+            }
+            if v > mx {
+                mx = v;
+            }
+        }
+        if !mn.is_finite() {
+            continue;
+        }
+        let y0 = cy - (mx.clamp(-1.0, 1.0) * amp).round() as i32;
+        let y1 = cy - (mn.clamp(-1.0, 1.0) * amp).round() as i32;
+        let mut c = color;
+        if highlight_selection {
+            if let Some((a, b)) = sel {
+                if start < b && end > a {
+                    c = YELLOW;
+                }
+            }
+        }
+        let (ya, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        f.vline(x + px, ya, yb - ya + 1, c);
+    }
+}
+
+fn draw_env_curve(
+    f: &mut Frame,
+    gx: i32,
+    gy: i32,
+    gw: i32,
+    gh: i32,
+    ticks: i32,
+    env: &Envelope,
+    kind: EnvKind,
+    active: bool,
+    sel_point: Option<usize>,
+) {
+    if env.points.is_empty() {
+        return;
+    }
+    let base = match kind {
+        EnvKind::Vol => {
+            if env.enabled() {
+                LGREEN
+            } else {
+                DGRAY
+            }
+        }
+        EnvKind::Pan => {
+            if env.enabled() {
+                YELLOW
+            } else {
+                BROWN
+            }
+        }
+    };
+    let c = if active {
+        base
+    } else if env.enabled() {
+        base
+    } else {
+        DGRAY
+    };
+    // Loop bracket.
+    if env.loop_enabled()
+        && (env.loop_start as usize) < env.points.len()
+        && (env.loop_end as usize) < env.points.len()
+    {
+        let a = env.points[env.loop_start as usize];
+        let b = env.points[env.loop_end as usize];
+        let (ax, _) = env_point_px(ticks, gx, gy, gw, gh, a.0 as i32, a.1 as i32);
+        let (bx, _) = env_point_px(ticks, gx, gy, gw, gh, b.0 as i32, b.1 as i32);
+        let by = gy + gh - 4;
+        f.hline(
+            ax,
+            by,
+            (bx - ax).max(1),
+            if active { LCYAN } else { 0x226677 },
+        );
+        f.vline(ax, by - 3, 4, if active { LCYAN } else { 0x226677 });
+        f.vline(bx, by - 3, 4, if active { LCYAN } else { 0x226677 });
+    }
+    // Sustain marker.
+    if env.sustain_enabled() && (env.sustain as usize) < env.points.len() {
+        let p = env.points[env.sustain as usize];
+        let (px, _) = env_point_px(ticks, gx, gy, gw, gh, p.0 as i32, p.1 as i32);
+        f.text(px - 3, gy + 1, "S", if active { LBLUE } else { 0x336688 });
+    }
+    // Curve segments.
+    let mut prev: Option<(i32, i32)> = None;
+    for &(tx, val) in &env.points {
+        let (px, py) = env_point_px(ticks, gx, gy, gw, gh, tx as i32, val as i32);
+        if let Some((ox, oy)) = prev {
+            f.line(ox, oy, px, py, c);
+        }
+        prev = Some((px, py));
+    }
+    for (i, &(tx, val)) in env.points.iter().enumerate() {
+        let (px, py) = env_point_px(ticks, gx, gy, gw, gh, tx as i32, val as i32);
+        let is_sel = active && sel_point == Some(i);
+        f.fill(px - 2, py - 2, 5, 5, c);
+        if is_sel {
+            f.rect(px - 4, py - 4, 9, 9, WHITE);
+            f.fill(px - 1, py - 1, 3, 3, YELLOW);
+        } else {
+            f.fill(px - 1, py - 1, 3, 3, BLACK);
+        }
+    }
+}
+
+fn num_value_string(app: &App, eng: &Engine, field: NumField, digits: usize) -> String {
+    let v = app.num_field_value(eng, field);
+    if field.is_signed_decimal() {
+        format!("{}", v)
+    } else if field.is_decimal() {
+        format!("{}", v.max(0))
+    } else if field == NumField::SmpFinetune {
+        hex(v as u8 as u32, 2)
+    } else {
+        hex(v.max(0) as u32, digits)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_edit_field(
+    f: &mut Frame,
+    spots: &mut Vec<Hotspot>,
+    app: &App,
+    eng: &Engine,
+    lx: i32,
+    ly: i32,
+    label: &str,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    field: NumField,
+    digits: usize,
+) {
+    f.text(lx, ly, label, DGRAY);
+    let active = app.selected_field == Some(field);
+    let bg = if active { CURSOR_BG } else { BLACK };
+    f.fill(bx, by, bw, 10, bg);
+    f.rect(bx, by, bw, 10, if active { YELLOW } else { PANEL_LINE_DIM });
+    let max_chars = ((bw - 3) / 8).max(1) as usize;
+    let txt = if active
+        && app
+            .num_edit
+            .as_ref()
+            .map(|e| e.field == field && e.len > 0)
+            .unwrap_or(false)
+    {
+        app.num_edit.as_ref().unwrap().as_string()
+    } else {
+        num_value_string(app, eng, field, digits)
+    };
+    f.text_lim(
+        bx + 2,
+        by + 1,
+        &txt,
+        if active { YELLOW } else { WHITE },
+        max_chars,
+    );
+    let hx0 = lx.min(bx);
+    let hx1 = bx + bw;
+    spot(
+        spots,
+        hx0 - 1,
+        by - 2,
+        hx1 - hx0 + 2,
+        14,
+        Action::NumFieldSelect(field),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Pattern editor
+// ---------------------------------------------------------------------------
+
+fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine) {
+    let module = &eng.module;
+    // Header strip.
+    f.fill(0, PAT_HEADER_Y, MAIN_W, PAT_HEADER_H, 0x00002A);
+    f.hline(0, PAT_HEADER_Y + PAT_HEADER_H - 1, MAIN_W, PANEL_LINE);
+    f.text(0, PAT_HEADER_Y + 1, "ROW", LBLUE);
+    let ch_count = module.channels.min(PAT_VISIBLE_CHANNELS);
+    for slot in 0..ch_count {
+        let ch = app.scroll_channel + slot;
+        if ch >= module.channels {
+            break;
+        }
+        let x = PAT_GUTTER + slot as i32 * PAT_CELL_W;
+        let active = ch == app.cursor_channel;
+        f.text(
+            x + 4,
+            PAT_HEADER_Y + 1,
+            &format!("CH{:02}", ch + 1),
+            if active { YELLOW } else { LBLUE },
+        );
+        let header_slot = app
+            .selected_order
+            .min(module.orders.len().saturating_sub(1));
+        let lane = module.lane_ref(header_slot, ch);
+        if !matches!(lane, LaneRef::Primary) {
+            let (label, col) = match lane {
+                LaneRef::Off => ("OFF".to_string(), LRED),
+                LaneRef::Pattern(p) => (format!("P{:02X}", p), YELLOW),
+                LaneRef::Primary => (String::new(), LGRAY),
+            };
+            f.text(x + 46, PAT_HEADER_Y + 1, &label, col);
+        } else if eng.mute.get(ch).copied().unwrap_or(false) {
+            f.text(x + 52, PAT_HEADER_Y + 1, "MUTE", RED);
+        } else {
+            let level = if eng.playing {
+                eng.vu_l[ch].max(eng.vu_r[ch])
+            } else {
+                0.0
+            };
+            for j in 0..5 {
+                let on = level * 5.0 > j as f32 + 0.05;
+                let c = if on {
+                    if j >= 4 {
+                        LRED
+                    } else if j >= 3 {
+                        YELLOW
+                    } else {
+                        LGREEN
+                    }
+                } else {
+                    0x224466
+                };
+                f.text(
+                    x + 52 + j * 7,
+                    PAT_HEADER_Y + 1,
+                    if on { "█" } else { "░" },
+                    c,
+                );
+            }
+        }
+    }
+    let pat_idx = app.current_pattern_index(module);
+    let Some(pat) = module.pattern_at(pat_idx) else {
+        f.text_center(MAIN_W / 2, 240, "Empty pattern", DGRAY);
+        draw_pattern_channel_bar(f, app, module);
+        return;
+    };
+    let rows = pat.rows;
+    let playing_here = eng.playing && eng.pattern_index == pat_idx;
+    let sel_bounds = app.pattern_sel.map(|s| s.bounds());
+
+    for vis in 0..PAT_VISIBLE_ROWS {
+        let row = app.scroll_row + vis;
+        if row >= rows {
+            break;
+        }
+        let y = PAT_ROWS_Y + vis as i32 * PAT_ROW_H;
+        let is_cursor_row = row == app.cursor_row;
+        let is_play_row = playing_here && row == eng.row;
+        if is_cursor_row {
+            f.fill(0, y, MAIN_W, PAT_ROW_H, 0x001030);
+        }
+        f.fill(
+            0,
+            y,
+            PAT_GUTTER,
+            PAT_ROW_H,
+            if is_play_row { PLAY_BG } else { BLACK },
+        );
+        f.fill(
+            24,
+            y,
+            616,
+            PAT_ROW_H,
+            if is_cursor_row { 0x001030 } else { BLACK },
+        );
+        let row_col = if is_play_row {
+            YELLOW
+        } else if row == 0 || row % 16 == 0 {
+            YELLOW
+        } else if row % 4 == 0 {
+            LGRAY
+        } else {
+            DGRAY
+        };
+        f.text(0, y + 1, &format!("{:03X}", row), row_col);
+        if is_play_row {
+            f.fill(0, y, 2, PAT_ROW_H, LRED);
+        }
+
+        for slot in 0..PAT_VISIBLE_CHANNELS {
+            let ch = app.scroll_channel + slot;
+            if ch >= module.channels {
+                break;
+            }
+            let x0 = PAT_GUTTER + slot as i32 * PAT_CELL_W;
+            let cell = pat.get(row, ch, module.channels);
+            if let Some((r0, r1, c0, c1)) = sel_bounds {
+                if row >= r0 && row <= r1 && ch >= c0 && ch <= c1 {
+                    f.fill(x0 - 1, y, 82, PAT_ROW_H, 0x0D2B55);
+                }
+            }
+            let mut chars = [' '; 10];
+            let mut colors = [DGRAY; 10];
+            // Note (cols 0..3)
+            let nl = note_label(cell.note);
+            for i in 0..3 {
+                chars[i] = nl[i];
+            }
+            let ncol = if cell.note == 0 {
+                DGRAY
+            } else if cell.note == NOTE_OFF {
+                LRED
+            } else {
+                WHITE
+            };
+            for c in colors.iter_mut().take(3) {
+                *c = ncol;
+            }
+            // Instrument (cols 3..5)
+            let il = cell.instrument_label();
+            chars[3] = il[0];
+            chars[4] = il[1];
+            let icol = if cell.instrument == 0 { DGRAY } else { YELLOW };
+            colors[3] = icol;
+            colors[4] = icol;
+            // Volume (cols 5..7)
+            let vl = cell.volume_label();
+            chars[5] = vl[0];
+            chars[6] = vl[1];
+            let vcol = if cell.volume == 0 { DGRAY } else { LCYAN };
+            colors[5] = vcol;
+            colors[6] = vcol;
+            // Effect + param (cols 7..10)
+            if cell.has_effect() {
+                let el = cell.effect_label();
+                chars[7] = el[0];
+                chars[8] = el[1];
+                chars[9] = el[2];
+                colors[7] = LMAGENTA;
+                colors[8] = LGRAY;
+                colors[9] = LGRAY;
+            } else {
+                chars[7] = '.';
+                chars[8] = '.';
+                chars[9] = '.';
+                colors[7] = DGRAY;
+                colors[8] = DGRAY;
+                colors[9] = DGRAY;
+            }
+
+            let cursor_col = if row == app.cursor_row && ch == app.cursor_channel {
+                Some(match app.cursor_pos {
+                    0 => 0,
+                    1 => 3,
+                    2 => 4,
+                    3 => 5,
+                    4 => 6,
+                    5 => 7,
+                    6 => 8,
+                    _ => 9,
+                })
+            } else {
+                None
+            };
+
+            for c in 0..10 {
+                let highlighted = match cursor_col {
+                    Some(0) if app.cursor_pos == 0 => c < 3,
+                    Some(cc) => c == cc,
+                    None => false,
+                };
+                let fg = if highlighted {
+                    if chars[c] == '.' {
+                        LGRAY
+                    } else {
+                        YELLOW
+                    }
+                } else {
+                    colors[c]
+                };
+                let bg = if highlighted { Some(CURSOR_BG) } else { None };
+                f.glyph(x0 + c as i32 * 8, y + 1, chars[c], fg, bg, 1);
+            }
+        }
+    }
+
+    // Row scrollbar on the right edge; click/drag is handled by input.
+    f.scrollbar_v(
+        PATTERN_ROWS_SCROLL_X,
+        PAT_ROWS_Y,
+        PATTERN_ROWS_SCROLL_W,
+        PATTERN_ROWS_SCROLL_H,
+        rows,
+        PAT_VISIBLE_ROWS,
+        app.scroll_row,
+    );
+    draw_pattern_channel_bar(f, app, module);
+}
+
+/// Horizontal channel scrollbar under the pattern rows: `< CH 01-07/16 [thumb] >`.
+/// Clicking the arrows steps one channel, clicking the track jumps, and the
+/// thumb can be dragged.
+fn draw_pattern_channel_bar(f: &mut Frame, app: &App, module: &Module) {
+    let y = PAT_SCROLL_Y;
+    f.fill(0, y, MAIN_W, PAT_SCROLL_H, 0x000014);
+    f.hline(0, y, MAIN_W, PANEL_LINE_DIM);
+    let total = module.channels.max(1);
+    let max_scroll = total.saturating_sub(PAT_VISIBLE_CHANNELS);
+    let enabled = max_scroll > 0;
+    let shown = PAT_VISIBLE_CHANNELS.min(total);
+    let scroll = app.scroll_channel.min(max_scroll);
+    let first = scroll + 1;
+    let last = (first + shown - 1).min(total);
+
+    if enabled {
+        f.fill(
+            PAT_CH_ARROW_L_X,
+            y + 1,
+            PAT_CH_ARROW_W,
+            PAT_SCROLL_H - 2,
+            0x000044,
+        );
+        f.fill(
+            PAT_CH_ARROW_R_X,
+            y + 1,
+            PAT_CH_ARROW_W,
+            PAT_SCROLL_H - 2,
+            0x000044,
+        );
+    }
+    let left_col = if enabled && scroll > 0 { WHITE } else { DGRAY };
+    let right_col = if enabled && scroll < max_scroll {
+        WHITE
+    } else {
+        DGRAY
+    };
+    f.text(PAT_CH_ARROW_L_X + 3, y + 1, "<", left_col);
+    f.text(PAT_CH_ARROW_R_X + 3, y + 1, ">", right_col);
+    f.text(
+        PAT_CH_LABEL_X,
+        y + 1,
+        &format!("CH {:02}-{:02}/{:02}", first, last, total),
+        if enabled { LBLUE } else { DGRAY },
+    );
+
+    let ty = y + 2;
+    let th = PAT_SCROLL_H - 4;
+    f.fill(PAT_CH_TRACK_X, ty, PAT_CH_TRACK_W, th, 0x060A14);
+    f.rect(PAT_CH_TRACK_X, ty, PAT_CH_TRACK_W, th, PANEL_LINE_DIM);
+    let (tx, tw) = pat_channel_thumb(scroll, total);
+    if enabled {
+        let col = if app.pat_ch_drag.is_some() {
+            WHITE
+        } else {
+            0x3A78C2
+        };
+        f.fill(tx, ty + 1, tw, th - 2, col);
+        if tw > 3 {
+            f.vline(tx, ty + 1, th - 2, LBLUE);
+            f.vline(tx + tw - 1, ty + 1, th - 2, 0x1A3A66);
+        }
+    } else {
+        f.fill(tx, ty + 1, tw, th - 2, 0x1A2A44);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Instrument editor
+// ---------------------------------------------------------------------------
+
+fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let ins_num = app.current_instrument_number();
+    let ins = &module.instruments[(ins_num - 1) as usize];
+
+    // Left panel.
+    f.fill(2, 145, 318, 236, PANEL_BG);
+    f.rect(2, 145, 318, 236, PANEL_LINE);
+    f.text(8, 150, &format!("INSTRUMENT {:02X}/80", ins_num), YELLOW);
+    f.button(250, 148, 64, 12, "Rename", LGRAY, 0x000066, false);
+    spot(spots, 250, 148, 64, 12, Action::RenameInstrument);
+    let iname = if ins.name.is_empty() {
+        "(unnamed)"
+    } else {
+        &ins.name
+    };
+    f.text_lim(
+        146,
+        150,
+        iname,
+        if ins.name.is_empty() { DGRAY } else { WHITE },
+        12,
+    );
+
+    // Envelope selector / flags.
+    let (env_flags, env_pts_len) = {
+        let env = app.active_env(ins);
+        (env.flags, env.points.len())
+    };
+    let by = 163;
+    f.button(
+        8,
+        by,
+        40,
+        14,
+        "VOL",
+        WHITE,
+        0x000066,
+        app.env_edit == EnvKind::Vol,
+    );
+    spot(spots, 8, by, 40, 14, Action::EnvSelect(EnvKind::Vol));
+    f.button(
+        50,
+        by,
+        40,
+        14,
+        "PAN",
+        WHITE,
+        0x000066,
+        app.env_edit == EnvKind::Pan,
+    );
+    spot(spots, 50, by, 40, 14, Action::EnvSelect(EnvKind::Pan));
+    f.button(96, by, 40, 14, "ON", LGRAY, 0x000066, env_flags & 1 != 0);
+    spot(
+        spots,
+        96,
+        by,
+        40,
+        14,
+        Action::EnvToggle(app.env_edit, EnvelopeFlag::On as u8),
+    );
+    f.button(138, by, 44, 14, "SUS", LGRAY, 0x000066, env_flags & 2 != 0);
+    spot(
+        spots,
+        138,
+        by,
+        44,
+        14,
+        Action::EnvToggle(app.env_edit, EnvelopeFlag::Sustain as u8),
+    );
+    f.button(184, by, 48, 14, "LOOP", LGRAY, 0x000066, env_flags & 4 != 0);
+    spot(
+        spots,
+        184,
+        by,
+        48,
+        14,
+        Action::EnvToggle(app.env_edit, EnvelopeFlag::Loop as u8),
+    );
+    f.text(242, by + 3, &format!("PTS {}/12", env_pts_len), LBLUE);
+
+    // Envelope graph.
+    let gx = INS_GRAPH_X;
+    let gy = INS_GRAPH_Y;
+    let gw = INS_GRAPH_W;
+    let gh = INS_GRAPH_H;
+    let ticks = env_view_ticks(&ins.vol_env).max(env_view_ticks(&ins.pan_env));
+    f.fill(gx, gy, gw, gh, SCOPE_BG);
+    f.rect(gx, gy, gw, gh, PANEL_LINE);
+    // Grid.
+    for k in 0..=4 {
+        let tx = ticks * k / 4;
+        let (px, _) = env_point_px(ticks, gx, gy, gw, gh, tx, 0);
+        f.vline(
+            px,
+            gy + 2,
+            gh - 4,
+            if k == 0 || k == 4 { 0x223050 } else { 0x18263C },
+        );
+        let vy = 64 * k / 4;
+        let (_, py) = env_point_px(ticks, gx, gy, gw, gh, 0, vy);
+        f.hline(
+            gx + 2,
+            py,
+            gw - 4,
+            if k == 2 {
+                0x2A3A58
+            } else if k == 0 || k == 4 {
+                0x223050
+            } else {
+                0x18263C
+            },
+        );
+    }
+    match app.env_edit {
+        EnvKind::Vol => {
+            draw_env_curve(
+                f,
+                gx,
+                gy,
+                gw,
+                gh,
+                ticks,
+                &ins.pan_env,
+                EnvKind::Pan,
+                false,
+                None,
+            );
+            draw_env_curve(
+                f,
+                gx,
+                gy,
+                gw,
+                gh,
+                ticks,
+                &ins.vol_env,
+                EnvKind::Vol,
+                true,
+                app.env_point_sel,
+            );
+        }
+        EnvKind::Pan => {
+            draw_env_curve(
+                f,
+                gx,
+                gy,
+                gw,
+                gh,
+                ticks,
+                &ins.vol_env,
+                EnvKind::Vol,
+                false,
+                None,
+            );
+            draw_env_curve(
+                f,
+                gx,
+                gy,
+                gw,
+                gh,
+                ticks,
+                &ins.pan_env,
+                EnvKind::Pan,
+                true,
+                app.env_point_sel,
+            );
+        }
+    }
+    // Axis legend / empty hint.
+    if app.active_env(ins).points.is_empty() {
+        f.text_center(
+            gx + gw / 2,
+            gy + gh / 2 - 4,
+            "Click to add envelope points",
+            0x557799,
+        );
+    }
+    f.text(gx + 4, gy + gh - 10, &format!("T 0..{}", ticks), 0x446688);
+    f.text(gx + gw - 84, gy + 2, "V 0..64", 0x446688);
+
+    // Envelope parameter fields.
+    let fy = INS_FIELDS_Y;
+    let (sus_f, lps_f, lpe_f) = match app.env_edit {
+        EnvKind::Vol => (
+            NumField::VolSustain,
+            NumField::VolLoopStart,
+            NumField::VolLoopEnd,
+        ),
+        EnvKind::Pan => (
+            NumField::PanSustain,
+            NumField::PanLoopStart,
+            NumField::PanLoopEnd,
+        ),
+    };
+    draw_edit_field(f, spots, app, eng, 8, fy + 2, "SUS", 36, fy, 20, sus_f, 2);
+    draw_edit_field(f, spots, app, eng, 66, fy + 2, "LPS", 94, fy, 20, lps_f, 2);
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        124,
+        fy + 2,
+        "LPE",
+        152,
+        fy,
+        20,
+        lpe_f,
+        2,
+    );
+    f.text(184, fy + 2, &format!("PTS {:02}", env_pts_len), DGRAY);
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        236,
+        fy + 2,
+        "FADE",
+        268,
+        fy,
+        28,
+        NumField::Fadeout,
+        3,
+    );
+
+    // Vibrato row.
+    let vy = INS_VIB_Y;
+    f.text(8, vy + 2, "VIB", DGRAY);
+    let vtype = ["SINE", "SQR", "RAMP+", "RAMP-"][(ins.vibrato.kind & 3) as usize];
+    f.button(36, vy, 56, 12, vtype, LGRAY, 0x000066, false);
+    spot(spots, 36, vy, 56, 12, Action::VibTypeCycle);
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        100,
+        vy + 2,
+        "SWP",
+        128,
+        vy,
+        20,
+        NumField::VibSweep,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        154,
+        vy + 2,
+        "DEP",
+        182,
+        vy,
+        20,
+        NumField::VibDepth,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        208,
+        vy + 2,
+        "RATE",
+        240,
+        vy,
+        20,
+        NumField::VibRate,
+        2,
+    );
+
+    // Sample map.
+    f.text(8, 305, "SAMPLE MAP  (click=cycle)", LBLUE);
+    f.text(
+        212,
+        305,
+        &format!(
+            "SMP {}/{}",
+            if ins.samples.is_empty() {
+                0
+            } else {
+                app.selected_sample + 1
+            },
+            ins.samples.len()
+        ),
+        DGRAY,
+    );
+    for row in 0..INS_MAP_ROWS {
+        for col in 0..INS_MAP_COLS {
+            let note_idx = (row * 12 + col) as usize;
+            if note_idx >= 96 {
+                continue;
+            }
+            let cx = INS_MAP_X + col * INS_MAP_CW;
+            let cy = INS_MAP_Y + row * INS_MAP_CH;
+            let map = ins.sample_map[note_idx];
+            let exists = (map as usize) < ins.samples.len();
+            let selected = exists && map as usize == app.selected_sample;
+            let bg = if selected {
+                0x001848
+            } else if exists {
+                0x000C20
+            } else {
+                0x080810
+            };
+            f.fill(cx, cy, INS_MAP_CW, INS_MAP_CH, bg);
+            let txt = if ins.samples.is_empty() {
+                "..".to_string()
+            } else {
+                hex(map as u32, 2)
+            };
+            let colr = if selected {
+                YELLOW
+            } else if exists {
+                LGRAY
+            } else {
+                DGRAY
+            };
+            f.text(cx, cy, &txt, colr);
+        }
+    }
+
+    // Right panel.
+    f.fill(322, 145, 316, 236, PANEL_BG);
+    f.rect(322, 145, 316, 236, PANEL_LINE);
+    f.text(
+        328,
+        150,
+        &format!("SAMPLES ({}/16)", ins.samples.len()),
+        LBLUE,
+    );
+
+    if ins.samples.is_empty() {
+        f.text(328, 168, "No samples in this instrument yet.", DGRAY);
+        f.text(328, 180, "Use Import to load a WAV file,", DGRAY);
+        f.text(328, 192, "or New to add a blank sample.", DGRAY);
+    } else {
+        for i in 0..ins.samples.len().min(MAX_SAMPLES_PER_INSTRUMENT) {
+            let col = i / INS_LIST_ROWS;
+            let row = i % INS_LIST_ROWS;
+            let x = 326 + col as i32 * INS_LIST_COL_W;
+            let y = INS_LIST_Y + row as i32 * INS_LIST_ROW_H;
+            let s = &ins.samples[i];
+            let selected = i == app.selected_sample;
+            let bg = if selected { CURSOR_BG } else { DIM_BG };
+            f.fill(x, y, 148, 12, bg);
+            f.rect(
+                x,
+                y,
+                148,
+                12,
+                if selected { YELLOW } else { PANEL_LINE_DIM },
+            );
+            let nm = if s.name.is_empty() {
+                "(unnamed)"
+            } else {
+                s.name.as_str()
+            };
+            f.text(
+                x + 3,
+                y + 2,
+                &format!("{:02X}", i),
+                if selected { YELLOW } else { LBLUE },
+            );
+            f.text_lim(x + 24, y + 2, nm, if selected { YELLOW } else { WHITE }, 10);
+            f.text_lim(x + 108, y + 2, &format!("{}", s.data.len()), LGRAY, 5);
+            spot(spots, x, y, 148, 12, Action::SampleSelect(i));
+        }
+    }
+    // Buttons under sample list.
+    let btn_y = 278;
+    f.button(326, btn_y, 88, 14, "Import WAV", LGRAY, 0x000066, false);
+    spot(spots, 326, btn_y, 88, 14, Action::SampleImport);
+    f.button(418, btn_y, 56, 14, "New", LGRAY, 0x000066, false);
+    spot(spots, 418, btn_y, 56, 14, Action::SampleNew);
+    f.button(478, btn_y, 56, 14, "Delete", LGRAY, 0x000066, false);
+    spot(spots, 478, btn_y, 56, 14, Action::SampleDelete);
+    f.button(538, btn_y, 72, 14, "Name", LGRAY, 0x000066, false);
+    spot(spots, 538, btn_y, 72, 14, Action::RenameSample);
+
+    // Current sample properties.
+    let smp = ins.samples.get(app.selected_sample);
+    let ny = 300;
+    let nm = smp
+        .map(|s| s.name.as_str())
+        .unwrap_or("(no sample selected)");
+    f.text(328, ny, "NAME", DGRAY);
+    f.text_lim(
+        372,
+        ny,
+        if nm.is_empty() { "(unnamed)" } else { nm },
+        if smp.is_some() { LCYAN } else { DGRAY },
+        22,
+    );
+    spot(spots, 328, ny - 2, 280, 12, Action::RenameSample);
+
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        326,
+        316,
+        "VOL",
+        352,
+        314,
+        28,
+        NumField::SmpVolume,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        386,
+        316,
+        "FIN",
+        412,
+        314,
+        20,
+        NumField::SmpFinetune,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        440,
+        316,
+        "PAN",
+        466,
+        314,
+        32,
+        NumField::SmpPanning,
+        3,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        506,
+        316,
+        "REL",
+        532,
+        314,
+        40,
+        NumField::SmpRelNote,
+        4,
+    );
+
+    let loop_label = smp.map(|s| s.loop_type.label()).unwrap_or("OFF");
+    f.text(326, 334, "LOOP", DGRAY);
+    f.button(
+        364,
+        330,
+        44,
+        14,
+        loop_label,
+        LGRAY,
+        0x000066,
+        smp.map(|s| s.loop_type != LoopType::None).unwrap_or(false),
+    );
+    spot(spots, 364, 330, 44, 14, Action::SampleLoopCycle);
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        414,
+        334,
+        "START",
+        458,
+        332,
+        48,
+        NumField::SmpLoopStart,
+        6,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        512,
+        334,
+        "LEN",
+        544,
+        332,
+        48,
+        NumField::SmpLoopLength,
+        6,
+    );
+
+    let bits = smp.map(|s| s.bits).unwrap_or(16);
+    f.text(326, 352, "BITS", DGRAY);
+    f.button(
+        364,
+        348,
+        44,
+        14,
+        &format!("{}", bits),
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, 364, 348, 44, 14, Action::SampleBitsCycle);
+    if let Some(s) = smp {
+        f.text(418, 352, &format!("FRAMES {}", s.data.len()), LGRAY);
+        let end = s.loop_start.saturating_add(s.loop_length);
+        f.text(418, 364, &format!("LOOP END {}", end), DGRAY);
+    }
+    f.text_lim(
+        326,
+        374,
+        "8/16-bit samples; loops save to XM.",
+        0x557799,
+        36,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Sample editor
+// ---------------------------------------------------------------------------
+
+fn draw_sample(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let ins_num = app.current_instrument_number();
+    let ins = &module.instruments[(ins_num - 1) as usize];
+    let n_samples = ins.samples.len();
+    let smp = ins.samples.get(app.selected_sample);
+
+    // Header row.
+    f.text(8, 148, "SAMPLE EDITOR", YELLOW);
+    f.text_lim(
+        136,
+        148,
+        &format!(
+            "INS {:02X}/80  SMP {}/{}",
+            ins_num,
+            if n_samples == 0 {
+                0
+            } else {
+                app.selected_sample + 1
+            },
+            n_samples
+        ),
+        LBLUE,
+        32,
+    );
+    let name = smp
+        .map(|s| s.name.as_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("(no sample)");
+    f.button(
+        8,
+        160,
+        160,
+        14,
+        &format!("Name: {}", take_chars(name, 13)),
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, 8, 160, 160, 14, Action::RenameSample);
+    f.button(170, 160, 20, 14, "<", LGRAY, 0x000066, false);
+    spot(spots, 170, 160, 20, 14, Action::SamplePrev);
+    f.button(192, 160, 20, 14, ">", LGRAY, 0x000066, false);
+    spot(spots, 192, 160, 20, 14, Action::SampleNext);
+    f.button(218, 160, 84, 14, "Import WAV", LGRAY, 0x000066, false);
+    spot(spots, 218, 160, 84, 14, Action::SampleImport);
+    f.button(304, 160, 52, 14, "New", LGRAY, 0x000066, false);
+    spot(spots, 304, 160, 52, 14, Action::SampleNew);
+    f.button(358, 160, 62, 14, "Delete", LGRAY, 0x000066, false);
+    spot(spots, 358, 160, 62, 14, Action::SampleDelete);
+    if let Some(s) = smp {
+        let end = s.loop_start.saturating_add(s.loop_length);
+        let info = if s.loop_type == LoopType::None {
+            format!("LEN {}  LOOP OFF", s.data.len())
+        } else {
+            format!(
+                "LEN {}  LOOP {} {}+{}",
+                s.data.len(),
+                s.loop_type.label(),
+                s.loop_start,
+                end
+            )
+        };
+        f.text_lim(428, 163, &info, LGRAY, 26);
+    } else {
+        f.text(428, 163, "No sample selected", DGRAY);
+    }
+
+    // Waveform panel.
+    let wx = WAVE_X;
+    let wy = WAVE_Y;
+    let ww = WAVE_W;
+    let wh = WAVE_H;
+    f.fill(wx, wy, ww, wh, SCOPE_BG);
+    f.rect(wx, wy, ww, wh, PANEL_LINE);
+
+    let loop_lane_y = wy;
+    let sel_lane_y = wy + WAVE_LOOP_LANE_H;
+    let body_y = WAVE_BODY_Y;
+    let body_h = WAVE_BODY_H;
+
+    // Lanes backgrounds.
+    f.fill(
+        wx + 1,
+        loop_lane_y + 1,
+        ww - 2,
+        WAVE_LOOP_LANE_H - 2,
+        0x060E22,
+    );
+    f.fill(
+        wx + 1,
+        sel_lane_y + 1,
+        ww - 2,
+        WAVE_SEL_LANE_H - 2,
+        0x070A10,
+    );
+    f.fill(wx + 1, body_y, ww - 2, body_h - 1, 0x000810);
+    f.hline(wx + 1, body_y + body_h / 2, ww - 2, 0x162840);
+    for k in 1..8 {
+        f.vline(wx + k * ww / 8, body_y, body_h - 1, 0x0E1A2A);
+    }
+
+    if let Some(s) = smp {
+        let len = s.data.len();
+        if len > 0 {
+            let sel = app.wave_sel.filter(|(a, b)| *b <= len && b > a);
+            // Loop lane.
+            if s.has_valid_loop() {
+                let x0 = sample_to_px(s.loop_start as usize, len, wx, ww);
+                let x1 = sample_to_px(s.loop_end(), len, wx, ww);
+                f.fill(
+                    x0,
+                    loop_lane_y + 1,
+                    (x1 - x0).max(1),
+                    WAVE_LOOP_LANE_H - 2,
+                    0x0B3A66,
+                );
+                f.vline(x0, loop_lane_y + 1, WAVE_LOOP_LANE_H - 2, LCYAN);
+                f.vline(x1, loop_lane_y + 1, WAVE_LOOP_LANE_H - 2, LCYAN);
+                f.fill(x0, loop_lane_y + 2, 4, 4, LCYAN);
+                f.fill(x1 - 3, loop_lane_y + 2, 4, 4, LCYAN);
+                if x1 - x0 > 72 {
+                    let label = format!(
+                        "LOOP {} {}+{}",
+                        s.loop_type.label(),
+                        s.loop_start,
+                        s.loop_length
+                    );
+                    f.text(x0 + 6, loop_lane_y + 4, &label, WHITE);
+                }
+            } else {
+                f.text(
+                    wx + 5,
+                    loop_lane_y + 4,
+                    "LOOP LANE  (drag to set loop)",
+                    0x446688,
+                );
+            }
+            // Selection lane.
+            if let Some((a, b)) = sel {
+                let x0 = sample_to_px(a, len, wx, ww);
+                let x1 = sample_to_px(b, len, wx, ww);
+                f.fill(
+                    x0,
+                    sel_lane_y + 1,
+                    (x1 - x0).max(1),
+                    WAVE_SEL_LANE_H - 2,
+                    0x0C3A22,
+                );
+                f.vline(x0, sel_lane_y + 1, WAVE_SEL_LANE_H - 2, LGREEN);
+                f.vline(x1, sel_lane_y + 1, WAVE_SEL_LANE_H - 2, LGREEN);
+                let label = format!("SEL {}..{} ({} fr)", a, b, b - a);
+                if x1 - x0 > label.chars().count() as i32 * 8 + 8 {
+                    f.text(x0 + 4, sel_lane_y + 2, &label, LGREEN);
+                } else {
+                    f.text(wx + 5, sel_lane_y + 2, &label, LGREEN);
+                }
+            } else {
+                f.text(
+                    wx + 5,
+                    sel_lane_y + 2,
+                    "SELECTION  (drag in waveform)",
+                    0x446688,
+                );
+            }
+            // Waveform body.
+            draw_waveform_view(
+                f,
+                wx + 1,
+                body_y,
+                ww - 2,
+                body_h - 1,
+                &s.data,
+                sel,
+                LCYAN,
+                true,
+            );
+            // Selection boundary lines in the body.
+            if let Some((a, b)) = sel {
+                let x0 = sample_to_px(a, len, wx, ww);
+                let x1 = sample_to_px(b, len, wx, ww);
+                f.vline(x0, body_y, body_h - 1, LGREEN);
+                f.vline(x1, body_y, body_h - 1, LGREEN);
+            }
+            // Loop boundary lines in body when loop active.
+            if s.has_valid_loop() {
+                let x0 = sample_to_px(s.loop_start as usize, len, wx, ww);
+                let x1 = sample_to_px(s.loop_end(), len, wx, ww);
+                for yy in (body_y..body_y + body_h - 1).step_by(4) {
+                    f.pixel(x0, yy, LCYAN);
+                    f.pixel(x1, yy, LCYAN);
+                }
+            }
+        } else {
+            f.text_center(wx + ww / 2, wy + wh / 2, "SAMPLE IS EMPTY", DGRAY);
+        }
+    } else {
+        f.text_center(wx + ww / 2, wy + wh / 2 - 8, "NO SAMPLE SELECTED", DGRAY);
+        f.text_center(
+            wx + ww / 2,
+            wy + wh / 2 + 6,
+            "Import a WAV or add a blank sample",
+            0x446688,
+        );
+    }
+
+    // Operation buttons row A.
+    let by = 294;
+    let buttons: [(&str, i32, i32, Action); 10] = [
+        ("Norm", 8, 48, Action::SampleNormalize),
+        ("Reverse", 60, 68, Action::SampleReverse),
+        ("Crop", 132, 44, Action::SampleCrop),
+        ("Silence", 180, 64, Action::SampleSilence),
+        ("FadeIn", 248, 56, Action::SampleFadeIn),
+        ("FadeOut", 308, 64, Action::SampleFadeOut),
+        ("Amp+", 376, 48, Action::SampleAmpUp),
+        ("Amp-", 428, 48, Action::SampleAmpDown),
+        ("LoopSel", 480, 64, Action::SampleLoopSel),
+        ("LoopOff", 548, 64, Action::SampleLoopOff),
+    ];
+    for (label, x, w, action) in buttons {
+        f.button(x, by, w, 14, label, LGRAY, 0x000066, false);
+        spot(spots, x, by, w, 14, action);
+    }
+
+    // Row B: loop / bits / clear selection.
+    let by2 = 312;
+    let loop_txt = smp.map(|s| s.loop_type.label()).unwrap_or("OFF");
+    f.button(
+        8,
+        by2,
+        96,
+        14,
+        &format!("Loop: {}", loop_txt),
+        LGRAY,
+        0x000066,
+        smp.map(|s| s.loop_type != LoopType::None).unwrap_or(false),
+    );
+    spot(spots, 8, by2, 96, 14, Action::SampleLoopCycle);
+    let bits = smp.map(|s| s.bits).unwrap_or(16);
+    f.button(
+        108,
+        by2,
+        72,
+        14,
+        &format!("Bits: {}", bits),
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, 108, by2, 72, 14, Action::SampleBitsCycle);
+    f.button(184, by2, 64, 14, "ClrSel", LGRAY, 0x000066, false);
+    spot(spots, 184, by2, 64, 14, Action::SampleClearSel);
+    if let Some(s) = smp {
+        f.text(
+            260,
+            by2 + 3,
+            &format!(
+                "{} frames  {} bit  peak {:.2}",
+                s.data.len(),
+                s.bits,
+                s.data.iter().fold(0.0f32, |a, b| a.max(b.abs()))
+            ),
+            LGRAY,
+        );
+    }
+
+    // Row C/D: sample parameter fields.
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        8,
+        334,
+        "VOL",
+        36,
+        332,
+        40,
+        NumField::SmpVolume,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        88,
+        334,
+        "FIN",
+        116,
+        332,
+        28,
+        NumField::SmpFinetune,
+        2,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        154,
+        334,
+        "PAN",
+        182,
+        332,
+        40,
+        NumField::SmpPanning,
+        3,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        232,
+        334,
+        "REL",
+        260,
+        332,
+        44,
+        NumField::SmpRelNote,
+        4,
+    );
+    if let Some(s) = smp {
+        let end = s.loop_start.saturating_add(s.loop_length);
+        f.text(318, 334, &format!("LOOP END {}", end), DGRAY);
+    }
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        8,
+        352,
+        "LOOP START",
+        92,
+        350,
+        64,
+        NumField::SmpLoopStart,
+        6,
+    );
+    draw_edit_field(
+        f,
+        spots,
+        app,
+        eng,
+        168,
+        352,
+        "LOOP LENGTH",
+        260,
+        350,
+        64,
+        NumField::SmpLoopLength,
+        6,
+    );
+
+    f.text(
+        8,
+        366,
+        "Drag in waveform to select; drag the top lane to set a loop.",
+        0x557799,
+    );
+    f.text(
+        8,
+        375,
+        "LoopSel uses the selection. Delete clears the selection.",
+        0x557799,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Orders / song settings
+// ---------------------------------------------------------------------------
+
+fn draw_orders(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let total = module.orders.len();
+    // Left list panel.
+    f.fill(4, 145, 244, 378, PANEL_BG);
+    f.rect(4, 145, 244, 378, PANEL_LINE);
+    f.text(10, 148, &format!("ORDER LIST ({:02X})", total), LBLUE);
+    let visible = ORDERS_VISIBLE;
+    let mut scroll = app.order_scroll.min(total.saturating_sub(visible));
+    let ensure = |s: &mut usize, idx: usize| {
+        if idx < *s {
+            *s = idx;
+        } else if idx >= *s + visible {
+            *s = idx + 1 - visible;
+        }
+    };
+    ensure(&mut scroll, app.selected_order.min(total.saturating_sub(1)));
+    let playing_order = if eng.playing && matches!(eng.mode, PlayMode::Song | PlayMode::Jam) {
+        Some(eng.song_pos)
+    } else {
+        None
+    };
+    if let Some(po) = playing_order {
+        if app.follow_playback {
+            ensure(&mut scroll, po);
+        }
+    }
+    for i in 0..visible {
+        let oi = scroll + i;
+        if oi >= total {
+            break;
+        }
+        let ry = ORDERS_LIST_Y + i as i32 * ORDERS_ROW_H;
+        let sel = oi == app.selected_order;
+        let play = playing_order == Some(oi);
+        let bg = if play {
+            PLAY_BG
+        } else if sel {
+            CURSOR_BG
+        } else if i % 2 == 0 {
+            0x000C1C
+        } else {
+            PANEL_BG
+        };
+        let row_w = (ORDERS_SCROLL_X - 8 - 2).max(40);
+        f.fill(8, ry, row_w, ORDERS_ROW_H, bg);
+        if play {
+            f.fill(8, ry, 2, ORDERS_ROW_H, LRED);
+        }
+        let pat_idx = module.orders[oi] as usize;
+        let (rows, events) = module
+            .pattern_at(pat_idx)
+            .map(|p| (p.rows, p.cells.iter().filter(|c| !c.is_empty()).count()))
+            .unwrap_or((0, 0));
+        let marker = if play {
+            ">"
+        } else if sel {
+            "*"
+        } else {
+            " "
+        };
+        let txt = format!(
+            "{} {:02X} PAT {:02X} {:3}r {:4}ev",
+            marker, oi, pat_idx, rows, events
+        );
+        f.text_lim(
+            11,
+            ry + 2,
+            &txt,
+            if play || sel { YELLOW } else { LGRAY },
+            ((row_w - 6) / 8) as usize,
+        );
+        spot(spots, 8, ry, row_w, ORDERS_ROW_H, Action::OrderSelect(oi));
+    }
+    f.scrollbar_v(
+        ORDERS_SCROLL_X,
+        ORDERS_SCROLL_Y,
+        ORDERS_SCROLL_W,
+        ORDERS_SCROLL_H,
+        total,
+        visible,
+        scroll,
+    );
+
+    // Right settings panel.
+    f.fill(250, 145, 386, 378, PANEL_BG);
+    f.rect(250, 145, 386, 378, PANEL_LINE);
+    f.text(258, 150, "SONG SETTINGS", YELLOW);
+
+    let mname = if module.name.is_empty() {
+        "(untitled)"
+    } else {
+        &module.name
+    };
+    f.text(258, 170, "Name", DGRAY);
+    f.text_lim(306, 170, mname, LCYAN, 24);
+    f.button(500, 166, 116, 14, "Rename Module", LGRAY, 0x000066, false);
+    spot(spots, 500, 166, 116, 14, Action::RenameModule);
+
+    // Helper for a labeled value with -/+ buttons.
+    let draw_stepper = |f: &mut Frame,
+                        spots: &mut Vec<Hotspot>,
+                        y: i32,
+                        label: &str,
+                        value: String,
+                        dec: Action,
+                        inc: Action| {
+        f.text(258, y + 2, label, LGRAY);
+        f.button(360, y, 20, 14, "-", WHITE, 0x000066, false);
+        spot(spots, 360, y, 20, 14, dec);
+        f.fill(384, y, 52, 14, BLACK);
+        f.rect(384, y, 52, 14, PANEL_LINE_DIM);
+        f.text(392, y + 2, &value, YELLOW);
+        f.button(440, y, 20, 14, "+", WHITE, 0x000066, false);
+        spot(spots, 440, y, 20, 14, inc);
+    };
+
+    draw_stepper(
+        f,
+        spots,
+        190,
+        "Channels",
+        format!("{}", module.channels),
+        Action::ChanDec,
+        Action::ChanInc,
+    );
+    draw_stepper(
+        f,
+        spots,
+        208,
+        "Speed",
+        format!("{}", module.speed),
+        Action::SpeedDec,
+        Action::SpeedInc,
+    );
+    draw_stepper(
+        f,
+        spots,
+        226,
+        "BPM",
+        format!("{}", module.bpm),
+        Action::BpmDec,
+        Action::BpmInc,
+    );
+    draw_stepper(
+        f,
+        spots,
+        244,
+        "Restart order",
+        format!("{:02X}", module.restart_pos),
+        Action::RestartDec,
+        Action::RestartInc,
+    );
+
+    f.text(258, 266, "Engine", LGRAY);
+    f.button(
+        368,
+        262,
+        112,
+        14,
+        if module.linear() {
+            "XM LINEAR"
+        } else {
+            "PT AMIGA"
+        },
+        LGRAY,
+        0x000066,
+        true,
+    );
+    spot(spots, 368, 262, 112, 14, Action::ToggleLinear);
+    f.text(494, 265, "click to switch", DGRAY);
+
+    // Order actions.
+    let ay = 286;
+    f.button(258, ay, 42, 16, "+Ord", LGRAY, 0x000066, false);
+    spot(spots, 258, ay, 42, 16, Action::OrderAdd);
+    f.button(304, ay, 42, 16, "-Ord", LGRAY, 0x000066, false);
+    spot(spots, 304, ay, 42, 16, Action::OrderRemove);
+    f.button(350, ay, 34, 16, "Up", LGRAY, 0x000066, false);
+    spot(spots, 350, ay, 34, 16, Action::OrderMoveUp);
+    f.button(388, ay, 42, 16, "Down", LGRAY, 0x000066, false);
+    spot(spots, 388, ay, 42, 16, Action::OrderMoveDown);
+    f.button(434, ay, 42, 16, "New", LGRAY, 0x000066, false);
+    spot(spots, 434, ay, 42, 16, Action::NewPattern);
+    f.button(480, ay, 66, 16, "Exp MOD", LGRAY, 0x000066, false);
+    spot(spots, 480, ay, 66, 16, Action::ExportMod);
+    f.button(550, ay, 66, 16, "Exp WAV", LGRAY, 0x000066, false);
+    spot(spots, 550, ay, 66, 16, Action::ExportWav);
+
+    let cur_order = app.selected_order.min(total.saturating_sub(1));
+    let cur_pat = module.orders.get(cur_order).copied().unwrap_or(0) as usize;
+    let cur_rows = module.pattern_at(cur_pat).map(|p| p.rows).unwrap_or(0);
+    draw_stepper(
+        f,
+        spots,
+        310,
+        "Order pattern",
+        format!("{:02X}", cur_pat),
+        Action::OrderPatternDec,
+        Action::OrderPatternInc,
+    );
+    draw_stepper(
+        f,
+        spots,
+        328,
+        "Pattern rows",
+        format!("{}", cur_rows),
+        Action::RowsDec,
+        Action::RowsInc,
+    );
+    f.text(494, 313, "step = 4 rows", DGRAY);
+    f.text(494, 331, "selected order", DGRAY);
+
+    // Transport buttons.
+    let ty = 350;
+    f.button(
+        258,
+        ty,
+        104,
+        16,
+        "Play Song F5",
+        LGRAY,
+        0x000066,
+        eng.playing && eng.mode == PlayMode::Song,
+    );
+    spot(spots, 258, ty, 104, 16, Action::PlaySong);
+    f.button(
+        366,
+        ty,
+        124,
+        16,
+        "Play Pattern F6",
+        LGRAY,
+        0x000066,
+        eng.playing && eng.mode == PlayMode::Pattern,
+    );
+    spot(spots, 366, ty, 124, 16, Action::PlayPattern);
+    f.button(494, ty, 124, 16, "From Cursor F7", LGRAY, 0x000066, false);
+    spot(spots, 494, ty, 124, 16, Action::PlayFromCursor);
+
+    f.text_lim(
+        258,
+        372,
+        &format!(
+            "Selected order {:02X} -> pattern {:02X}, {} rows",
+            cur_order, cur_pat, cur_rows
+        ),
+        0x557799,
+        44,
+    );
+
+    f.hline(258, 388, 370, PANEL_LINE_DIM);
+    f.text(258, 396, "ENGINE & EXPORT NOTES", YELLOW);
+    let notes = [
+        "Engine: XM linear or ProTracker Amiga periods.",
+        "MOD export: 4 channels, 31 samples, 64 rows.",
+        "Samples convert to 8-bit; bad FX are warned.",
+        "Over-limit orders/patterns are clamped.",
+        "Sidebar ORDERS jumps fast; wheel scrolls.",
+    ];
+    for (i, line) in notes.iter().enumerate() {
+        f.text_lim(258, 412 + i as i32 * 12, line, 0x6688AA, 46);
+    }
+}
+
+fn pattern_color(idx: usize) -> u32 {
+    const PALETTE: [u32; 8] = [
+        LCYAN, LGREEN, LBLUE, YELLOW, LMAGENTA, WHITE, 0x66CCFF, 0xCCAA66,
+    ];
+    PALETTE[idx % PALETTE.len()]
+}
+
+// ---------------------------------------------------------------------------
+// Song Arranger (per-channel pattern lane matrix)
+// ---------------------------------------------------------------------------
+
+fn draw_arranger(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let orders = module.orders.len();
+    let channels = module.channels.max(1);
+    let slot = app.selected_order.min(orders.saturating_sub(1));
+    let primary = module.pattern_for_order(slot);
+    let overrides = module.arranger_override_count();
+
+    // Header / action bar.
+    f.fill(
+        0,
+        ARR_HEADER_Y,
+        MAIN_W,
+        ARR_COLHEAD_Y - ARR_HEADER_Y,
+        0x00002A,
+    );
+    f.hline(0, ARR_COLHEAD_Y - 1, MAIN_W, PANEL_LINE);
+    f.text(6, ARR_HEADER_Y + 2, "ARRANGER", YELLOW);
+    f.text_lim(
+        78,
+        ARR_HEADER_Y + 2,
+        &format!(
+            "SLOT {:02X}/{:02X} P{:02X} O{:02X}",
+            slot,
+            orders.max(1),
+            primary,
+            overrides
+        ),
+        LBLUE,
+        19,
+    );
+    let by = ARR_HEADER_Y + 1;
+    let bh = 12;
+    let buttons: [(&str, i32, i32, Action); 7] = [
+        ("+Slot", 240, 44, Action::OrderAdd),
+        ("-Slot", 288, 44, Action::OrderRemove),
+        ("Up", 336, 30, Action::OrderMoveUp),
+        ("Down", 370, 40, Action::OrderMoveDown),
+        ("Pick", 414, 36, Action::ArrangerPickLane),
+        ("To Pat", 454, 52, Action::ArrangerMaterializeSlot),
+        ("Save Proj", 510, 76, Action::SaveProject),
+    ];
+    for (label, bx, bw, action) in buttons {
+        f.button(bx, by, bw, bh, label, LGRAY, 0x000066, false);
+        spot(spots, bx, by, bw, bh, action);
+    }
+
+    // Channel column header.
+    f.fill(
+        0,
+        ARR_COLHEAD_Y,
+        MAIN_W,
+        ARR_ROWS_Y - ARR_COLHEAD_Y,
+        0x000018,
+    );
+    f.hline(0, ARR_ROWS_Y - 1, MAIN_W, PANEL_LINE_DIM);
+    f.text(4, ARR_COLHEAD_Y + 1, "SLOT", LBLUE);
+    for col in 0..ARR_VIEW_CHANNELS {
+        let ch = app.scroll_channel + col;
+        if ch >= channels {
+            break;
+        }
+        let x = ARR_GUTTER + col as i32 * ARR_CELL_W;
+        f.text(
+            x + 4,
+            ARR_COLHEAD_Y + 1,
+            &format!("CH{:02}", ch + 1),
+            if ch == app.cursor_channel {
+                YELLOW
+            } else {
+                LBLUE
+            },
+        );
+    }
+
+    let scroll = visible_scroll_offset(app.arr_scroll, slot, orders.max(1), ARR_VISIBLE);
+    let playing_order = if eng.playing && matches!(eng.mode, PlayMode::Song | PlayMode::Jam) {
+        Some(eng.song_pos)
+    } else {
+        None
+    };
+    for vis in 0..ARR_VISIBLE {
+        let s_idx = scroll + vis;
+        if s_idx >= orders {
+            break;
+        }
+        let y = ARR_ROWS_Y + vis as i32 * ARR_ROW_H;
+        let selected_slot = s_idx == app.selected_order;
+        let play = playing_order == Some(s_idx);
+        let row_bg = if play {
+            PLAY_BG
+        } else if selected_slot {
+            0x001030
+        } else if vis % 2 == 0 {
+            0x000C1C
+        } else {
+            0x000008
+        };
+        f.fill(0, y, MAIN_W, ARR_ROW_H, row_bg);
+        if play {
+            f.fill(0, y, 2, ARR_ROW_H, LRED);
+        }
+        f.text(
+            8,
+            y + 6,
+            &format!("{:02X}", s_idx),
+            if play || selected_slot { YELLOW } else { LGRAY },
+        );
+
+        for col in 0..ARR_VIEW_CHANNELS {
+            let ch = app.scroll_channel + col;
+            if ch >= channels {
+                break;
+            }
+            let x = ARR_GUTTER + col as i32 * ARR_CELL_W;
+            let cw = ARR_CELL_W - 3;
+            let ch_h = ARR_ROW_H - 2;
+            let cx = x + 1;
+            let cy = y + 1;
+            let lane = module.lane_ref(s_idx, ch);
+            let selected_cell = selected_slot && ch == app.cursor_channel;
+            let (label, fg, bg, border) = match lane {
+                LaneRef::Primary => {
+                    let pat = module.pattern_for_order(s_idx);
+                    (
+                        format!("P{:02X}", pat),
+                        pattern_color(pat),
+                        if selected_cell { CURSOR_BG } else { 0x060E1C },
+                        if selected_cell {
+                            YELLOW
+                        } else {
+                            PANEL_LINE_DIM
+                        },
+                    )
+                }
+                LaneRef::Pattern(p) => {
+                    let pc = pattern_color(p as usize);
+                    (
+                        format!("*P{:02X}", p),
+                        if selected_cell { YELLOW } else { pc },
+                        if selected_cell { CURSOR_BG } else { 0x14263F },
+                        if selected_cell { YELLOW } else { pc },
+                    )
+                }
+                LaneRef::Off => (
+                    "OFF".to_string(),
+                    if selected_cell { YELLOW } else { RED },
+                    if selected_cell { CURSOR_BG } else { 0x0A0808 },
+                    if selected_cell {
+                        YELLOW
+                    } else {
+                        PANEL_LINE_DIM
+                    },
+                ),
+            };
+            f.fill(cx, cy, cw, ch_h, bg);
+            f.rect(cx, cy, cw, ch_h, border);
+            f.text_lim(cx + 6, cy + 5, &label, fg, 9);
+        }
+    }
+
+    draw_pattern_channel_bar(f, app, module);
+}
+
+// ---------------------------------------------------------------------------
+// Live Jam clip launcher
+// ---------------------------------------------------------------------------
+
+fn draw_jam(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let total = module.orders.len();
+    let pages = app.jam_page_count(total.max(1));
+    let page = app.jam_page.min(pages - 1);
+    let playing_jam = eng.playing && eng.mode == PlayMode::Jam;
+    let queued = if playing_jam {
+        eng.queued_jam_order
+    } else {
+        None
+    };
+
+    f.text_lim(
+        8,
+        151,
+        "LIVE JAM  click=queue  Shift+click=launch now",
+        0x88AACC,
+        78,
+    );
+
+    for idx in 0..JAM_PER_PAGE {
+        let oi = page * JAM_PER_PAGE + idx;
+        if oi >= total {
+            break;
+        }
+        let col = idx % JAM_COLS;
+        let row = idx / JAM_COLS;
+        let x = JAM_GRID_X + col as i32 * (JAM_CELL_W + JAM_GAP_X);
+        let y = JAM_GRID_Y + row as i32 * (JAM_CELL_H + JAM_GAP_Y);
+        let pat_idx = module.pattern_for_order(oi);
+        let rows = module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(0);
+        let events = module.slot_event_count(oi);
+        let is_playing = playing_jam && eng.song_pos == oi;
+        let is_queued = queued == Some(oi);
+        let is_selected = app.selected_order == oi;
+        let bg = if is_playing {
+            PLAY_BG
+        } else if is_queued {
+            0x243C00
+        } else if is_selected {
+            CURSOR_BG
+        } else {
+            DIM_BG
+        };
+        f.fill(x, y, JAM_CELL_W, JAM_CELL_H, bg);
+        let border = if is_playing {
+            LRED
+        } else if is_queued {
+            YELLOW
+        } else if is_selected {
+            WHITE
+        } else {
+            PANEL_LINE_DIM
+        };
+        f.rect(x, y, JAM_CELL_W, JAM_CELL_H, border);
+        if is_playing {
+            f.fill(x, y, 2, JAM_CELL_H, LRED);
+        }
+        let c1 = if is_playing {
+            WHITE
+        } else if is_queued || is_selected {
+            YELLOW
+        } else {
+            LCYAN
+        };
+        f.text(x + 6, y + 4, &format!("{:02X}  P{:02X}", oi, pat_idx), c1);
+        let (line2, c2) = if is_playing {
+            ("PLAYING".to_string(), YELLOW)
+        } else if is_queued {
+            ("QUEUED (NEXT)".to_string(), YELLOW)
+        } else {
+            (format!("{}r {}ev", rows, events), LGRAY)
+        };
+        f.text_lim(x + 6, y + 15, &line2, c2, 14);
+        spot(spots, x, y, JAM_CELL_W, JAM_CELL_H, Action::JamClip(oi));
+    }
+
+    f.text_lim(
+        8,
+        488,
+        "Click: queue clip for next pattern boundary.  Shift+click: launch now.",
+        0x6688AA,
+        78,
+    );
+    f.text_lim(
+        8,
+        499,
+        "Piano keys preview the selected instrument, snapped to scale when LOCK is on.",
+        0x6688AA,
+        78,
+    );
+
+    // ---- Right control panel --------------------------------------------
+    let px = JAM_PANEL_X;
+    let py = JAM_PANEL_Y;
+    let pw = JAM_PANEL_W;
+    let ph = JAM_PANEL_H;
+    f.panel(px, py, pw, ph, "JAM", YELLOW);
+    let ix = px + 6;
+    let iw = pw - 12;
+
+    let (state_txt, state_col) = if playing_jam {
+        ("PLAY", YELLOW)
+    } else if eng.playing {
+        ("OTHER", LGRAY)
+    } else {
+        ("STOP", LGRAY)
+    };
+    draw_parts_owned(
+        f,
+        ix,
+        py + 12,
+        &[("STATE ".into(), DGRAY), (state_txt.into(), state_col)],
+    );
+    let focus = if playing_jam {
+        eng.song_pos
+    } else {
+        app.selected_order
+    };
+    let focus = focus.min(total.saturating_sub(1));
+    let focus_pat = module.pattern_for_order(focus);
+    draw_parts_owned(
+        f,
+        ix,
+        py + 23,
+        &[
+            ("CLIP ".into(), DGRAY),
+            (format!("{:02X} P{:02X}", focus, focus_pat), LCYAN),
+        ],
+    );
+    let next_txt = match queued {
+        Some(o) => format!("{:02X}", o),
+        None => "--".to_string(),
+    };
+    draw_parts_owned(
+        f,
+        ix,
+        py + 34,
+        &[
+            ("NEXT ".into(), DGRAY),
+            (next_txt, if queued.is_some() { YELLOW } else { DGRAY }),
+        ],
+    );
+
+    f.button(ix, py + 48, 50, 16, "PLAY", WHITE, 0x000066, playing_jam);
+    spot(spots, ix, py + 48, 50, 16, Action::JamPlaySelected);
+    f.button(
+        ix + 54,
+        py + 48,
+        iw - 54,
+        16,
+        "STOP",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, ix + 54, py + 48, iw - 54, 16, Action::Stop);
+
+    f.text(ix, py + 72, &format!("PAGE {}/{}", page + 1, pages), DGRAY);
+    f.button(ix, py + 82, 50, 16, "<<", WHITE, 0x000066, false);
+    spot(spots, ix, py + 82, 50, 16, Action::JamPagePrev);
+    f.button(ix + 54, py + 82, iw - 54, 16, ">>", WHITE, 0x000066, false);
+    spot(spots, ix + 54, py + 82, iw - 54, 16, Action::JamPageNext);
+
+    f.text(ix, py + 108, "SCALE LOCK", LBLUE);
+    f.button(
+        ix,
+        py + 118,
+        50,
+        14,
+        "LOCK",
+        LGRAY,
+        0x000066,
+        app.jam_scale_lock,
+    );
+    spot(spots, ix, py + 118, 50, 14, Action::JamScaleLockToggle);
+    let root_name = JAM_ROOT_NAMES[(app.jam_root % 12) as usize];
+    f.button(
+        ix + 54,
+        py + 118,
+        iw - 54,
+        14,
+        root_name,
+        WHITE,
+        0x000066,
+        true,
+    );
+    spot(spots, ix + 54, py + 118, iw - 54, 14, Action::JamRootCycle);
+
+    let scale_name = JAM_SCALES[app.jam_scale % JAM_SCALES.len()].0;
+    f.button(ix, py + 138, iw, 14, scale_name, WHITE, 0x000066, true);
+    spot(spots, ix, py + 138, iw, 14, Action::JamScaleCycle);
+
+    let (note_txt, note_col) = match app.jam_last_note {
+        Some(n) if n > 0 && n < NOTE_OFF => (note_to_string(n), YELLOW),
+        _ => ("---".to_string(), DGRAY),
+    };
+    draw_parts_owned(
+        f,
+        ix,
+        py + 162,
+        &[("NOTE ".into(), DGRAY), (note_txt, note_col)],
+    );
+    f.text_lim(ix, py + 176, "Piano keys", 0x557799, 13);
+    f.text_lim(ix, py + 186, "preview notes", 0x557799, 13);
+    f.text_lim(ix, py + 196, "in this scale", 0x557799, 13);
+    f.hline(ix, py + 210, iw, PANEL_LINE_DIM);
+    let tips = [
+        "Click=queue",
+        "Shift=launch",
+        "Enter=launch",
+        "Space=play",
+        "Wheel=page",
+        "Up/Dn=clip",
+    ];
+    for (i, tip) in tips.iter().enumerate() {
+        f.text_lim(ix, py + 219 + i as i32 * 10, tip, 0x446688, 13);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent right sidebar (orders, mixer, inspector)
+// ---------------------------------------------------------------------------
+
+fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    f.fill(SIDEBAR_X, SIDEBAR_Y, SIDEBAR_W, SIDEBAR_H, 0x00000C);
+    f.vline(SIDEBAR_X, SIDEBAR_Y, SIDEBAR_H, PANEL_LINE);
+
+    // ---- Orders ---------------------------------------------------------
+    let ox = 642;
+    let oy = SIDEBAR_ORDERS_Y;
+    let ow = 316;
+    let oh = SIDEBAR_ORDERS_H;
+    let total = module.orders.len();
+    f.panel(ox, oy, ow, oh, &format!("ORDERS ({:02X})", total), YELLOW);
+    let visible = SIDEBAR_ORDERS_VISIBLE;
+    let mut scroll = app.side_order_scroll.min(total.saturating_sub(visible));
+    let ensure = |s: &mut usize, idx: usize| {
+        if idx < *s {
+            *s = idx;
+        } else if idx >= *s + visible {
+            *s = idx + 1 - visible;
+        }
+    };
+    if total > 0 {
+        ensure(&mut scroll, app.selected_order.min(total - 1));
+    }
+    let playing_order = if eng.playing && matches!(eng.mode, PlayMode::Song | PlayMode::Jam) {
+        Some(eng.song_pos)
+    } else {
+        None
+    };
+    if let Some(po) = playing_order {
+        if po < total && app.follow_playback {
+            ensure(&mut scroll, po);
+        }
+    }
+    let ly = oy + 12;
+    let rh = SIDEBAR_ORDERS_ROW_H;
+    for i in 0..visible {
+        let oi = scroll + i;
+        if oi >= total {
+            break;
+        }
+        let ry = ly + i as i32 * rh;
+        let sel = oi == app.selected_order;
+        let play = playing_order == Some(oi);
+        let queued = eng.playing && eng.mode == PlayMode::Jam && eng.queued_jam_order == Some(oi);
+        let bg = if play {
+            PLAY_BG
+        } else if sel {
+            CURSOR_BG
+        } else if i % 2 == 0 {
+            0x000C1C
+        } else {
+            PANEL_BG
+        };
+        f.fill(ox + 2, ry, ow - 14, rh, bg);
+        if play || queued {
+            f.fill(ox + 2, ry, 2, rh, LRED);
+        }
+        let pat_idx = module.orders[oi] as usize;
+        let (rows, events) = module
+            .pattern_at(pat_idx)
+            .map(|p| (p.rows, p.cells.iter().filter(|c| !c.is_empty()).count()))
+            .unwrap_or((0, 0));
+        let marker = if play {
+            ">"
+        } else if queued {
+            "~"
+        } else if sel {
+            "*"
+        } else {
+            " "
+        };
+        let txt = format!(
+            "{} {:02X} P{:02X} {:3}r {:4}ev",
+            marker, oi, pat_idx, rows, events
+        );
+        f.text(
+            ox + 5,
+            ry,
+            &txt,
+            if play || queued || sel { YELLOW } else { LGRAY },
+        );
+        spot(spots, ox + 2, ry, ow - 14, rh, Action::OrderSelect(oi));
+    }
+    f.scrollbar_v(
+        SIDEBAR_ORDERS_SCROLL_X,
+        SIDEBAR_ORDERS_SCROLL_Y,
+        SIDEBAR_ORDERS_SCROLL_W,
+        SIDEBAR_ORDERS_SCROLL_H,
+        total,
+        visible,
+        scroll,
+    );
+    if total == 0 {
+        f.text(ox + 6, ly + 2, "(no orders)", DGRAY);
+    }
+
+    // ---- Mixer ----------------------------------------------------------
+    let my = SIDEBAR_MIXER_Y;
+    let mh = SIDEBAR_MIXER_H;
+    let channels = module.channels.max(1);
+    let pages = channels.div_ceil(SIDEBAR_MIX_CHANNELS).max(1);
+    let page = app.ch_page.min(pages - 1);
+    let first = page * SIDEBAR_MIX_CHANNELS;
+    let last = (first + SIDEBAR_MIX_CHANNELS).min(channels);
+    f.panel(
+        ox,
+        my,
+        ow,
+        mh,
+        &format!("MIXER CH {}-{}/{}", first + 1, last, channels),
+        YELLOW,
+    );
+    for slot in 0..SIDEBAR_MIX_CHANNELS {
+        let ch = first + slot;
+        if ch >= channels {
+            break;
+        }
+        let ry = SIDEBAR_MIX_Y + slot as i32 * SIDEBAR_MIX_ROW_H;
+        if slot % 2 == 0 {
+            f.fill(ox + 2, ry, ow - 4, SIDEBAR_MIX_ROW_H - 1, 0x060C1C);
+        }
+        let muted = eng.mute.get(ch).copied().unwrap_or(false);
+        let soloed = eng.solo.get(ch).copied().unwrap_or(false);
+        let num_col = if muted {
+            RED
+        } else if soloed {
+            YELLOW
+        } else if app.screen == Screen::Pattern && ch == app.cursor_channel {
+            WHITE
+        } else {
+            LCYAN
+        };
+        f.text(ox + 6, ry + 4, &format!("{:02}", ch + 1), num_col);
+        let (ntxt, ncol) = if eng.playing && eng.channel_is_active(ch) {
+            let n = eng.channel_note(ch);
+            if n > 0 && n < NOTE_OFF {
+                (note_to_string(n), LGRAY)
+            } else {
+                ("...".into(), DGRAY)
+            }
+        } else {
+            ("...".into(), DGRAY)
+        };
+        f.text(ox + 26, ry + 4, &ntxt, ncol);
+        let ins = eng.channel_instrument(ch);
+        f.text(
+            ox + 52,
+            ry + 4,
+            &format!("I{:02X}", ins),
+            if ins > 0 { LGRAY } else { DGRAY },
+        );
+        let level = if eng.playing && !eng.is_muted_by_user(ch) {
+            eng.vu_l[ch].max(eng.vu_r[ch])
+        } else {
+            0.0
+        };
+        f.vu_bar(ox + 82, ry + 5, ox + 210, level, true);
+        f.button(ox + 214, ry + 1, 44, 14, "M", WHITE, 0x000066, muted);
+        spot(spots, ox + 214, ry + 1, 44, 14, Action::MixerMute(ch));
+        f.button(ox + 262, ry + 1, 44, 14, "S", WHITE, 0x000066, soloed);
+        spot(spots, ox + 262, ry + 1, 44, 14, Action::MixerSolo(ch));
+    }
+    f.text_lim(
+        ox + 6,
+        my + mh - 14,
+        "wheel: page  M: mute  S: solo",
+        0x446688,
+        36,
+    );
+
+    // ---- Inspector ------------------------------------------------------
+    let iy = SIDEBAR_INSPECTOR_Y;
+    let ih = SIDEBAR_INSPECTOR_H;
+    f.panel(ox, iy, ow, ih, "INSPECTOR", YELLOW);
+    let ix = 648;
+    let state_line = if eng.playing {
+        if eng.paused {
+            match eng.mode {
+                PlayMode::Song => "PAUSED SONG",
+                PlayMode::Pattern => "PAUSED PTN",
+                PlayMode::Jam => "PAUSED JAM",
+            }
+        } else {
+            match eng.mode {
+                PlayMode::Song => "PLAY SONG",
+                PlayMode::Pattern => "PLAY PTN",
+                PlayMode::Jam => "PLAY JAM",
+            }
+        }
+    } else {
+        "STOPPED"
+    };
+    let engine_line = format!(
+        "{}  {}",
+        if module.linear() {
+            "XM-LINEAR"
+        } else {
+            "PT-AMIGA"
+        },
+        state_line
+    );
+    f.text_lim(ix, iy + 14, &engine_line, LGRAY, 38);
+
+    let mut info: Vec<String> = Vec::new();
+    let tips: &[&str] = match app.screen {
+        Screen::Pattern => {
+            let pat_idx = app.current_pattern_index(module);
+            let pat = module.pattern_at(pat_idx);
+            let rows = pat.map(|p| p.rows).unwrap_or(64);
+            let row = app.cursor_row.min(rows.saturating_sub(1));
+            let ch = app.cursor_channel.min(module.channels.saturating_sub(1));
+            let cell = pat
+                .map(|p| p.get(row, ch, module.channels))
+                .unwrap_or_default();
+            let mut ctext = String::new();
+            ctext.extend(note_label(cell.note));
+            ctext.extend(cell.instrument_label());
+            ctext.extend(cell.volume_label());
+            ctext.extend(cell.effect_label());
+            let sel_order = app
+                .selected_order
+                .min(module.orders.len().saturating_sub(1));
+            info.push(format!(
+                "ORD {:02X}  PAT {:02X}  ROW {:02X}  CH {:02X}",
+                sel_order,
+                pat_idx,
+                row,
+                ch + 1
+            ));
+            info.push(format!(
+                "CELL {}  OCT {}  {}",
+                ctext,
+                app.octave,
+                if app.edit_mode { "EDIT" } else { "JAZZ" }
+            ));
+            let sel_txt = match app.pattern_sel {
+                Some(sel) => {
+                    let (r0, r1, c0, c1) = sel.bounds();
+                    format!("{}x{}", r1 - r0 + 1, c1 - c0 + 1)
+                }
+                None => "--".into(),
+            };
+            let clip_txt = match &app.pattern_clip {
+                Some(clip) => format!("{}x{}", clip.rows, clip.cols),
+                None => "--".into(),
+            };
+            info.push(format!(
+                "SEL {}  CLIP {}  UNDO {}",
+                sel_txt,
+                clip_txt,
+                app.undo.len()
+            ));
+            info.push(format!(
+                "FOLLOW {}  PAT {}",
+                if app.follow_playback { "ON" } else { "OFF" },
+                rows
+            ));
+            &[
+                "Shift+Arrows select block",
+                "Ctrl+C/X/V copy/cut/paste",
+                "Ctrl+E interpolate  Ctrl+A all",
+                "Ctrl+Shift+Up/Dn transpose",
+                "Enter opens FX Assist picker",
+            ]
+        }
+        Screen::Instrument => {
+            let ins_num = app.current_instrument_number();
+            let ins = module.instruments.get((ins_num - 1) as usize);
+            let n = ins.map(|i| i.samples.len()).unwrap_or(0);
+            info.push(format!(
+                "INS {:02X}  SAMPLES {}/16  ENV {}",
+                ins_num,
+                n,
+                match app.env_edit {
+                    EnvKind::Vol => "VOL",
+                    EnvKind::Pan => "PAN",
+                }
+            ));
+            if let Some(i) = ins {
+                let env = app.active_env(i);
+                info.push(format!(
+                    "ENV PTS {}/12  FLAGS {:X}",
+                    env.points.len(),
+                    env.flags
+                ));
+                if let Some(s) = i.samples.get(app.selected_sample) {
+                    info.push(format!(
+                        "SMP {:02X}  {} fr  {} bit  VOL {:02X}",
+                        app.selected_sample,
+                        s.data.len(),
+                        s.bits,
+                        s.volume
+                    ));
+                    info.push(format!(
+                        "LOOP {:?}  START {}  LEN {}",
+                        s.loop_type, s.loop_start, s.loop_length
+                    ));
+                } else {
+                    info.push("No sample selected".into());
+                }
+            }
+            &[
+                "Click graph: add/drag points",
+                "Drag sample map cells",
+                "F4 edits waveform and loop",
+                "Ctrl+I imports WAV sample",
+            ]
+        }
+        Screen::Sample => {
+            let ins_num = app.current_instrument_number();
+            let ins = module.instruments.get((ins_num - 1) as usize);
+            let n = ins.map(|i| i.samples.len()).unwrap_or(0);
+            info.push(format!(
+                "INS {:02X}  SMP {}/{}",
+                ins_num,
+                if n == 0 { 0 } else { app.selected_sample + 1 },
+                n
+            ));
+            if let Some(s) = ins.and_then(|i| i.samples.get(app.selected_sample)) {
+                let end = s.loop_start.saturating_add(s.loop_length);
+                info.push(format!("LEN {} fr  {} bit", s.data.len(), s.bits));
+                info.push(format!("LOOP {:?}  {}..{}", s.loop_type, s.loop_start, end));
+                match app.wave_sel {
+                    Some((a, b)) if b > a => info.push(format!("SEL {}..{} ({} fr)", a, b, b - a)),
+                    _ => info.push("SEL none (drag waveform)".into()),
+                }
+            } else {
+                info.push("No sample selected".into());
+            }
+            &[
+                "Drag waveform to select",
+                "Drag top lane to set loop",
+                "LoopSel uses selection",
+                "Delete clears selection",
+            ]
+        }
+        Screen::Orders => {
+            info.push(format!(
+                "SPEED {}  BPM {}  GVOL {}",
+                module.speed, module.bpm, eng.global_volume
+            ));
+            info.push(format!(
+                "CH {}  PAT {}  ORD {}",
+                module.channels,
+                module.patterns.len(),
+                module.orders.len()
+            ));
+            let cur_order = app
+                .selected_order
+                .min(module.orders.len().saturating_sub(1));
+            let cur_pat = module.orders.get(cur_order).copied().unwrap_or(0) as usize;
+            info.push(format!(
+                "SELECTED ORD {:02X} -> P{:02X}",
+                cur_order, cur_pat
+            ));
+            info.push(format!(
+                "RESTART ORD {:02X}  {}",
+                module.restart_pos,
+                if module.linear() { "XM" } else { "PT" }
+            ));
+            &[
+                "Ins/Del add/remove order",
+                "Ctrl+Up/Down move order",
+                "Ctrl+M exports ProTracker MOD",
+                "F5/F6/F7 playback",
+            ]
+        }
+        Screen::Arranger => {
+            let total = module.orders.len().max(1);
+            let slot = app.selected_order.min(total - 1);
+            let ch = app.cursor_channel.min(module.channels.saturating_sub(1));
+            let primary = module.pattern_for_order(slot);
+            let lane = module.lane_ref(slot, ch);
+            let lane_txt = match lane {
+                LaneRef::Primary => format!("Primary P{:02X}", primary),
+                LaneRef::Off => "OFF".to_string(),
+                LaneRef::Pattern(p) => format!("Pattern P{:02X}", p),
+            };
+            info.push(format!(
+                "SLOT {:02X}/{:02X}  PRIMARY P{:02X}",
+                slot, total, primary
+            ));
+            info.push(format!("LANE CH{:02X} -> {}", ch + 1, lane_txt));
+            info.push(format!(
+                "OVERRIDES {}  CHANNELS {}",
+                module.arranger_override_count(),
+                module.channels
+            ));
+            info.push(format!(
+                "STORE: {}",
+                if module
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.extension())
+                    .map(|e| e.eq_ignore_ascii_case("loomtrak"))
+                    .unwrap_or(false)
+                {
+                    "LOOMTRAK PROJECT"
+                } else {
+                    "XM/MOD (flatten save)"
+                }
+            ));
+            &[
+                "Enter/click picks lane source",
+                "Del primary  O off",
+                "Ins +slot  Ctrl+Del -slot",
+                "Ctrl+Shift+S save project",
+                "Ctrl+Shift+M this arranger",
+            ]
+        }
+        Screen::Jam => {
+            let total = module.orders.len().max(1);
+            let pages = app.jam_page_count(total);
+            let page = app.jam_page.min(pages - 1);
+            let scale_name = JAM_SCALES[app.jam_scale % JAM_SCALES.len()].0;
+            let root_name = JAM_ROOT_NAMES[(app.jam_root % 12) as usize];
+            info.push(format!(
+                "SCALE {} {}  LOCK {}",
+                root_name,
+                scale_name,
+                if app.jam_scale_lock { "ON" } else { "OFF" }
+            ));
+            info.push(format!(
+                "PAGE {}/{}  CLIPS {}  NEXT {}",
+                page + 1,
+                pages,
+                total,
+                match eng.queued_jam_order {
+                    Some(o) if eng.playing && eng.mode == PlayMode::Jam => format!("{:02X}", o),
+                    _ => "--".to_string(),
+                }
+            ));
+            info.push(format!(
+                "SELECTED CLIP {:02X}  {:>4}",
+                app.selected_order.min(total.saturating_sub(1)),
+                if eng.playing && eng.mode == PlayMode::Jam {
+                    format!("POS {:02X}", eng.song_pos)
+                } else {
+                    "IDLE".into()
+                }
+            ));
+            info.push(format!(
+                "PREVIEW {}",
+                match app.jam_last_note {
+                    Some(n) if n > 0 && n < NOTE_OFF => note_to_string(n),
+                    _ => "---".to_string(),
+                }
+            ));
+            &[
+                "Click=queue Shift+click=launch",
+                "Enter launches selected clip",
+                "Piano keys preview in scale",
+                "Left/Right change clip page",
+            ]
+        }
+        Screen::Help => {
+            info.push(format!("LoomTrak {}", env!("CARGO_PKG_VERSION")));
+            info.push("Dual-engine retro tracker".into());
+            info.push(format!("UI logical canvas {}x{}", SCREEN_W, SCREEN_H));
+            info.push("Default window 1920x1080".into());
+            &[
+                "F2-F4 editor screens",
+                "F9 open  F10 save XM",
+                "F11 WAV  Ctrl+M MOD",
+                "Window is resizable (16:9)",
+            ]
+        }
+        Screen::Tutorial => {
+            let total = tutorial::step_count();
+            let step = app.tutorial_step.min(total.saturating_sub(1));
+            let item = &tutorial::STEPS[step];
+            info.push(format!("LESSON {:02}/{:02}", step + 1, total));
+            info.push(format!("TOPIC {}", take_chars(item.title, 28)));
+            if let Some(target) = item.target {
+                info.push(format!("OPEN {}", target.title()));
+            }
+            info.push("Ctrl+T reopens at this step".into());
+            &[
+                "Left/Right change lesson",
+                "Enter next  Esc exit",
+                "Open button jumps to editor",
+                "Ctrl+T returns to tour",
+                "F1 full key reference",
+            ]
+        }
+    };
+    let screen_name = match app.screen {
+        Screen::Pattern => "PATTERN",
+        Screen::Instrument => "INSTRUMENT",
+        Screen::Sample => "SAMPLE",
+        Screen::Orders => "ORDERS",
+        Screen::Arranger => "ARRANGER",
+        Screen::Jam => "LIVE JAM",
+        Screen::Help => "HELP",
+        Screen::Tutorial => "TUTORIAL",
+    };
+    info.insert(0, format!("SCREEN {}", screen_name));
+    for (i, line) in info.iter().take(5).enumerate() {
+        f.text_lim(ix, iy + 24 + i as i32 * 10, line, LCYAN, 38);
+    }
+    f.hline(ix, iy + 70, ow - 12, PANEL_LINE_DIM);
+    for (i, line) in tips.iter().take(5).enumerate() {
+        f.text_lim(ix, iy + 77 + i as i32 * 10, line, 0x446688, 38);
+    }
+}
+
+fn draw_instrument_bottom(f: &mut Frame, app: &App, eng: &Engine) {
+    let module = &eng.module;
+    let ins_num = app.current_instrument_number();
+    let ins = &module.instruments[(ins_num - 1) as usize];
+    let x = 4;
+    let y = BOTTOM_PANEL_Y;
+    let w = MAIN_W - 8;
+    let h = BOTTOM_PANEL_H;
+    f.panel(
+        x,
+        y,
+        w,
+        h,
+        &format!("SAMPLE PREVIEW  SMP {:02X}", app.selected_sample),
+        YELLOW,
+    );
+    let wx = x + 6;
+    let wy = y + 14;
+    let ww = w - 12;
+    let wh = h - 20;
+    f.fill(wx, wy, ww, wh, 0x000810);
+    f.rect(wx, wy, ww, wh, PANEL_LINE_DIM);
+    match ins.samples.get(app.selected_sample) {
+        Some(s) if !s.data.is_empty() => {
+            let len = s.data.len();
+            let sel = app.wave_sel.filter(|(a, b)| *b <= len && b > a);
+            draw_waveform_view(f, wx + 1, wy + 1, ww - 2, wh - 2, &s.data, sel, LCYAN, true);
+            if s.has_valid_loop() {
+                let x0 = sample_to_px(s.loop_start as usize, len, wx + 1, ww - 2);
+                let x1 = sample_to_px(s.loop_end(), len, wx + 1, ww - 2);
+                for yy in (wy + 2..wy + wh - 1).step_by(4) {
+                    f.pixel(wx + 1 + x0, yy, LCYAN);
+                    f.pixel(wx + 1 + x1, yy, LCYAN);
+                }
+            }
+            let nm = if s.name.is_empty() {
+                "(unnamed)"
+            } else {
+                s.name.as_str()
+            };
+            f.text_bg(wx + 4, wy + 4, &take_chars(nm, 28), WHITE, Some(0x000810));
+        }
+        Some(_) => {
+            f.text_center(wx + ww / 2, wy + wh / 2 - 4, "EMPTY SAMPLE", DGRAY);
+        }
+        None => {
+            f.text_center(wx + ww / 2, wy + wh / 2 - 8, "NO SAMPLE SELECTED", DGRAY);
+            f.text_center(
+                wx + ww / 2,
+                wy + wh / 2 + 6,
+                "Use the sample list above, or F4 to import a WAV",
+                0x446688,
+            );
+        }
+    }
+}
+
+fn draw_sample_stats(f: &mut Frame, app: &App, eng: &Engine) {
+    let module = &eng.module;
+    let ins_num = app.current_instrument_number();
+    let ins = &module.instruments[(ins_num - 1) as usize];
+    let x = 4;
+    let y = BOTTOM_PANEL_Y;
+    let w = MAIN_W - 8;
+    let h = BOTTOM_PANEL_H;
+    f.panel(
+        x,
+        y,
+        w,
+        h,
+        &format!("SAMPLE STATS  SMP {:02X}", app.selected_sample),
+        YELLOW,
+    );
+    let ix = 10;
+    let iy = y + 14;
+    match ins.samples.get(app.selected_sample) {
+        Some(s) if !s.data.is_empty() => {
+            let len = s.data.len();
+            let mut sum = 0.0f64;
+            let mut sumsq = 0.0f64;
+            let mut peak = 0.0f32;
+            let mut zc = 0usize;
+            let mut prev_pos: Option<bool> = None;
+            for &v in &s.data {
+                let vf = v as f64;
+                sum += vf;
+                sumsq += vf * vf;
+                if v.abs() > peak {
+                    peak = v.abs();
+                }
+                let pos = v >= 0.0;
+                if let Some(p) = prev_pos {
+                    if p != pos {
+                        zc += 1;
+                    }
+                }
+                prev_pos = Some(pos);
+            }
+            let mean = sum / len as f64;
+            let rms = (sumsq / len as f64).sqrt();
+            let secs = len as f64 / 8363.0;
+            f.text_lim(
+                ix,
+                iy,
+                &format!("Frames {}  {:.2}s @ C-4  Peak {:.2}", len, secs, peak),
+                LGRAY,
+                60,
+            );
+            f.text_lim(
+                ix,
+                iy + 12,
+                &format!("RMS {:.3}  DC {:+.4}  Zero crossings {}", rms, mean, zc),
+                LGRAY,
+                60,
+            );
+            let loop_line = if s.loop_type == LoopType::None {
+                "Loop OFF".to_string()
+            } else {
+                let end = s.loop_start.saturating_add(s.loop_length);
+                format!(
+                    "Loop {}  start {}  len {}  end {}",
+                    s.loop_type.label(),
+                    s.loop_start,
+                    s.loop_length,
+                    end
+                )
+            };
+            f.text_lim(ix, iy + 24, &loop_line, LCYAN, 60);
+            let sel_line = match app.wave_sel.filter(|(a, b)| b > a && *b <= len) {
+                Some((a, b)) => format!(
+                    "Selection {}..{}  {} frames  {:.1}% of sample",
+                    a,
+                    b,
+                    b - a,
+                    (b - a) as f32 * 100.0 / len as f32
+                ),
+                None => "Selection: none (drag the waveform above)".to_string(),
+            };
+            f.text_lim(ix, iy + 36, &sel_line, LGRAY, 60);
+            f.text_lim(
+                ix,
+                iy + 48,
+                &format!(
+                    "Volume {:02X}  Finetune {}  Panning {:02X}  Bits {}  RelNote {}",
+                    s.volume, s.finetune, s.panning, s.bits, s.rel_note
+                ),
+                LGRAY,
+                60,
+            );
+            f.text_lim(
+                ix,
+                iy + 66,
+                "Ops use the selection; Undo restores edits.",
+                0x446688,
+                60,
+            );
+        }
+        Some(_) => {
+            f.text(ix, iy, "Sample is empty. Use New or Import WAV.", DGRAY);
+        }
+        None => {
+            f.text(
+                ix,
+                iy,
+                "No sample selected. Use F3 (Instrument) or F4 (Sample) to create or import one.",
+                DGRAY,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Help screen
+// ---------------------------------------------------------------------------
+
+fn draw_help(f: &mut Frame) {
+    let left: [(&str, u32); 26] = [
+        ("GLOBAL KEYS", YELLOW),
+        ("F1   Help / key reference", LGRAY),
+        ("F2 Pattern  F3 Instr  F4 Sample", LGRAY),
+        ("F5 Play song  F6 Pattern  F7 Cursor", LGRAY),
+        ("F8 Stop  F12 Orders  Ctrl+J Live Jam", LGRAY),
+        ("F9 Open F10 Save F11 WAV Ctrl+T Tour", LGRAY),
+        ("Ctrl+M Export ProTracker MOD", LGRAY),
+        ("Ctrl+O Open  Ctrl+S Save  Ctrl+N New", LGRAY),
+        ("Ctrl+I Import WAV sample", LGRAY),
+        ("Ctrl+Z/Y Undo/Redo  Ctrl+F Follow", LGRAY),
+        ("Ctrl+Up/Down Prev/next instrument", LGRAY),
+        ("I Info  P Pause/Resume  Esc Stop", LGRAY),
+        ("", BLACK),
+        ("MOUSE", YELLOW),
+        ("Click tabs, clips, samples and buttons.", LGRAY),
+        ("Pattern: click cell; wheel scrolls rows.", LGRAY),
+        ("Channel header: click selects, Shift mutes.", LGRAY),
+        ("Channels panel: wheel pages; click mutes,", LGRAY),
+        ("Shift+click solos.", LGRAY),
+        ("Orders list: click selects an order.", LGRAY),
+        ("Jam: click=queue, Shift+click=launch.", LGRAY),
+        ("", BLACK),
+        ("ENGINE & EXPORT", YELLOW),
+        ("Badge XM-LIN / PT-AMI or Orders>Engine:", LGRAY),
+        ("switch XM linear / ProTracker periods.", LGRAY),
+        ("Ctrl+M exports 4-ch 31-sample MOD.", LGRAY),
+    ];
+    let right: [(&str, u32); 28] = [
+        ("PATTERN EDITOR", YELLOW),
+        ("Space      Toggle edit mode", LGRAY),
+        ("Arrows  Row/cursor; Shift=select block", LGRAY),
+        ("Tab        Next channel", LGRAY),
+        ("PgUp/Dn    16 rows; Home/End first/last", LGRAY),
+        ("[ / ]      Octave down/up (or - /=)", LGRAY),
+        ("Delete     Clear cell or selection", LGRAY),
+        ("Ctrl+C/X/V Copy / cut / paste block", LGRAY),
+        ("Ctrl+A     Select whole pattern", LGRAY),
+        ("Ctrl+E     Interpolate volume/effect", LGRAY),
+        ("Ctrl+Shift+Up/Dn    Transpose +-1 note", LGRAY),
+        ("Ctrl+Shift+PgUp/Dn  Transpose +-12", LGRAY),
+        ("Piano low  Z S X D C V G B H N J M", LGRAY),
+        ("Piano high Q 2 W 3 E R 5 T 6 Y 7 U", LGRAY),
+        ("1 or `     Note off (edit mode)", LGRAY),
+        ("Hex digits edit inst/vol/effect", LGRAY),
+        ("VOLUME COLUMN COMMANDS", YELLOW),
+        ("V=set vol  D/U=slide  F/G=fine", LGRAY),
+        ("S/W=vibrato speed/depth  P=pan", LGRAY),
+        ("L/R=pan slide  T=tone portamento", LGRAY),
+        ("EFFECT LETTERS (e.g. 047, 448, F06)", YELLOW),
+        ("0-9 A-H K L P R T X", LGRAY),
+        ("JAM MODE (Ctrl+J)", YELLOW),
+        ("Space play/stop  Enter launch clip", LGRAY),
+        ("Up/Down clip  Left/Right page", LGRAY),
+        ("Piano keys preview; click=queue,", LGRAY),
+        ("Shift+click=launch immediately.", LGRAY),
+        ("Graph/fields edit; sample drag=select.", LGRAY),
+    ];
+    let mut y = 148;
+    for (s, c) in left {
+        if !s.is_empty() {
+            f.text(8, y, s, c);
+        }
+        y += 9;
+    }
+    let mut y = 148;
+    for (s, c) in right {
+        if !s.is_empty() {
+            f.text_lim(328, y, s, c, 39);
+        }
+        y += 8;
+    }
+
+    let left_more: [(&str, u32); 15] = [
+        ("WINDOW & SIDEBAR", YELLOW),
+        ("Drag any edge/corner to resize; 16:9.", LGRAY),
+        ("Default opens 1920x1080 (960x540 x2).", LGRAY),
+        ("Orders sidebar: click or wheel.", LGRAY),
+        ("Mixer: M mute, S solo, wheel page.", LGRAY),
+        ("Inspector shows state and cursor cell.", LGRAY),
+        ("", BLACK),
+        ("PATTERN BLOCK TIPS", YELLOW),
+        ("Selections span visible channels.", LGRAY),
+        ("Paste repeats block from cursor.", LGRAY),
+        ("Ctrl+E interpolates between edges.", LGRAY),
+        ("Transpose clamps notes to range.", LGRAY),
+        ("Undo/redo covers block operations.", LGRAY),
+        ("Enter opens FX Assist on any cell.", LGRAY),
+        ("", BLACK),
+    ];
+    let right_more: [(&str, u32); 16] = [
+        ("LIVE JAM & SCALE LOCK", YELLOW),
+        ("Clips are orders; each loops.", LGRAY),
+        ("Click queues; switch at boundary.", LGRAY),
+        ("Shift+click launches immediately.", LGRAY),
+        ("Enter launches; Space play/stop.", LGRAY),
+        ("Piano keys snap to scale (LOCK).", LGRAY),
+        ("", BLACK),
+        ("SAMPLE EDITOR OPS", YELLOW),
+        ("Drag wave=select; loop lane=loop.", LGRAY),
+        ("Norm Reverse Crop Silence Fade Amp.", LGRAY),
+        ("LoopSel=selection; LoopOff=off.", LGRAY),
+        ("", BLACK),
+        ("FILES & CLI", YELLOW),
+        ("Enter confirm; Backspace parent; Tab.", LGRAY),
+        ("CLI: render/info/export-mod/demo.", LGRAY),
+        ("Ctrl+Shift+M Matrix  Ctrl+Shift+S Project", LGRAY),
+    ];
+    let mut y = 388;
+    for (s, c) in left_more {
+        if !s.is_empty() {
+            f.text_lim(8, y, s, c, 39);
+        }
+        y += 9;
+    }
+    let mut y = 388;
+    for (s, c) in right_more {
+        if !s.is_empty() {
+            f.text_lim(328, y, s, c, 39);
+        }
+        y += 8;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Guided tutorial (LoomTrak Academy)
+// ---------------------------------------------------------------------------
+
+fn draw_tutorial(f: &mut Frame, app: &App, spots: &mut Vec<Hotspot>) {
+    let total = tutorial::step_count().max(1);
+    let step_idx = app.tutorial_step.min(total - 1);
+    let step = &tutorial::STEPS[step_idx];
+
+    // Header strip with title, lesson number and progress segments.
+    f.fill(0, 144, MAIN_W, 16, 0x00002A);
+    f.hline(0, 159, MAIN_W, PANEL_LINE);
+    f.text(8, 147, "LOOMTRAK ACADEMY  GUIDED TOUR", YELLOW);
+    let prog = format!("LESSON {:02}/{:02}", step_idx + 1, total);
+    let px = MAIN_W - 8 - prog.chars().count() as i32 * 8;
+    f.text(px, 147, &prog, LCYAN);
+    let seg_x0 = 278;
+    let seg_w = ((px - 10 - seg_x0).max(40) / total as i32 - 4).max(4);
+    for i in 0..total {
+        let sx = seg_x0 + i as i32 * (seg_w + 4);
+        if sx + seg_w >= px - 4 {
+            break;
+        }
+        let col = if i == step_idx {
+            YELLOW
+        } else if i < step_idx {
+            LGREEN
+        } else {
+            0x224466
+        };
+        f.fill(sx, 149, seg_w, 6, col);
+    }
+
+    // Lesson card.
+    let cx = 8;
+    let cy = 164;
+    let cw = MAIN_W - 16;
+    let ch = 326;
+    f.fill(cx, cy, cw, ch, PANEL_BG);
+    f.rect(cx, cy, cw, ch, PANEL_LINE);
+    let tx = cx + 12;
+    let tw = cw - 24;
+    f.text_scaled(tx, cy + 10, step.title, YELLOW, 2);
+    let step_lbl = format!("STEP {:02}", step_idx + 1);
+    f.text(
+        cx + cw - 12 - step_lbl.chars().count() as i32 * 8,
+        cy + 14,
+        &step_lbl,
+        LBLUE,
+    );
+    f.hline(tx, cy + 30, tw, PANEL_LINE_DIM);
+
+    // Body paragraphs.
+    let max_chars = (tw / 8) as usize;
+    let mut y = cy + 38;
+    for para in step.body {
+        for line in wrap_text(para, max_chars) {
+            f.text_lim(tx, y, &line, LGRAY, max_chars);
+            y += 10;
+        }
+        y += 5;
+    }
+
+    // Try-it box.
+    let box_y = cy + 164;
+    let box_h = 80;
+    f.fill(tx, box_y, tw, box_h, 0x000818);
+    f.rect(tx, box_y, tw, box_h, PANEL_LINE_DIM);
+    f.text(tx + 8, box_y + 5, "TRY THIS", YELLOW);
+    let mut ty = box_y + 17;
+    for item in step.try_it {
+        for (i, line) in wrap_text(&format!("- {item}"), max_chars - 4)
+            .iter()
+            .enumerate()
+        {
+            let prefix = if i == 0 { "" } else { "  " };
+            f.text_lim(tx + 8, ty, &format!("{prefix}{line}"), LCYAN, max_chars - 4);
+            ty += 10;
+        }
+    }
+
+    // Keys strip.
+    let keys_y = cy + 250;
+    f.fill(tx, keys_y, tw, 26, 0x0A0A18);
+    f.rect(tx, keys_y, tw, 26, PANEL_LINE_DIM);
+    f.text(tx + 8, keys_y + 9, "KEYS", DGRAY);
+    let mut kx = tx + 48;
+    for key in step.keys {
+        let kw = key.chars().count() as i32 * 8 + 12;
+        if kx + kw > tx + tw - 6 {
+            break;
+        }
+        f.fill(kx, keys_y + 5, kw, 16, 0x000044);
+        f.rect(kx, keys_y + 5, kw, 16, LBLUE);
+        f.text(kx + 6, keys_y + 9, key, WHITE);
+        kx += kw + 6;
+    }
+    f.text_lim(
+        tx,
+        cy + 286,
+        "Use buttons or Left/Right. Ctrl+T returns to this lesson.",
+        0x557799,
+        max_chars,
+    );
+
+    // Footer controls.
+    let fy = cy + ch + 6;
+    f.button(8, fy, 76, 18, "< PREV", WHITE, 0x000066, false);
+    spot(spots, 8, fy, 76, 18, Action::TutorialPrev);
+    let next_label = if step_idx + 1 >= total {
+        "FINISH"
+    } else {
+        "NEXT >"
+    };
+    f.button(88, fy, 84, 18, next_label, WHITE, 0x000066, true);
+    spot(spots, 88, fy, 84, 18, Action::TutorialNext);
+    if step.target.is_some() {
+        let label = format!("OPEN {} >", step.target_label);
+        let bw = label.chars().count() as i32 * 8 + 16;
+        f.button(178, fy, bw, 18, &label, WHITE, 0x000066, false);
+        spot(spots, 178, fy, bw, 18, Action::TutorialOpenTarget);
+    }
+    f.button(
+        MAIN_W - 8 - 84,
+        fy,
+        84,
+        18,
+        "EXIT TOUR",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, MAIN_W - 8 - 84, fy, 84, 18, Action::TutorialExit);
+}
+
+// ---------------------------------------------------------------------------
+// Modal dialogs
+// ---------------------------------------------------------------------------
+
+fn darken(f: &mut Frame, factor: f32) {
+    for p in f.px.iter_mut() {
+        let r = ((*p >> 16) & 0xFF) as f32 * factor;
+        let g = ((*p >> 8) & 0xFF) as f32 * factor;
+        let b = (*p & 0xFF) as f32 * factor;
+        *p = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+    }
+}
+
+fn draw_modal(f: &mut Frame, app: &App, eng: &Engine, dialog: &Dialog, spots: &mut Vec<Hotspot>) {
+    darken(f, 0.42);
+    match dialog {
+        Dialog::Message {
+            title,
+            lines,
+            error,
+        } => draw_message_modal(f, title, lines, *error, spots),
+        Dialog::Confirm { title, message, .. } => draw_confirm_modal(f, title, message, spots),
+        Dialog::Prompt {
+            title,
+            value,
+            max_len,
+            help,
+            ..
+        } => draw_prompt_modal(f, title, value, *max_len, help, spots),
+        Dialog::File(state) => draw_file_modal(f, app, eng, state, spots),
+        Dialog::FxAssist(state) => draw_fx_assist_modal(f, state, spots),
+        Dialog::WavExport => draw_wav_export_modal(f, app, spots),
+        Dialog::LanePicker(state) => draw_lane_picker_modal(f, eng, state, spots),
+        Dialog::SongInfo => draw_song_info_modal(f, app, eng, spots),
+    }
+}
+
+fn draw_song_info_modal(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let module = &eng.module;
+    let w = 600;
+    let h = 214;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, x, y, w, h, "SONG INFO");
+
+    let label_x = x + 12;
+    let val_x = x + 132;
+    let val_chars = ((w - 144) / 8) as usize;
+    let mut ly = y + 24;
+
+    macro_rules! row {
+        ($label:expr, $value:expr, $col:expr $(,)?) => {{
+            f.text(label_x, ly, $label, DGRAY);
+            f.text_lim(val_x, ly, $value, $col, val_chars);
+            ly += 12;
+        }};
+    }
+
+    let name = if module.name.is_empty() {
+        "(untitled)".to_string()
+    } else {
+        module.name.clone()
+    };
+    row!("Name", &name, LCYAN);
+    let tracker = if module.tracker.is_empty() {
+        "(unspecified)"
+    } else {
+        module.tracker.as_str()
+    };
+    row!("Author/Tracker", tracker, WHITE);
+
+    let path_ext = module
+        .path
+        .as_ref()
+        .and_then(|p| p.extension())
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let format = match path_ext.as_str() {
+        "loomtrak" => "LoomTrak project (XM data + arranger matrix)",
+        "xm" => "FastTracker II XM 1.04 module",
+        "mod" => "ProTracker 31-sample MOD (loaded as LoomTrak module)",
+        _ => "New / unsaved LoomTrak module",
+    };
+    row!("Format", format, LGRAY);
+    if let Some(path) = &module.path {
+        row!("Source", &path.display().to_string(), LCYAN);
+        let size = std::fs::metadata(path)
+            .map(|m| m.len())
+            .map(|b| format!("{} bytes", b))
+            .unwrap_or_else(|_| "(unavailable)".into());
+        let state = if module.modified {
+            "modified (unsaved changes)"
+        } else {
+            "saved"
+        };
+        row!("File", &format!("{}   -   {}", size, state), LGRAY);
+    } else {
+        row!("Source", "(not saved yet)", DGRAY);
+        row!(
+            "File",
+            if module.modified {
+                "unsaved changes"
+            } else {
+                "new module"
+            },
+            LGRAY,
+        );
+    }
+    f.hline(label_x, ly + 2, w - 24, PANEL_LINE_DIM);
+    ly += 10;
+
+    let engine_col = if module.linear() { LCYAN } else { LGREEN };
+    row!(
+        "Engine",
+        if module.linear() {
+            "XM linear periods (XM-LIN)"
+        } else {
+            "ProTracker Amiga periods (PT-AMI)"
+        },
+        engine_col,
+    );
+    row!(
+        "Timing",
+        &format!(
+            "{} channels  -  {} ticks/row  -  {} BPM",
+            module.channels, module.speed, module.bpm
+        ),
+        LGRAY,
+    );
+    let mut used_pats: Vec<usize> = Vec::new();
+    for &o in &module.orders {
+        let p = o as usize;
+        if p < module.patterns.len() && !used_pats.contains(&p) {
+            used_pats.push(p);
+        }
+    }
+    row!(
+        "Structure",
+        &format!(
+            "{} patterns ({} used)  -  {} orders  -  restart {:02X}",
+            module.patterns.len(),
+            used_pats.len(),
+            module.orders.len(),
+            module.restart_pos
+        ),
+        LGRAY,
+    );
+    let used_inst = module
+        .highest_instrument_index()
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let total_samples: usize = module.instruments.iter().map(|i| i.samples.len()).sum();
+    row!(
+        "Content",
+        &format!(
+            "{} instruments used  -  {} samples  -  {} arranger overrides",
+            used_inst,
+            total_samples,
+            module.arranger_override_count()
+        ),
+        LGRAY,
+    );
+    let secs = module.rough_duration_secs();
+    let tenths = (secs * 10.0).round() as u32;
+    let duration = format!("{}:{:04.1}", tenths / 600, (tenths % 600) as f32 / 10.0);
+    row!(
+        "Length",
+        &format!("~{} (estimated at initial tempo)", duration),
+        LGRAY,
+    );
+    f.text_lim(
+        label_x,
+        ly + 4,
+        "XM/MOD store a 20-char name + tracker/author field. Projects keep both.",
+        0x557799,
+        val_chars + 14,
+    );
+
+    let by = y + h - 30;
+    let buttons: [(&str, i32, i32, Action); 3] = [
+        ("Rename Name", x + 12, 104, Action::SongInfoName),
+        ("Edit Author", x + 120, 100, Action::SongInfoTracker),
+        ("Close", x + w - 76, 64, Action::SongInfoClose),
+    ];
+    for (label, bx, bw, action) in buttons {
+        f.button(bx, by, bw, 16, label, WHITE, 0x000066, false);
+        spot(spots, bx, by, bw, 16, action);
+    }
+    let _ = app;
+}
+
+fn draw_lane_picker_modal(
+    f: &mut Frame,
+    eng: &Engine,
+    state: &LanePickerState,
+    spots: &mut Vec<Hotspot>,
+) {
+    let module = &eng.module;
+    let w = 480;
+    let h = 300;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    let title = format!(
+        "LANE SOURCE   SLOT {:02X}   CH {:02X}",
+        state.slot,
+        state.ch + 1
+    );
+    modal_frame(f, x, y, w, h, &title);
+    let primary = module.pattern_for_order(state.slot);
+    let cur_lane = module.lane_ref(state.slot, state.ch);
+    let cur_txt = match cur_lane {
+        LaneRef::Primary => format!("PRIMARY (P{:02X})", primary),
+        LaneRef::Off => "OFF".to_string(),
+        LaneRef::Pattern(p) => format!("P{:02X}", p),
+    };
+    f.text_lim(
+        x + 10,
+        y + 22,
+        &format!("Current: {}   -   pick a source", cur_txt),
+        LGRAY,
+        56,
+    );
+    let total = 2 + module.patterns.len();
+    let visible = LANE_PICKER_VISIBLE;
+    let scroll = visible_scroll_offset(state.scroll, state.selected, total, visible);
+    let lx = x + 10;
+    let ly = y + 36;
+    let lw = w - 20;
+    f.fill(lx, ly, lw, visible as i32 * LANE_PICKER_ROW_H, 0x000008);
+    f.rect(
+        lx,
+        ly,
+        lw,
+        visible as i32 * LANE_PICKER_ROW_H,
+        PANEL_LINE_DIM,
+    );
+    for i in 0..visible {
+        let idx = scroll + i;
+        if idx >= total {
+            break;
+        }
+        let ry = ly + 1 + i as i32 * LANE_PICKER_ROW_H;
+        let selected = idx == state.selected;
+        let bg = if selected { CURSOR_BG } else { 0x000008 };
+        f.fill(lx + 1, ry, lw - 14, LANE_PICKER_ROW_H - 1, bg);
+        let (text, col) = match idx {
+            0 => (
+                format!("PRIMARY   use this slot's main pattern (P{:02X})", primary),
+                if selected { YELLOW } else { LCYAN },
+            ),
+            1 => (
+                "OFF       silence this channel in this slot".to_string(),
+                if selected { YELLOW } else { LRED },
+            ),
+            n => {
+                let pidx = n - 2;
+                let (rows, events) = module
+                    .pattern_at(pidx)
+                    .map(|p| (p.rows, p.cells.iter().filter(|c| !c.is_empty()).count()))
+                    .unwrap_or((0, 0));
+                (
+                    format!("P{:02X}       {:3} rows   {:4} events", pidx, rows, events),
+                    if selected {
+                        YELLOW
+                    } else {
+                        pattern_color(pidx)
+                    },
+                )
+            }
+        };
+        f.text_lim(lx + 5, ry + 4, &text, col, 54);
+        spot(
+            spots,
+            lx,
+            ry,
+            lw - 12,
+            LANE_PICKER_ROW_H,
+            Action::LanePickChoose(idx),
+        );
+    }
+    f.scrollbar_v(
+        LANE_PICKER_SCROLL_X,
+        LANE_PICKER_SCROLL_Y,
+        LANE_PICKER_SCROLL_W,
+        LANE_PICKER_SCROLL_H,
+        total,
+        visible,
+        scroll,
+    );
+    f.text(
+        x + 10,
+        y + h - 22,
+        "Enter choose   Up/Down move   Esc cancel",
+        0x6688AA,
+    );
+    f.button(
+        x + w - 92,
+        y + h - 28,
+        80,
+        16,
+        "CANCEL",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(
+        spots,
+        x + w - 92,
+        y + h - 28,
+        80,
+        16,
+        Action::LanePickCancel,
+    );
+}
+
+fn draw_wav_export_modal(f: &mut Frame, app: &App, spots: &mut Vec<Hotspot>) {
+    let w = 580;
+    let h = 156;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, x, y, w, h, "EXPORTING WAV");
+    let Some(job) = app.wav_export.as_ref() else {
+        return;
+    };
+    let snap = job.snapshot();
+    let fname = snap
+        .path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| snap.path.display().to_string());
+    f.text(x + 12, y + 22, "File", DGRAY);
+    f.text_lim(x + 52, y + 22, &fname, LCYAN, ((w - 64) / 8) as usize);
+
+    let status = if snap.cancelling {
+        "Cancelling..."
+    } else if snap.extended {
+        "Rendering extended/looped song..."
+    } else {
+        "Rendering offline mixdown at 44.1 kHz..."
+    };
+    f.text(
+        x + 12,
+        y + 36,
+        status,
+        if snap.cancelling { YELLOW } else { LGRAY },
+    );
+
+    // Segmented retro progress bar.
+    let bx = x + 12;
+    let by = y + 52;
+    let bw = w - 24;
+    let bh = 18;
+    f.fill(bx, by, bw, bh, 0x000810);
+    f.rect(bx, by, bw, bh, LBLUE);
+    let segments = 36usize;
+    let inner_w = (bw - 4).max(1);
+    let progress = snap.progress.clamp(0.0, 1.0);
+    let filled = (progress * segments as f32).round() as usize;
+    for i in 0..segments {
+        let sx0 = bx + 2 + (i as i32 * inner_w) / segments as i32;
+        let sx1 = bx + 2 + ((i as i32 + 1) * inner_w) / segments as i32;
+        let sw = (sx1 - sx0 - 1).max(1);
+        let col = if i < filled {
+            if snap.cancelling {
+                YELLOW
+            } else if i * 5 >= segments * 4 {
+                LGREEN
+            } else {
+                LCYAN
+            }
+        } else {
+            0x0A1624
+        };
+        f.fill(sx0, by + 2, sw, bh - 4, col);
+    }
+
+    let pct = (progress * 100.0).round() as i32;
+    let detail = if snap.extended {
+        format!(
+            "{:3}%   {:.1} s rendered - extended render (cap {:.0} s)",
+            pct,
+            snap.done_seconds,
+            wavexport_max_seconds()
+        )
+    } else {
+        format!(
+            "{:3}%   {:.1} s / ~{:.1} s estimated",
+            pct,
+            snap.done_seconds,
+            snap.est_seconds.max(0.05)
+        )
+    };
+    f.text_lim(x + 12, y + 76, &detail, LCYAN, ((w - 24) / 8) as usize);
+    f.text_lim(
+        x + 12,
+        y + 91,
+        "Background render: the interface stays responsive while rendering.",
+        0x6688AA,
+        ((w - 24) / 8) as usize,
+    );
+    f.text_lim(
+        x + 12,
+        y + 103,
+        "Cancel is safe: an existing output file is left untouched.",
+        0x6688AA,
+        ((w - 24) / 8) as usize,
+    );
+
+    let bw2 = 128;
+    let bx2 = x + w - bw2 - 12;
+    let by2 = y + h - 30;
+    let label = if snap.cancelling {
+        "CANCELLING..."
+    } else {
+        "CANCEL EXPORT"
+    };
+    f.button(bx2, by2, bw2, 18, label, WHITE, 0x000066, snap.cancelling);
+    spot(spots, bx2, by2, bw2, 18, Action::WavExportCancel);
+}
+
+fn wavexport_max_seconds() -> f64 {
+    crate::wavexport::EXPORT_MAX_SECONDS
+}
+
+fn draw_fx_assist_modal(f: &mut Frame, state: &fx_assist::FxAssistState, spots: &mut Vec<Hotspot>) {
+    let defs = fx_assist::defs();
+    let def = state.def();
+    let (mx, my) = fx_assist::modal_origin();
+    let w = fx_assist::MODAL_W;
+    let h = fx_assist::MODAL_H;
+    let title = format!(
+        "FX ASSIST   PATTERN {:02X}   ROW {:02X}   CH {:02X}",
+        state.target_pat,
+        state.target_row,
+        state.target_ch + 1
+    );
+    modal_frame(f, mx, my, w, h, &title);
+
+    // ---- Effect catalog (2 columns x 19 rows) ---------------------------
+    f.fill(mx + 8, my + 22, 348, 356, PANEL_BG);
+    f.rect(mx + 8, my + 22, 348, 356, PANEL_LINE);
+    f.text(mx + 12, my + 24, "EFFECTS", LBLUE);
+    for (idx, d) in defs.iter().enumerate() {
+        let (ix, iy, iw, ih) = fx_assist::item_rect(idx);
+        let selected = idx == state.def_index;
+        let bg = if selected {
+            CURSOR_BG
+        } else if (idx / fx_assist::LIST_ROWS) % 2 == 0 {
+            0x000C1C
+        } else {
+            PANEL_BG
+        };
+        let cat_col = fx_assist::category_color(d.category);
+        f.fill(ix, iy, iw, ih, bg);
+        f.rect(
+            ix,
+            iy,
+            iw,
+            ih,
+            if selected { YELLOW } else { PANEL_LINE_DIM },
+        );
+        f.fill(ix + 1, iy + 2, 2, ih - 4, cat_col);
+        let label = format!("{} {}", d.code, d.name);
+        let col = if selected {
+            YELLOW
+        } else if d.fixed_hi.is_some() {
+            cat_col
+        } else {
+            WHITE
+        };
+        f.text_lim(ix + 6, iy + 4, &label, col, 19);
+        spot(spots, ix, iy, iw, ih, Action::FxAssistSelect(idx));
+    }
+
+    // ---- Right detail panel ---------------------------------------------
+    let rx = mx + 362;
+    let ry = my + 22;
+    let rw = 510;
+    let rh = 356;
+    f.fill(rx, ry, rw, rh, PANEL_BG);
+    f.rect(rx, ry, rw, rh, PANEL_LINE);
+
+    let cat_col = fx_assist::category_color(def.category);
+    f.fill(rx + 10, ry + 5, 30, 22, 0x000044);
+    f.rect(rx + 10, ry + 5, 30, 22, cat_col);
+    f.text_center(rx + 25, ry + 12, def.code, YELLOW);
+    f.text_lim(rx + 48, ry + 7, def.name, YELLOW, 26);
+    f.text_lim(rx + 48, ry + 18, def.category, cat_col, 16);
+
+    let cell_code = if def.effect == 0 && state.param == 0 {
+        "---".to_string()
+    } else {
+        format!("{}{:02X}", effect_to_char(def.effect), state.param)
+    };
+    let head_hex = format!("CELL {}", cell_code);
+    let hx = rx + rw - 10 - head_hex.chars().count() as i32 * 8;
+    f.text(hx, ry + 11, &head_hex, LCYAN);
+
+    let desc = wrap_text(def.desc, 60);
+    for (i, line) in desc.iter().take(2).enumerate() {
+        f.text(rx + 10, ry + 34 + i as i32 * 10, line, LGRAY);
+    }
+
+    // Parameter controls.
+    let nctl = state.step_count();
+    let active = state.active_control.min(nctl.saturating_sub(1));
+    for ci in 0..nctl {
+        let ctrl = &def.controls[ci];
+        let by = fx_assist::control_block_y(ci);
+        let is_active = ci == active;
+        let lx = rx + 10;
+        let label = format!("{}{}", if is_active { "> " } else { "  " }, ctrl.label);
+        f.text_lim(lx, by, &label, if is_active { YELLOW } else { LBLUE }, 27);
+        let val = ctrl.field.get(state.param);
+        let vtxt = fx_assist::format_control_value(def, ctrl, val);
+        f.text_lim(
+            rx + 238,
+            by,
+            &vtxt,
+            if is_active { WHITE } else { LGRAY },
+            32,
+        );
+
+        let minus_x = rx + 10;
+        let plus_x = rx + 472;
+        let btn_y = by + 10;
+        let step = (ctrl.step.max(1)) as i32;
+        f.button(minus_x, btn_y, 28, 16, "-", WHITE, 0x000066, false);
+        spot(
+            spots,
+            minus_x,
+            btn_y,
+            28,
+            16,
+            Action::FxAssistStep(ci, -step),
+        );
+        f.button(plus_x, btn_y, 28, 16, "+", WHITE, 0x000066, false);
+        spot(spots, plus_x, btn_y, 28, 16, Action::FxAssistStep(ci, step));
+
+        let (sx, sy, sw, sh) = fx_assist::slider_rect(ci);
+        f.fill(sx, sy, sw, sh, 0x000810);
+        f.rect(sx, sy, sw, sh, PANEL_LINE_DIM);
+        for k in 1..4 {
+            let gx = sx + sw * k / 4;
+            f.vline(gx, sy + sh - 2, 2, PANEL_LINE_DIM);
+        }
+        let max = ctrl.field.max().max(1) as f32;
+        let frac = (val as f32 / max).clamp(0.0, 1.0);
+        let filled = (frac * sw as f32).round() as i32;
+        if filled > 1 {
+            f.fill(
+                sx + 1,
+                sy + 1,
+                filled - 1,
+                sh - 2,
+                if is_active { LCYAN } else { 0x225588 },
+            );
+        }
+        let tx = (sx + filled - 2).clamp(sx, sx + sw - 5);
+        f.fill(
+            tx,
+            sy - 1,
+            5,
+            sh + 2,
+            if is_active { YELLOW } else { LBLUE },
+        );
+
+        // Quick fraction chips.
+        let fracs = fx_assist::fraction_presets(ctrl.field.max());
+        let mut cx = rx + 10;
+        for v in &fracs {
+            let label = fx_assist::fraction_chip_label(ctrl.field, *v, ctrl.field.max());
+            let bw = 52;
+            f.button(cx, by + 32, bw, 14, &label, LGRAY, 0x000066, *v == val);
+            spot(
+                spots,
+                cx,
+                by + 32,
+                bw,
+                14,
+                Action::FxAssistSetControl(ci, *v),
+            );
+            cx += bw + 3;
+        }
+    }
+
+    // Curated presets for popular effects.
+    let presets = fx_assist::presets_for(state.def_index);
+    if !presets.is_empty() {
+        let py = my + 192;
+        f.text(rx + 10, py, "QUICK PRESETS", LBLUE);
+        let mut cx = rx + 10;
+        for (value, label) in presets.iter().take(6) {
+            let bw = (label.chars().count() as i32 * 8 + 12).max(44);
+            if cx + bw > rx + rw - 8 {
+                break;
+            }
+            f.button(
+                cx,
+                py + 12,
+                bw,
+                16,
+                label,
+                WHITE,
+                0x000066,
+                *value == state.param,
+            );
+            spot(spots, cx, py + 12, bw, 16, Action::FxAssistSetParam(*value));
+            cx += bw + 4;
+        }
+    }
+
+    // Live result summary.
+    let box_y = my + 240;
+    f.fill(rx + 8, box_y, rw - 16, 48, 0x000818);
+    f.rect(rx + 8, box_y, rw - 16, 48, PANEL_LINE_DIM);
+    let summary = fx_assist::effect_summary(def, state.param);
+    f.text_lim(
+        rx + 14,
+        box_y + 7,
+        &format!("RESULT  {}   {}", cell_code, summary),
+        LCYAN,
+        60,
+    );
+    let target = format!(
+        "TARGET  Pattern {:02X}  Row {:02X}  Ch {:02X}",
+        state.target_pat,
+        state.target_row,
+        state.target_ch + 1
+    );
+    f.text_lim(rx + 14, box_y + 22, &target, 0x88AACC, 60);
+    f.text_lim(
+        rx + 14,
+        box_y + 34,
+        "Sliders, +/-, chips and presets update the result live.",
+        0x557799,
+        60,
+    );
+
+    // Footer actions.
+    let by = my + 390;
+    f.button(mx + 12, by, 116, 18, "APPLY [Enter]", WHITE, 0x000066, true);
+    spot(spots, mx + 12, by, 116, 18, Action::FxAssistApply);
+    f.button(
+        mx + 134,
+        by,
+        196,
+        18,
+        "APPLY+NEXT [Shift+Enter]",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, mx + 134, by, 196, 18, Action::FxAssistApplyNext);
+    f.button(mx + 336, by, 86, 18, "CLEAR FX", WHITE, 0x000066, false);
+    spot(spots, mx + 336, by, 86, 18, Action::FxAssistClear);
+    f.button(mx + 428, by, 72, 18, "CLOSE", WHITE, 0x000066, false);
+    spot(spots, mx + 428, by, 72, 18, Action::FxAssistCancel);
+
+    f.text_lim(
+        mx + 12,
+        my + 418,
+        "Up/Down effect   Tab field   Left/Right step   Wheel adjust   1-5 quick values",
+        0x88AACC,
+        100,
+    );
+    f.text_lim(
+        mx + 12,
+        my + 430,
+        "Enter applies and closes; Shift+Enter applies and advances one row; Esc cancels.",
+        0x6688AA,
+        100,
+    );
+}
+
+fn modal_frame(f: &mut Frame, x: i32, y: i32, w: i32, h: i32, title: &str) {
+    f.fill(x + 3, y + 3, w, h, 0x000000);
+    f.fill(x, y, w, h, PANEL_BG);
+    f.rect(x, y, w, h, WHITE);
+    f.fill(x + 1, y + 1, w - 2, 15, PANEL_HEAD);
+    f.text(x + 8, y + 4, title, WHITE);
+    f.hline(x + 1, y + 16, w - 2, PANEL_LINE);
+}
+
+fn draw_message_modal(
+    f: &mut Frame,
+    title: &str,
+    lines: &[String],
+    error: bool,
+    spots: &mut Vec<Hotspot>,
+) {
+    let w = 480;
+    let line_count = lines.len().max(1) as i32;
+    let h = 86 + line_count * 11;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, x, y, w, h, title);
+    let mut ty = y + 26;
+    for line in lines {
+        f.text_lim(x + 14, ty, line, if error { LRED } else { WHITE }, 56);
+        ty += 11;
+    }
+    f.button(
+        x + w / 2 - 32,
+        y + h - 24,
+        64,
+        16,
+        "OK",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w / 2 - 32, y + h - 24, 64, 16, Action::DialogOk);
+}
+
+fn draw_confirm_modal(f: &mut Frame, title: &str, message: &str, spots: &mut Vec<Hotspot>) {
+    let w = 420;
+    let lines = wrap_text(message, 46);
+    let h = 86 + lines.len() as i32 * 11;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, x, y, w, h, title);
+    let mut ty = y + 26;
+    for line in &lines {
+        f.text(x + 14, ty, line, WHITE);
+        ty += 11;
+    }
+    f.button(x + 92, y + h - 26, 96, 17, "Yes", WHITE, 0x000066, false);
+    spot(spots, x + 92, y + h - 26, 96, 17, Action::ConfirmYes);
+    f.button(
+        x + w - 188,
+        y + h - 26,
+        96,
+        17,
+        "No",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 188, y + h - 26, 96, 17, Action::ConfirmNo);
+}
+
+fn draw_prompt_modal(
+    f: &mut Frame,
+    title: &str,
+    value: &str,
+    max_len: usize,
+    help: &str,
+    spots: &mut Vec<Hotspot>,
+) {
+    let w = 440;
+    let h = 108;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, x, y, w, h, title);
+    f.fill(x + 14, y + 27, w - 28, 16, BLACK);
+    f.rect(x + 14, y + 27, w - 28, 16, LBLUE);
+    let shown = take_chars(value, max_len);
+    let tx = f.text(x + 18, y + 31, &shown, WHITE);
+    if shown.chars().count() < max_len {
+        f.fill(tx, y + 31, 6, 9, YELLOW);
+    }
+    f.text(
+        x + 14,
+        y + 49,
+        &format!("{}/{} chars  -  {help}", shown.chars().count(), max_len),
+        DGRAY,
+    );
+    f.button(
+        x + w - 188,
+        y + h - 25,
+        80,
+        16,
+        "OK",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 188, y + h - 25, 80, 16, Action::PromptOk);
+    f.button(
+        x + w - 100,
+        y + h - 25,
+        84,
+        16,
+        "Cancel",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 100, y + h - 25, 84, 16, Action::PromptCancel);
+}
+
+fn file_mode_title(mode: FileMode) -> &'static str {
+    match mode {
+        FileMode::OpenModule => "OPEN MODULE / PROJECT",
+        FileMode::SaveModule => "SAVE MODULE AS XM",
+        FileMode::SaveProject => "SAVE LOOMTRAK PROJECT",
+        FileMode::ExportWav => "EXPORT SONG TO WAV",
+        FileMode::ExportMod => "EXPORT AS PROTRAKER MOD",
+        FileMode::ImportSample => "IMPORT WAV SAMPLE",
+    }
+}
+
+fn draw_file_modal(
+    f: &mut Frame,
+    _app: &App,
+    _eng: &Engine,
+    state: &FileState,
+    spots: &mut Vec<Hotspot>,
+) {
+    let x = (SCREEN_W as i32 - 720) / 2;
+    let y = (SCREEN_H as i32 - 400) / 2;
+    let w = 720;
+    let h = 400;
+    let filename_mode = matches!(
+        state.mode,
+        FileMode::SaveModule | FileMode::SaveProject | FileMode::ExportWav | FileMode::ExportMod
+    );
+    modal_frame(f, x, y, w, h, file_mode_title(state.mode));
+
+    // Current directory line (show the tail if too long).
+    let dir_str = state.dir.display().to_string();
+    let dir_tail: String = {
+        let chars: Vec<char> = dir_str.chars().collect();
+        if chars.len() > 66 {
+            let mut s = String::from("..");
+            s.extend(chars[chars.len() - 64..].iter());
+            s
+        } else {
+            dir_str
+        }
+    };
+    f.text(x + 10, y + 22, "DIR", DGRAY);
+    f.text_lim(x + 36, y + 22, &dir_tail, LCYAN, 64);
+
+    // List area.
+    let lx = x + 10;
+    let ly = y + 36;
+    let lw = w - 32;
+    let lh = FILE_VISIBLE_ROWS as i32 * 14;
+    f.fill(lx, ly, lw + 10, lh, 0x000008);
+    f.rect(lx, ly, lw + 10, lh, PANEL_LINE_DIM);
+    let total = state.entries.len();
+    let mut scroll = state.scroll;
+    if state.selected < scroll {
+        scroll = state.selected;
+    } else if state.selected >= scroll + FILE_VISIBLE_ROWS {
+        scroll = state.selected + 1 - FILE_VISIBLE_ROWS;
+    }
+    for i in 0..FILE_VISIBLE_ROWS {
+        let ei = scroll + i;
+        if ei >= total {
+            break;
+        }
+        let row_y = ly + 2 + i as i32 * 14;
+        let e = &state.entries[ei];
+        let selected = ei == state.selected;
+        if selected {
+            f.fill(
+                lx + 1,
+                row_y,
+                lw + 7,
+                13,
+                if state.filename_focus && filename_mode {
+                    CURSOR_BG2
+                } else {
+                    CURSOR_BG
+                },
+            );
+        }
+        let label = if e.is_dir {
+            format!("[DIR] {}/", e.name)
+        } else {
+            e.name.clone()
+        };
+        let col = if selected {
+            YELLOW
+        } else if e.is_dir {
+            LCYAN
+        } else {
+            LGRAY
+        };
+        f.text_lim(lx + 5, row_y + 3, &label, col, ((lw - 12) / 8) as usize);
+        spot(spots, lx + 1, row_y, lw + 7, 14, Action::FileEntry(ei));
+    }
+    f.scrollbar_v(
+        FILE_SCROLL_X,
+        FILE_SCROLL_Y,
+        FILE_SCROLL_W,
+        FILE_SCROLL_H,
+        total,
+        FILE_VISIBLE_ROWS,
+        scroll,
+    );
+    if total == 0 {
+        f.text(lx + 8, ly + 6, "(empty directory)", DGRAY);
+    }
+
+    // Filename field for save/export.
+    let mut next_y = ly + lh + 8;
+    if filename_mode {
+        f.text(lx, next_y + 4, "File", DGRAY);
+        let fx = lx + 36;
+        let fw = 360;
+        let fy = next_y;
+        f.fill(fx, fy, fw, 16, BLACK);
+        f.rect(
+            fx,
+            fy,
+            fw,
+            16,
+            if state.filename_focus {
+                YELLOW
+            } else {
+                PANEL_LINE
+            },
+        );
+        let shown_tail: String = {
+            let chars: Vec<char> = state.filename.chars().collect();
+            if chars.len() > 42 {
+                chars[chars.len() - 42..].iter().collect()
+            } else {
+                state.filename.clone()
+            }
+        };
+        let tx = f.text(fx + 4, fy + 4, &shown_tail, WHITE);
+        if state.filename_focus {
+            f.fill(tx, fy + 4, 6, 9, YELLOW);
+        }
+        spot(spots, fx, fy, fw, 16, Action::FileFocusFilename);
+        f.text(fx + fw + 10, fy + 4, "Tab: list/name", DGRAY);
+        next_y += 20;
+    }
+
+    // Error or instructions.
+    if let Some(err) = &state.error {
+        f.text_lim(lx, next_y + 2, err, LRED, 66);
+    } else {
+        let hint = match state.mode {
+            FileMode::OpenModule => "Enter/click: open   Backspace: parent   Esc: cancel",
+            FileMode::ImportSample => "Enter/click: import WAV   Backspace: parent   Esc: cancel",
+            _ => "Enter: save   click file: use name   Tab: switch focus",
+        };
+        f.text(lx, next_y + 2, hint, 0x6688AA);
+    }
+
+    // Buttons.
+    let by = y + h - 26;
+    let confirm_label = match state.mode {
+        FileMode::OpenModule => "Open",
+        FileMode::ImportSample => "Import",
+        FileMode::SaveModule | FileMode::SaveProject => "Save",
+        FileMode::ExportWav | FileMode::ExportMod => "Export",
+    };
+    f.button(lx, by, 56, 17, "Up", WHITE, 0x000066, false);
+    spot(spots, lx, by, 56, 17, Action::FileUp);
+    f.button(
+        x + w - 190,
+        by,
+        86,
+        17,
+        confirm_label,
+        WHITE,
+        0x000066,
+        true,
+    );
+    spot(spots, x + w - 190, by, 86, 17, Action::FileConfirm);
+    f.button(x + w - 96, by, 84, 17, "Cancel", WHITE, 0x000066, false);
+    spot(spots, x + w - 96, by, 84, 17, Action::FileCancel);
+}

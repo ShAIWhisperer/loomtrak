@@ -1,0 +1,3 @@
+Repository: https://github.com/rust-sdl2/rust-sdl2
+Commit: 4b633a5ced3231a59557d2f0bbe62048eb3bebd1
+Source files: LICENSE

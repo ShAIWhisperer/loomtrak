@@ -1,0 +1,408 @@
+# LoomTrak
+
+<img src="assets/icons/loomtrak-128.png" alt="LoomTrak icon: a cyan L, yellow waveform and magenta playhead on a dark rounded tile" width="128" align="right">
+
+**A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
+[![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-informational.svg)](Cargo.toml)
+[![Tests: 70 passing](https://img.shields.io/badge/tests-70%20passing-brightgreen.svg)](#testing)
+
+LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
+workflows into one friendly, FullHD-oriented, VGA-style desktop tracker. It
+plays XM and MOD modules in real time, lets you compose and edit patterns,
+instruments and samples, arranges songs with a non-destructive per-channel
+**Pattern Matrix**, launches clips in **Live Jam**, and exports to XM, MOD and
+WAV — all in a native binary with a small, permissive dependency set.
+
+New to trackers? You do not need a manual to get started: press **`Ctrl+T`** in
+the app for the interactive **LoomTrak Academy** tutorial, or follow the
+[Quick start](#quick-start) below.
+
+![LoomTrak playing the built-in Neon Circuit demo](assets/screenshots/playing.png)
+
+**Jump to:** [Quick start](#quick-start) · [Features](#whats-inside) ·
+[Screenshots](#screenshots) · [Documentation](#documentation) ·
+[Building](#building-from-source) · [CLI](#command-line) · [Testing](#testing) ·
+[License & terms](#license-terms-and-third-party-software)
+
+---
+
+## Quick start
+
+### 1. Install prerequisites
+
+- **Rust 1.85 or newer** (edition 2021) — install with [rustup](https://rustup.rs/).
+- **Linux build tools and ALSA headers** (for audio output), plus `pkg-config`:
+  - Debian/Ubuntu: `sudo apt-get install -y build-essential pkg-config libasound2-dev`
+  - Fedora: `sudo dnf install -y gcc pkgconf-pkg-config alsa-lib-devel`
+  - Arch: `sudo pacman -S --needed base-devel pkgconf alsa-lib`
+- A working **X11 or Wayland** desktop session for the window. `minifb` loads
+  X11/Wayland client libraries dynamically at runtime.
+- **macOS and Windows** are supported by the upstream `cpal`/`minifb` crates,
+  but LoomTrak has currently only been tested on Linux.
+
+### 2. Clone, build and run
+
+```bash
+git clone https://github.com/franticnick/loomtrak.git
+cd loomtrak
+cargo build --release
+./target/release/loomtrak
+```
+
+On Windows the binary is `target\release\loomtrak.exe`. You can also open a
+module directly:
+
+```bash
+./target/release/loomtrak song.xm
+./target/release/loomtrak song.mod
+./target/release/loomtrak project.loomtrak
+```
+
+The app opens with the built-in procedurally synthesized demo song
+**“Neon Circuit”**, stopped and ready to play. If no audio output device is
+available, playback, VU meters and scopes still move in a silent clock-driven
+mode.
+
+### 3. Your first 60 seconds
+
+| Step | What to do |
+|---|---|
+| 1 | Press **`F5`** to play the demo song — the Pattern view follows the playing order, pattern and row. |
+| 2 | Press **`P`** or the top-bar **`PAUSE`** button to freeze/resume playback in place. |
+| 3 | Press **`Ctrl+T`** to open **LoomTrak Academy**, 10 interactive lessons with **OPEN …** buttons that jump to the editor being discussed. |
+| 4 | Press **`F1`** for the on-screen key reference, or open the written [User Guide](docs/USER_GUIDE.md). |
+| 5 | Press **`F2`** for Pattern, **`Space`** for edit mode, and **`Enter`** on a cell to open **FX Assist** — pick effects and tweak values without memorizing hex. |
+| 6 | Explore **`F12` Orders**, the **`MATRIX`** Song Arranger (`Ctrl+Shift+M`), and **`JAM`** (`Ctrl+J`). |
+| 7 | Press **`F10`** to save XM, **`F11`** to export WAV (with a progress dialog and Cancel), **`Ctrl+Shift+S`** to save a native `.loomtrak` project, or **`Ctrl+M`** to export a 4-channel ProTracker MOD. |
+
+---
+
+## What's inside
+
+- **Dual-engine identity** — the top bar shows and toggles the frequency
+  engine: **`XM-LIN`** (FT2 linear periods) or **`PT-AMI`** (ProTracker/Amiga
+  periods). XM files open with the XM engine and MOD files with ProTracker;
+  switching applies to the song, pattern, preview, Jam, WAV and CLI renderers.
+- **FT2-style replayer** — 32 channels, tick timing (`2.5 / BPM`), linear and
+  Amiga period tables, 8/16-bit samples, forward and ping-pong loops,
+  volume/panning envelopes with sustain/loop/fade-out, auto-vibrato, and the XM
+  effect set (`0`–`F`, `G`, `H`, `K`, `L`, `P`, `R`, `T`, `X`) including
+  volume-column commands. The mixer uses 4-point cubic interpolation,
+  constant-power panning and a gentle soft limiter.
+- **FullHD-ready resizable VGA UI** — a 960×540 logical 16:9 canvas that opens
+  at 1920×1080 and scales with aspect-fit letterboxing to any window size. A
+  persistent right sidebar keeps playable **Orders**, a 10-channel **Mixer**
+  with working **M** (mute) and **S** (solo) buttons, and a context
+  **Inspector** visible on every screen. Every scrollbar supports click-to-jump,
+  thumb dragging and mouse wheel.
+- **Pattern editor** — 7 channels × 36 rows at a time with a horizontal channel
+  scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
+  edit/keyjazz modes, per-channel VUs, undo/redo, automatic playback follow,
+  block selection and copy/cut/paste, linear interpolation (`Ctrl+E`) and
+  transpose shortcuts.
+- **FX Assist (`Enter`)** — a retro effect picker/editor overlay for all 38 XM
+  effect entries. Browse by name and category, use sliders, steppers, quick
+  chips, presets, mouse wheel or keyboard, and see the resulting hex byte and
+  plain-English summary before applying. Every write is undoable.
+- **Instrument & sample editors** — up to 16 samples per instrument, 12-point
+  volume and panning envelopes with mouse editing, sustain/loop flags, fade-out,
+  auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
+  lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
+  storage.
+- **Song Arranger / Pattern Matrix (`MATRIX`)** — per-channel lanes let you
+  reuse a channel column from another pattern (`*P03`), keep the slot's
+  **Primary** pattern (`P00`), or silence it (`OFF`). Layer songs without
+  duplicating whole patterns; **To Pat** materializes a slot into a new pattern.
+  Lanes play in Song, Jam and WAV renders; native **`.loomtrak` projects**
+  preserve them non-destructively, while XM/MOD export flattens them.
+- **Live Jam clip launcher (`Ctrl+J`)** — paginated clip grid (40 clips/page)
+  with queued/playing/selected states, immediate launch (`Shift+click`), and
+  optional scale lock for previewing notes on the piano keys.
+- **Files & export** — load XM, 31-sample ProTracker MOD and `.loomtrak`
+  projects; save XM 1.04; export 4-channel ProTracker MOD; import WAV samples;
+  export 16-bit stereo WAV in the background with a progress dialog, safe
+  Cancel and atomic temp-file rename. Built-in file browser, overwrite
+  confirmation, unsaved-changes prompt and editable Song Info
+  (`I` — title, author/tracker, format, counts, engine, arranger overrides and
+  estimated length).
+- **Built-in demo & learning** — the procedurally synthesized *Neon Circuit*
+  demo, the 10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
+  this README and the complete [Reference](docs/REFERENCE.md).
+- **CLI** — render modules to WAV, export MOD, print module info, write the
+  demo song, and render UI screenshots headlessly for documentation and testing.
+- **App icon & desktop entry** — a custom pixel-art icon embedded into the X11
+  window (and packaged as PNG/SVG/ICO with a `.desktop` launcher for Wayland
+  and menus).
+
+---
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
+| Pattern editor with playback follow, channel scrollbar and VU meters | Song Arranger: per-channel pattern lane matrix |
+| ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
+| FX Assist: effect picker, sliders, chips and presets | Live Jam clip launcher with scale lock |
+| ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
+| Instrument editor: envelopes, vibrato, sample map | Sample editor: waveform, loop lane and selection |
+| ![Guided tutorial](assets/screenshots/tutorial.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
+| LoomTrak Academy interactive tutorial | Background WAV export with progress and Cancel |
+
+More screens are in [`assets/screenshots/`](assets/screenshots) (Orders, Help,
+Song Info, Lane Source picker, file dialogs).
+
+---
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [Quick start](#quick-start) | Install prerequisites, build in two commands, first 60 seconds in the app. |
+| [User Guide](docs/USER_GUIDE.md) | Friendly walkthrough from first launch to arranging, jamming and exporting, with workflow recipes and a key-reference table. |
+| [Reference](docs/REFERENCE.md) | Complete controls, 38 effects, MOD support/export details, CLI options, test coverage and scope/known differences. |
+| **In-app tutorial** | Press **`Ctrl+T`** for the 10-lesson **LoomTrak Academy**; press **`F1`** for the compact key reference. |
+| [Terms of Use](TERMS_OF_USE.md) | No-warranty / limitation-of-liability terms and user responsibilities. |
+| [Third-party notices](THIRD_PARTY.md) | Full dependency inventory (all 156 lockfile packages + the 41 in the Linux build), licenses, system libraries and references. |
+| [License texts](THIRD_PARTY_LICENSES.md) | Verbatim license/notice files from the pinned third-party crates. |
+
+---
+
+## Building from source
+
+### Requirements
+
+- **Rust 1.85+** with Cargo (`edition = "2021"`), built with stable Rust
+  during development.
+- **Linux:** a C compiler, `pkg-config`, ALSA development files
+  (`libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora/Arch
+  `alsa-lib`) and a working X11 or Wayland session. `cpal` uses ALSA for audio;
+  `minifb` loads X11/Wayland libraries dynamically at runtime.
+- **macOS / Windows:** CPAL and minifb support both platforms, but this project
+  has only been built and tested on Linux so far. On Windows the icon is
+  provided as [`assets/icons/loomtrak.ico`](assets/icons/loomtrak.ico) for
+  packaging into an `.exe` resource.
+
+### Build commands
+
+```bash
+cargo build --release          # optimized binary at target/release/loomtrak
+cargo run --release            # build and launch immediately
+cargo test                     # 70 tests: 45 unit + 25 UI integration
+```
+
+Release builds use thin LTO, one codegen unit, symbol stripping and
+`panic = "abort"` (see `Cargo.toml`).
+
+### Application icon and desktop launcher
+
+The icon is a 32×32 pixel-art tile (plus a hand-tuned 16×16 version) defined as
+text grids in [`assets/icons/`](assets/icons): a cyan beveled **L**, a yellow
+waveform, a magenta playhead and three pattern-note cells. The same grids are
+decoded at runtime for the window icon and rendered into
+`loomtrak-{16,32,48,64,128,256,512}.png`, `loomtrak.svg`, and a multi-resolution
+Windows `loomtrak.ico`.
+
+- **X11:** LoomTrak sets `_NET_WM_ICON` automatically from both embedded sizes.
+- **Wayland:** clients cannot set a runtime icon, so compositors use the
+  installed `.desktop` entry and icon theme; LoomTrak sets its Wayland app_id to
+  `loomtrak` to match.
+
+To add LoomTrak to your application menu, dock and file associations:
+
+```bash
+install -Dm755 target/release/loomtrak ~/.local/bin/loomtrak
+install -Dm644 assets/loomtrak.desktop ~/.local/share/applications/loomtrak.desktop
+for s in 16 32 48 64 128 256 512; do
+  install -Dm644 "assets/icons/loomtrak-$s.png" \
+    "$HOME/.local/share/icons/hicolor/${s}x${s}/apps/loomtrak.png"
+done
+install -Dm644 assets/icons/loomtrak.svg ~/.local/share/icons/hicolor/scalable/apps/loomtrak.svg
+```
+
+Packagers can copy the same files from `assets/` (`loomtrak.ico` for Windows);
+PNG/ICO/SVG files are generated from the canonical `.txt` grids.
+
+---
+
+## Command line
+
+```text
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
+                                             Open the tracker GUI (optionally with a module/project)
+loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
+                                             Render a module to 16-bit stereo WAV
+loomtrak info <FILE>                         Print module, pattern and instrument details
+loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
+loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
+loomtrak help | --help                       Show help
+loomtrak version | --version                 Show version
+```
+
+GUI options (mainly for testing and documentation):
+
+```text
+--screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | lanepicker | info
+--mute-audio             Do not open an audio device
+--scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
+                         (default 2; the window is freely resizable)
+```
+
+Quick examples (run from the repository root):
+
+```bash
+# Write the demo XM, convert it to MOD, and render both
+./target/release/loomtrak demo demo.xm
+./target/release/loomtrak export-mod demo.xm -o demo.mod
+./target/release/loomtrak render demo.mod -o demo.wav --rate 48000 --duration 60
+
+# Inspect a module
+./target/release/loomtrak info assets/demo.xm
+
+# Render any editor screen without opening a window
+./target/release/loomtrak --screenshot jam.ppm --screen jam
+
+# Compatibility check with ffmpeg/libopenmpt (external tool, not bundled)
+ffmpeg -i assets/demo.xm -f null -
+```
+
+WAV export stops when playback would leave the last song order; for modules
+that loop forever via `Bxx` jumps it stops at `--duration` (default 600 s) with
+a 5 ms fade. GUI WAV export (`F11`, *Orders → Exp WAV*, or the file browser
+Export button) runs in the background with a progress dialog and safe Cancel,
+streams to a temporary file and renames it into place on success. See the
+[Reference](docs/REFERENCE.md#command-line) for full option details.
+
+---
+
+## Project layout
+
+```text
+src/
+  model.rs       Module, Pattern, Cell, Instrument, Sample, Envelope, XM effect IDs
+  xm.rs          XM 1.04 parser and writer (packed patterns, envelopes, 8/16-bit delta samples)
+  modfile.rs     ProTracker-style 31-sample MOD loader and 4-channel MOD exporter
+  project.rs     Native .loomtrak project container (embedded XM + arranger lanes)
+  wav.rs         RIFF/WAVE reader (PCM 8/16/24/32, float32, mono/stereo), 16-bit writer and streaming writer
+  wavexport.rs   Background WAV song export thread with progress, cancellation and safe rename
+  engine.rs      FT2-style tick replayer, envelopes, effects, preview, cubic mixer, Jam mode, VU/scope
+  demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
+  audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
+  error.rs       Error type
+  ui/
+    fb.rs          960x540 logical framebuffer, VGA palette, 8x8 bitmap font, primitives
+    tutorial.rs    LoomTrak Academy guided-tour lessons and target links
+    fx_assist.rs   Effect catalog, semantic parameter fields, presets and modal geometry
+    icon.rs        Embedded 16px/32px icon grids and X11 _NET_WM_ICON buffer
+    layout.rs      Shared pixel geometry, envelope/waveform mapping, Jam grid constants
+    app.rs         Application state, dual-engine/file/Jam/pattern-block/Arranger/FX Assist/export operations
+    input.rs       Keyboard/mouse state machine, keyjazz, selection/drag handling, Jam keys, dialogs
+    render.rs      All screen drawing (including sidebar/panels) and hotspots
+    mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
+tests/
+  ui_tests.rs    25 integration tests for editing, transport, dialogs, file I/O, Arranger, Jam, rendering
+docs/
+  USER_GUIDE.md  Friendly walkthrough, workflow recipes and key reference
+  REFERENCE.md   Complete controls, effects, MOD format/export, CLI, testing and scope
+assets/
+  demo.xm        Generated sample of the built-in demo (regenerate with `loomtrak demo`)
+  loomtrak.desktop
+  icons/         Pixel grids, PNG sizes, SVG, Windows ICO
+  screenshots/   UI screenshots used in the docs
+tools/
+  update-third-party-licenses.py   Regenerates THIRD_PARTY.md and THIRD_PARTY_LICENSES.md
+```
+
+---
+
+## Testing
+
+```bash
+cargo test          # 70 tests: 45 library unit tests + 25 UI integration tests
+cargo test --release
+cargo build --release
+```
+
+The suite covers XM/MOD/WAV parsing and round-trips, pattern loops/delays/
+breaks/jumps, envelope and panning/volume behavior, ping-pong playback, pattern
+editing and block operations, playback follow, dual-engine toggle, FX Assist
+mapping and UI flow, instrument/sample editing, Live Jam, Arranger lanes and
+`.loomtrak` projects, pause/resume, Song Info, guided tutorial, interactive
+scrollbars, background WAV export progress/cancel, aspect-fit mouse mapping
+for resized windows, every screen/dialog render, and application-icon decoding.
+
+Detailed compatibility cross-checks performed during development (libopenmpt /
+ffmpeg decode checks, ProTracker MOD comparisons against libxmp test modules,
+and live X11 GUI verification) are recorded in
+[`docs/REFERENCE.md`](docs/REFERENCE.md#testing-and-verification).
+
+If you change dependencies, regenerate the third-party notices (requires Python
+3 with the crate sources extracted by Cargo):
+
+```bash
+python3 tools/update-third-party-licenses.py
+```
+
+---
+
+## Compatibility and scope
+
+LoomTrak is a from-scratch tracker, not a cycle-exact reproduction of the 1990s
+binaries. It loads and saves XM, loads/exports classic 31-sample ProTracker
+MODs, and stores native `.loomtrak` projects with arranger-lane data. It does
+not implement 15-sample Soundtracker MODs, Startrekker FLT8 split patterns,
+ADPCM/OXM compressed XM samples, XM stereo samples, or XI instruments. MOD
+export is explicitly loss-aware and prints a conversion report. See
+[Scope and known differences](docs/REFERENCE.md#scope-and-known-differences-from-the-original-trackers)
+for the full list of limits and design choices.
+
+---
+
+## Contributing
+
+Issues, bug reports and pull requests are welcome on
+[GitHub](https://github.com/franticnick/loomtrak). Before submitting a change:
+
+1. Keep the retro, dependency-light design; avoid new heavyweight or copyleft
+   dependencies. All Rust dependencies must remain permissively licensed
+   (MIT/Apache-2.0-compatible); run `python3 tools/update-third-party-licenses.py`
+   if dependencies change.
+2. Run `cargo fmt --check`, `cargo test` and `cargo build --release`.
+3. Update docs/screenshots when behavior or controls change.
+4. By contributing, you agree your contribution is licensed under the
+   project's MIT License.
+
+---
+
+## License, terms and third-party software
+
+- **License:** LoomTrak is released under the **MIT License** — see
+  [`LICENSE`](LICENSE). `Cargo.toml` declares `license = "MIT"`.
+- **Terms of Use:** see [`TERMS_OF_USE.md`](TERMS_OF_USE.md). LoomTrak is
+  provided **“as is”, without warranties of any kind**; you use it at your own
+  risk and are responsible for backing up your work, safe listening volume,
+  and having the rights to any music/samples you load or distribute. To the
+  fullest extent permitted by law, the authors, contributors and distributors
+  are **not liable for any loss, damage or other liability** connected with
+  the software.
+- **Third-party software:** direct dependencies are `cpal` (Apache-2.0),
+  `minifb` (MIT OR Apache-2.0), `font8x8` (MIT) and `libc` (MIT OR
+  Apache-2.0). All 156 third-party packages pinned in `Cargo.lock` use
+  permissive licenses; the Linux build compiles 41 of them. Full inventory,
+  system-library notes and behavioral references are in
+  [`THIRD_PARTY.md`](THIRD_PARTY.md); verbatim license and notice texts are in
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). No GPL/LGPL/AGPL code is
+  required or copied by this repository's build.
+- **Name & independence:** LoomTrak is an independent project and is not
+  affiliated with or endorsed by the authors or rights holders of FastTracker
+  II or ProTracker. “FastTracker”, “FastTracker II” and “ProTracker” are used
+  only to describe file-format and workflow compatibility. The name “LoomTrak”
+  was chosen after checking web/trademark searches, package registries and
+  domain/DNS availability; this is not legal advice.
+
+<p align="center"><sub>Built with Rust · XM + MOD · dual-engine retro tracker</sub></p>

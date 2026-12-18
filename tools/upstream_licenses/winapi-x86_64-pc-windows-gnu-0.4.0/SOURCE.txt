@@ -1,0 +1,3 @@
+Repository: https://github.com/retep998/winapi-rs
+Commit: 5b1829956ef645f3c2f8236ba18bb198ca4c2468
+Source files: LICENSE-APACHE, LICENSE-MIT

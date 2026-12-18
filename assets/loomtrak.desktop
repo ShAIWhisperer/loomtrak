@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LoomTrak
+GenericName=Dual-engine retro tracker
+Comment=Compose and play XM and ProTracker MOD modules
+Exec=loomtrak %f
+Icon=loomtrak
+Terminal=false
+Categories=AudioVideo;Audio;Music;Sequencer;
+MimeType=audio/x-xm;audio/x-mod;application/x-loomtrak;
+StartupNotify=false

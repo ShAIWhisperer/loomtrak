@@ -1,0 +1,2525 @@
+//! FastTracker II-style replayer and software mixer.
+//!
+//! The engine processes rows at tick resolution using FT2's 2.5/BPM timing,
+//! XM effect semantics and instrument envelopes, and mixes all channels with
+//! cubic interpolation into stereo float audio.
+
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+use std::sync::OnceLock;
+
+use crate::model::*;
+
+pub const SCOPE_LEN: usize = 512;
+const MASTER_GAIN: f32 = 0.55;
+const INTERNAL_CHANNELS: usize = MAX_CHANNELS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayMode {
+    Song,
+    Pattern,
+    /// Live clip launcher: loops the current order and switches to a queued
+    /// order at the next pattern boundary.
+    Jam,
+}
+
+/// Precomputed period tables (96 notes x 16 finetune values, 16 per note).
+fn linear_period_lut() -> &'static [i32; 1936] {
+    static LUT: OnceLock<[i32; 1936]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut t = [0i32; 1936];
+        for (i, v) in t.iter_mut().enumerate() {
+            *v = (1936 - i as i32) * 4;
+        }
+        t
+    })
+}
+
+fn amiga_period_lut() -> &'static [i32; 1936] {
+    static LUT: OnceLock<[i32; 1936]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        // Nominal mid-C=8363Hz tuning: period = round(1712*64 / 2^((368+i)/192)).
+        let mut t = [0i32; 1936];
+        for (i, v) in t.iter_mut().enumerate() {
+            let p = 109568.0 / 2f64.powf((368 + i) as f64 / 192.0);
+            *v = (p.round() as i32).max(1);
+        }
+        t
+    })
+}
+
+fn vibrato_table() -> &'static [u8; 32] {
+    static T: OnceLock<[u8; 32]> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = [0u8; 32];
+        for (i, v) in t.iter_mut().enumerate() {
+            *v = (255.0 * (i as f64 * std::f64::consts::PI / 32.0).sin()).floor() as u8;
+        }
+        t
+    })
+}
+
+fn auto_vib_sine() -> &'static [i8; 256] {
+    static T: OnceLock<[i8; 256]> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = [0i8; 256];
+        for (i, v) in t.iter_mut().enumerate() {
+            let x = -(i as f64) * std::f64::consts::TAU / 256.0;
+            *v = (64.0 * x.sin()).round() as i8;
+        }
+        t
+    })
+}
+
+/// Period value for an actual (relative-note-adjusted) XM note 1..=121.
+fn note_period(linear: bool, note: i32, finetune: i8) -> i32 {
+    let fine = ((finetune >> 3) as i32 + 16).clamp(0, 31);
+    let idx = (((note - 1) * 16 + fine).clamp(0, 1935)) as usize;
+    if linear {
+        linear_period_lut()[idx]
+    } else {
+        amiga_period_lut()[idx]
+    }
+}
+
+fn period_to_step(period: i32, linear: bool, mix_rate: u32) -> f64 {
+    let p = period.max(1) as f64;
+    let hz = if linear {
+        8363.0 * 2f64.powf((4608.0 - p) / 768.0)
+    } else {
+        8363.0 * 1712.0 / p
+    };
+    hz / mix_rate as f64
+}
+
+fn transpose_period(period: i32, semitones: i32, linear: bool) -> i32 {
+    if semitones == 0 {
+        return period.max(1);
+    }
+    let p = if linear {
+        period as f64 - semitones as f64 * 64.0
+    } else {
+        period as f64 / 2f64.powf(semitones as f64 / 12.0)
+    };
+    (p.round() as i32).clamp(1, 31999)
+}
+
+#[derive(Clone, Copy)]
+struct EnvEval {
+    tick: i32,
+    pos: usize,
+}
+
+fn eval_envelope(env: &Envelope, st: &mut EnvEval, key_off: bool) -> i32 {
+    let pts = &env.points;
+    if !env.enabled() || pts.is_empty() {
+        return 64;
+    }
+    let last = pts.len() - 1;
+    st.tick = st.tick.saturating_add(1).max(0);
+
+    let sustain_idx = (env.sustain as usize).min(last);
+    let sustain_on = env.sustain_enabled();
+    let loop_start = (env.loop_start as usize).min(last);
+    let loop_end = (env.loop_end as usize).min(last);
+
+    let mut held = false;
+    if sustain_on && !key_off {
+        let sx = pts[sustain_idx].0 as i32;
+        if st.tick >= sx {
+            st.tick = sx;
+            held = true;
+        }
+    }
+    if env.loop_enabled() && loop_end > loop_start {
+        let x0 = pts[loop_start].0 as i32;
+        let x1 = pts[loop_end].0 as i32;
+        if x1 > x0 && !(held && sustain_idx == loop_end) && st.tick >= x1 {
+            let span = x1 - x0;
+            st.tick = x0 + (st.tick - x1) % span;
+        }
+    }
+
+    let t = st.tick;
+    let value;
+    if t <= pts[0].0 as i32 {
+        value = pts[0].1 as i32;
+        st.pos = 0;
+    } else if t >= pts[last].0 as i32 {
+        value = pts[last].1 as i32;
+        st.pos = last;
+    } else {
+        let mut seg = last.saturating_sub(1);
+        for i in 0..last {
+            if t >= pts[i].0 as i32 && t < pts[i + 1].0 as i32 {
+                seg = i;
+                break;
+            }
+        }
+        st.pos = seg;
+        let (x0, y0) = pts[seg];
+        let (x1, y1) = pts[seg + 1];
+        if x1 <= x0 {
+            value = y1 as i32;
+        } else {
+            let dy = y1 as i32 - y0 as i32;
+            value = y0 as i32 + (dy * (t - x0 as i32)) / (x1 as i32 - x0 as i32);
+        }
+    }
+    value.clamp(0, 64)
+}
+
+#[derive(Clone, Copy)]
+struct Channel {
+    active: bool,
+    instrument: u8,
+    sample_idx: usize,
+    note: u8,  // raw XM note 1..=96 (C-0..B-7)
+    pos: f64,  // sample position in frames
+    step: f64, // frames per output frame
+    real_period: i32,
+    out_period: i32,
+    final_period: i32,
+    porta_target_period: i32,
+    porta_direction: i8, // 0 none, 1 slide down / reached, 2 slide up
+    porta_speed: i32,
+    semitone_porta: bool,
+    finetune: i8,
+    relative_note: i8,
+    old_vol: i32,
+    old_pan: i32,
+    real_vol: i32,
+    out_vol: i32,
+    out_pan: i32,
+    final_pan: i32,
+    final_vol: f32,
+    key_off: bool,
+    vol_env_tick: i32,
+    vol_env_pos: usize,
+    pan_env_tick: i32,
+    pan_env_pos: usize,
+    fadeout_vol: i32,
+    fadeout_speed: i32,
+    vib_pos: u8,
+    vib_speed: u8,
+    vib_depth: u8,
+    trem_pos: u8,
+    trem_speed: u8,
+    trem_depth: u8,
+    /// Low nibble = vibrato control/waveform, high nibble = tremolo control.
+    vib_ctrl: u8,
+    auto_vib_pos: u8,
+    auto_vib_amp: u16,
+    auto_vib_sweep: u16,
+    effect: u8,
+    param: u8,
+    vol_col: u8,
+    pitch_slide_up_speed: u8,
+    pitch_slide_down_speed: u8,
+    fine_up_speed: u8,
+    fine_down_speed: u8,
+    extra_fine_up_speed: u8,
+    extra_fine_down_speed: u8,
+    vol_slide_speed: u8,
+    global_vol_slide_speed: u8,
+    panning_slide_speed: u8,
+    retrig_speed: u8,
+    retrig_vol: u8,
+    retrig_counter: u8,
+    tremor_pos: u8,
+    tremor_param: u8,
+    pattern_loop_start: u8,
+    pattern_loop_count: u8,
+    sample_offset_mem: u8,
+    row_note: u8,
+    row_instrument: u8,
+    row_vol_col: u8,
+}
+
+impl Channel {
+    fn silent() -> Self {
+        Channel {
+            active: false,
+            instrument: 0,
+            sample_idx: 0,
+            note: 0,
+            pos: 0.0,
+            step: 0.0,
+            real_period: 0,
+            out_period: 0,
+            final_period: 0,
+            porta_target_period: 0,
+            porta_direction: 0,
+            porta_speed: 0,
+            semitone_porta: false,
+            finetune: 0,
+            relative_note: 0,
+            old_vol: 0,
+            old_pan: 128,
+            real_vol: 0,
+            out_vol: 0,
+            out_pan: 128,
+            final_pan: 128,
+            final_vol: 0.0,
+            key_off: false,
+            vol_env_tick: -1,
+            vol_env_pos: 0,
+            pan_env_tick: -1,
+            pan_env_pos: 0,
+            fadeout_vol: 32768,
+            fadeout_speed: 0,
+            vib_pos: 0,
+            vib_speed: 0,
+            vib_depth: 0,
+            trem_pos: 0,
+            trem_speed: 0,
+            trem_depth: 0,
+            vib_ctrl: 0,
+            auto_vib_pos: 0,
+            auto_vib_amp: 0,
+            auto_vib_sweep: 0,
+            effect: 0,
+            param: 0,
+            vol_col: 0,
+            pitch_slide_up_speed: 0,
+            pitch_slide_down_speed: 0,
+            fine_up_speed: 0,
+            fine_down_speed: 0,
+            extra_fine_up_speed: 0,
+            extra_fine_down_speed: 0,
+            vol_slide_speed: 0,
+            global_vol_slide_speed: 0,
+            panning_slide_speed: 0,
+            retrig_speed: 0,
+            retrig_vol: 0,
+            retrig_counter: 0,
+            tremor_pos: 0,
+            tremor_param: 0,
+            pattern_loop_start: 0,
+            pattern_loop_count: 0,
+            sample_offset_mem: 0,
+            row_note: 0,
+            row_instrument: 0,
+            row_vol_col: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PreviewState {
+    instrument: u8,
+    sample_idx: usize,
+    pos: f64,
+    step: f64,
+    volume: f32,
+    pan: f32,
+}
+
+pub struct Engine {
+    pub module: Module,
+    pub mix_rate: u32,
+    pub playing: bool,
+    /// Transport is active but frozen in place (see `toggle_pause`).
+    pub paused: bool,
+    pub mode: PlayMode,
+    /// Order queued in Jam mode to start at the next pattern boundary.
+    pub queued_jam_order: Option<usize>,
+    /// When true, song playback stops when it would leave the last order.
+    pub stop_at_end: bool,
+    pub finished: bool,
+    pub song_pos: usize,
+    pub pattern_index: usize,
+    pub row: usize,
+    /// Current tick index within the row (0 = first tick of the row).
+    pub tick: u32,
+    pub speed: u32,
+    pub bpm: u32,
+    pub global_volume: u8,
+    channels: [Channel; INTERNAL_CHANNELS],
+    pub mute: [bool; MAX_CHANNELS],
+    pub solo: [bool; MAX_CHANNELS],
+    pos_jump_flag: bool,
+    jump_order: Option<usize>,
+    break_row: Option<usize>,
+    pattern_loop_jump: Option<usize>,
+    pattern_delay_pending: u32,
+    pattern_delay_repeat: u32,
+    frames_left: f64,
+    pub elapsed_seconds: f64,
+    pub total_ticks: u64,
+    preview: Option<PreviewState>,
+    // Metering / UI data
+    pub vu_l: [f32; MAX_CHANNELS],
+    pub vu_r: [f32; MAX_CHANNELS],
+    peak_l: [f32; MAX_CHANNELS],
+    peak_r: [f32; MAX_CHANNELS],
+    pub scope: [f32; SCOPE_LEN],
+    pub scope_pos: usize,
+}
+
+impl Engine {
+    pub fn new(module: Module, mix_rate: u32) -> Self {
+        let speed = module.speed.max(1) as u32;
+        let bpm = module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
+        Engine {
+            module,
+            mix_rate: mix_rate.max(8000),
+            playing: false,
+            paused: false,
+            mode: PlayMode::Song,
+            queued_jam_order: None,
+            stop_at_end: false,
+            finished: false,
+            song_pos: 0,
+            pattern_index: 0,
+            row: 0,
+            tick: 0,
+            speed,
+            bpm,
+            global_volume: 64,
+            channels: [Channel::silent(); INTERNAL_CHANNELS],
+            mute: [false; MAX_CHANNELS],
+            solo: [false; MAX_CHANNELS],
+            pos_jump_flag: false,
+            jump_order: None,
+            break_row: None,
+            pattern_loop_jump: None,
+            pattern_delay_pending: 0,
+            pattern_delay_repeat: 0,
+            frames_left: 0.0,
+            elapsed_seconds: 0.0,
+            total_ticks: 0,
+            preview: None,
+            vu_l: [0.0; MAX_CHANNELS],
+            vu_r: [0.0; MAX_CHANNELS],
+            peak_l: [0.0; MAX_CHANNELS],
+            peak_r: [0.0; MAX_CHANNELS],
+            scope: [0.0; SCOPE_LEN],
+            scope_pos: 0,
+        }
+    }
+
+    pub fn set_mix_rate(&mut self, rate: u32) {
+        self.mix_rate = rate.max(8000);
+        for i in 0..self.module.channels {
+            self.update_channel(i);
+        }
+    }
+
+    /// Replace the module and stop playback. Mute/solo states are preserved.
+    pub fn set_module(&mut self, module: Module) {
+        self.stop();
+        self.module = module;
+        self.speed = self.module.speed.max(1) as u32;
+        self.bpm = self.module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
+        self.global_volume = 64;
+        self.song_pos = 0;
+        self.pattern_index = self.module.pattern_for_order(0);
+        self.row = 0;
+        self.elapsed_seconds = 0.0;
+        self.total_ticks = 0;
+        self.clear_channels();
+        self.vu_l = [0.0; MAX_CHANNELS];
+        self.vu_r = [0.0; MAX_CHANNELS];
+        self.scope = [0.0; SCOPE_LEN];
+    }
+
+    pub fn clear_channels(&mut self) {
+        for ch in self.channels.iter_mut() {
+            *ch = Channel::silent();
+        }
+    }
+
+    fn reset_song_state(&mut self) {
+        self.clear_channels();
+        self.pos_jump_flag = false;
+        self.jump_order = None;
+        self.break_row = None;
+        self.pattern_loop_jump = None;
+        self.pattern_delay_pending = 0;
+        self.pattern_delay_repeat = 0;
+        self.speed = self.module.speed.clamp(1, MAX_SPEED) as u32;
+        self.bpm = self.module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
+        self.global_volume = 64;
+        self.tick = 0;
+        self.elapsed_seconds = 0.0;
+        self.total_ticks = 0;
+        self.finished = false;
+        self.paused = false;
+        self.queued_jam_order = None;
+        self.vu_l = [0.0; MAX_CHANNELS];
+        self.vu_r = [0.0; MAX_CHANNELS];
+        self.scope = [0.0; SCOPE_LEN];
+        self.scope_pos = 0;
+    }
+
+    fn current_rows(&self) -> usize {
+        self.module
+            .pattern_at(self.pattern_index)
+            .map(|p| p.rows)
+            .unwrap_or(64)
+    }
+
+    /// Start playing the song from an order index and row.
+    pub fn play_song(&mut self, order: usize, row: usize) {
+        self.reset_song_state();
+        self.mode = PlayMode::Song;
+        let len = self.module.orders.len().max(1);
+        self.song_pos = order.min(len - 1);
+        self.pattern_index = self.module.pattern_for_order(self.song_pos);
+        let rows = self.current_rows();
+        self.row = row.min(rows.saturating_sub(1));
+        self.playing = true;
+        self.tick = 0;
+        self.preview = None;
+        self.run_tick_zero(true);
+        self.frames_left = self.tick_duration_frames();
+    }
+
+    /// Play a single pattern in a loop, starting at a row.
+    pub fn play_pattern(&mut self, pattern: usize, row: usize) {
+        self.reset_song_state();
+        self.mode = PlayMode::Pattern;
+        self.pattern_index = pattern.min(self.module.patterns.len().saturating_sub(1));
+        let rows = self.current_rows();
+        self.row = row.min(rows.saturating_sub(1));
+        self.playing = true;
+        self.tick = 0;
+        self.preview = None;
+        self.run_tick_zero(true);
+        self.frames_left = self.tick_duration_frames();
+    }
+
+    /// Start the Live Jam clip launcher on an order. The order loops on itself
+    /// until another order is queued with [`Engine::queue_jam_order`].
+    pub fn play_jam(&mut self, order: usize) {
+        self.reset_song_state();
+        self.mode = PlayMode::Jam;
+        let len = self.module.orders.len().max(1);
+        self.song_pos = order.min(len - 1);
+        self.pattern_index = self.module.pattern_for_order(self.song_pos);
+        self.row = 0;
+        self.playing = true;
+        self.tick = 0;
+        self.preview = None;
+        self.queued_jam_order = None;
+        self.run_tick_zero(true);
+        self.frames_left = self.tick_duration_frames();
+    }
+
+    /// Queue an order to switch to at the next pattern boundary in Jam mode.
+    pub fn queue_jam_order(&mut self, order: usize) {
+        if self.mode == PlayMode::Jam && self.playing {
+            let len = self.module.orders.len().max(1);
+            self.queued_jam_order = Some(order.min(len - 1));
+        }
+    }
+
+    /// Toggle pause for active playback. Returns `None` when nothing is
+    /// playing, otherwise `Some(paused)` with the new state. Pausing freezes
+    /// the replayer (row/tick/frame timing, envelopes, sample positions and
+    /// effect memories) and outputs silence until resumed.
+    pub fn toggle_pause(&mut self) -> Option<bool> {
+        if !self.playing {
+            return None;
+        }
+        self.paused = !self.paused;
+        Some(self.paused)
+    }
+
+    pub fn stop(&mut self) {
+        self.playing = false;
+        self.finished = false;
+        self.paused = false;
+        self.queued_jam_order = None;
+        self.preview = None;
+        for ch in self.channels.iter_mut() {
+            ch.active = false;
+            ch.final_vol = 0.0;
+            ch.final_period = 0;
+        }
+        self.vu_l = [0.0; MAX_CHANNELS];
+        self.vu_r = [0.0; MAX_CHANNELS];
+    }
+
+    /// Stop or pause? This clone stops cleanly; kept as a separate name for UI.
+    pub fn stop_preview(&mut self) {
+        self.preview = None;
+    }
+
+    pub fn is_muted_by_user(&self, ch: usize) -> bool {
+        let any_solo = self.solo.iter().take(self.module.channels).any(|&s| s);
+        self.mute.get(ch).copied().unwrap_or(false)
+            || (any_solo && !self.solo.get(ch).copied().unwrap_or(false))
+    }
+
+    pub fn channel_final_volume(&self, ch: usize) -> f32 {
+        self.channels.get(ch).map(|c| c.final_vol).unwrap_or(0.0)
+    }
+
+    pub fn channel_is_active(&self, ch: usize) -> bool {
+        self.channels.get(ch).map(|c| c.active).unwrap_or(false)
+    }
+
+    pub fn channel_note(&self, ch: usize) -> u8 {
+        self.channels.get(ch).map(|c| c.note).unwrap_or(0)
+    }
+
+    pub fn channel_instrument(&self, ch: usize) -> u8 {
+        self.channels.get(ch).map(|c| c.instrument).unwrap_or(0)
+    }
+
+    fn tick_duration_frames(&self) -> f64 {
+        self.mix_rate as f64 * 2.5 / self.bpm.max(1) as f64
+    }
+
+    // ---- Instrument helpers ------------------------------------------------
+
+    fn reset_volumes(ch: &mut Channel) {
+        ch.real_vol = ch.old_vol;
+        ch.out_vol = ch.old_vol;
+        ch.out_pan = ch.old_pan;
+    }
+
+    fn trigger_instrument(&mut self, ch: &mut Channel) {
+        if ch.vib_ctrl & 0x04 == 0 {
+            ch.vib_pos = 0;
+        }
+        if ch.vib_ctrl & 0x40 == 0 {
+            ch.trem_pos = 0;
+        }
+        ch.retrig_counter = 0;
+        ch.tremor_pos = 0;
+        ch.key_off = false;
+        let idx = ch.instrument.saturating_sub(1) as usize;
+        let Some(ins) = self.module.instruments.get(idx) else {
+            return;
+        };
+        if ins.vol_env.enabled() {
+            ch.vol_env_tick = -1;
+            ch.vol_env_pos = 0;
+        }
+        if ins.pan_env.enabled() {
+            ch.pan_env_tick = -1;
+            ch.pan_env_pos = 0;
+        }
+        ch.fadeout_speed = ins.fadeout as i32;
+        ch.fadeout_vol = 32768;
+        let depth = ins.vibrato.depth as u16;
+        if depth > 0 {
+            ch.auto_vib_pos = 0;
+            if ins.vibrato.sweep > 0 {
+                ch.auto_vib_amp = 0;
+                ch.auto_vib_sweep = (depth << 8) / ins.vibrato.sweep as u16;
+            } else {
+                ch.auto_vib_amp = depth << 8;
+                ch.auto_vib_sweep = 0;
+            }
+        } else {
+            ch.auto_vib_pos = 0;
+            ch.auto_vib_amp = 0;
+            ch.auto_vib_sweep = 0;
+        }
+    }
+
+    fn key_off(&mut self, ch: &mut Channel) {
+        ch.key_off = true;
+        let idx = ch.instrument.saturating_sub(1) as usize;
+        let Some(ins) = self.module.instruments.get(idx) else {
+            ch.real_vol = 0;
+            ch.out_vol = 0;
+            return;
+        };
+        if !ins.vol_env.enabled() {
+            ch.real_vol = 0;
+            ch.out_vol = 0;
+        }
+    }
+
+    fn trigger_note(&mut self, ch: &mut Channel, mut note: u8, effect: u8, param: u8) {
+        if note == NOTE_OFF {
+            self.key_off(ch);
+            return;
+        }
+        if note == 0 {
+            note = ch.note;
+            if note == 0 {
+                return;
+            }
+        }
+        ch.note = note;
+        let idx = ch.instrument.saturating_sub(1) as usize;
+        let Some(ins) = self.module.instruments.get(idx) else {
+            ch.active = false;
+            return;
+        };
+        let map_idx = (note.min(96) as usize).saturating_sub(1);
+        let smp_idx = ins.sample_map[map_idx] as usize;
+        let Some(sample) = ins.samples.get(smp_idx) else {
+            ch.active = false;
+            return;
+        };
+        ch.sample_idx = smp_idx;
+        ch.relative_note = sample.rel_note;
+        ch.old_vol = sample.volume.min(64) as i32;
+        ch.old_pan = sample.panning as i32;
+        ch.finetune = if effect == FX_EXTENDED && (param & 0xF0) == 0x50 {
+            (((param & 0x0F) as i32 * 16) - 128) as i8
+        } else {
+            sample.finetune
+        };
+        let actual = note as i32 + sample.rel_note as i32;
+        if actual < 1 || actual > 121 || sample.data.is_empty() {
+            ch.active = false;
+            return;
+        }
+        let period = note_period(self.module.linear(), actual, ch.finetune);
+        ch.real_period = period;
+        ch.out_period = period;
+        ch.final_period = period;
+        let mut start = 0.0f64;
+        if effect == FX_SAMPLE_OFFSET {
+            if param > 0 {
+                ch.sample_offset_mem = param;
+            }
+            start = ch.sample_offset_mem as f64 * 256.0;
+        }
+        ch.pos = start;
+        ch.active = true;
+    }
+
+    // ---- Envelopes / per-tick channel update -------------------------------
+
+    fn update_channel(&mut self, ch_idx: usize) {
+        if ch_idx >= self.module.channels || ch_idx >= INTERNAL_CHANNELS {
+            return;
+        }
+        let mut ch = self.channels[ch_idx];
+        let linear = self.module.linear();
+        let ins_idx = ch.instrument.saturating_sub(1) as usize;
+        let ins = self.module.instruments.get(ins_idx).cloned();
+
+        let mut vol_env_factor = 1.0f32;
+        let mut pan_env_value: Option<i32> = None;
+        let mut final_period = ch.out_period;
+
+        if let Some(ins) = ins {
+            if ch.key_off {
+                if ch.fadeout_speed > ch.fadeout_vol {
+                    ch.fadeout_vol = 0;
+                    ch.fadeout_speed = 0;
+                } else {
+                    ch.fadeout_vol -= ch.fadeout_speed;
+                }
+            }
+
+            if ins.vol_env.enabled() {
+                let mut st = EnvEval {
+                    tick: ch.vol_env_tick,
+                    pos: ch.vol_env_pos,
+                };
+                let v = eval_envelope(&ins.vol_env, &mut st, ch.key_off);
+                ch.vol_env_tick = st.tick;
+                ch.vol_env_pos = st.pos;
+                vol_env_factor = v as f32 / 64.0;
+            }
+            if ins.pan_env.enabled() {
+                let mut st = EnvEval {
+                    tick: ch.pan_env_tick,
+                    pos: ch.pan_env_pos,
+                };
+                let v = eval_envelope(&ins.pan_env, &mut st, ch.key_off);
+                ch.pan_env_tick = st.tick;
+                ch.pan_env_pos = st.pos;
+                pan_env_value = Some(v);
+            }
+
+            let depth = ins.vibrato.depth as u16;
+            if depth > 0 {
+                if ch.auto_vib_sweep > 0 {
+                    if !ch.key_off {
+                        let next = ch.auto_vib_amp.saturating_add(ch.auto_vib_sweep);
+                        if next > (depth << 8) {
+                            ch.auto_vib_amp = depth << 8;
+                            ch.auto_vib_sweep = 0;
+                        } else {
+                            ch.auto_vib_amp = next;
+                        }
+                    }
+                }
+                ch.auto_vib_pos = ch.auto_vib_pos.wrapping_add(ins.vibrato.rate);
+                let pos = ch.auto_vib_pos as usize;
+                let val: i32 = match ins.vibrato.kind & 3 {
+                    1 => {
+                        if ch.auto_vib_pos > 127 {
+                            64
+                        } else {
+                            -64
+                        }
+                    }
+                    2 => ((((ch.auto_vib_pos >> 1) as i32) + 64) & 127) - 64,
+                    3 => ((-((ch.auto_vib_pos >> 1) as i32) + 64) & 127) - 64,
+                    _ => auto_vib_sine()[pos] as i32,
+                };
+                let delta = (val * ch.auto_vib_amp as i32) >> 14;
+                final_period = (ch.out_period + delta).clamp(1, 31999);
+            }
+        }
+        ch.final_period = final_period;
+
+        // Final pan with panning envelope.
+        if let Some(ev) = pan_env_value {
+            let delta = ev - 32;
+            let pan_mul = (ch.out_pan - 128).abs() + 128;
+            let pan_add = (delta * pan_mul) / 32;
+            ch.final_pan = (ch.out_pan + pan_add).clamp(0, 255);
+        } else {
+            ch.final_pan = ch.out_pan.clamp(0, 255);
+        }
+
+        let base = (self.global_volume as f32 / 64.0)
+            * (ch.out_vol.clamp(0, 64) as f32 / 64.0)
+            * (ch.fadeout_vol.clamp(0, 32768) as f32 / 32768.0)
+            * vol_env_factor;
+        ch.final_vol = if ch.active { base.max(0.0) } else { 0.0 };
+        ch.step = period_to_step(ch.final_period, linear, self.mix_rate);
+        self.channels[ch_idx] = ch;
+    }
+
+    // ---- Effect implementations --------------------------------------------
+
+    fn do_vibrato(&self, ch: &mut Channel) {
+        let mut tmp = ((ch.vib_pos >> 2) & 0x1F) as usize;
+        match ch.vib_ctrl & 3 {
+            0 => tmp = vibrato_table()[tmp] as usize,
+            1 => {
+                let mut v = ((tmp as u8) << 3) as u8;
+                if (ch.vib_pos as i8) < 0 {
+                    v = !v;
+                }
+                tmp = v as usize;
+            }
+            _ => tmp = 255,
+        }
+        let delta = ((tmp as i32) * (ch.vib_depth as i32)) >> 5;
+        ch.out_period = if (ch.vib_pos as i8) < 0 {
+            (ch.real_period - delta).clamp(1, 31999)
+        } else {
+            (ch.real_period + delta).clamp(1, 31999)
+        };
+        ch.vib_pos = ch.vib_pos.wrapping_add(ch.vib_speed);
+    }
+
+    fn arpeggio(&self, ch: &mut Channel, param: u8, tick: u32) {
+        let t = tick % 3;
+        if t == 0 {
+            ch.out_period = ch.real_period;
+        } else {
+            let semi = if t == 1 { param >> 4 } else { param & 0x0F };
+            ch.out_period = if semi == 0 {
+                ch.real_period
+            } else {
+                transpose_period(ch.real_period, semi as i32, self.module.linear())
+            };
+        }
+    }
+
+    fn pitch_slide_up(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.pitch_slide_up_speed
+        } else {
+            param
+        };
+        ch.pitch_slide_up_speed = p;
+        ch.real_period = (ch.real_period - p as i32 * 4).clamp(1, 31999);
+        ch.out_period = ch.real_period;
+    }
+
+    fn pitch_slide_down(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.pitch_slide_down_speed
+        } else {
+            param
+        };
+        ch.pitch_slide_down_speed = p;
+        ch.real_period = (ch.real_period + p as i32 * 4).clamp(1, 31999);
+        ch.out_period = ch.real_period;
+    }
+
+    fn fine_pitch_slide_up(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 { ch.fine_up_speed } else { param };
+        ch.fine_up_speed = p;
+        ch.real_period = (ch.real_period - p as i32 * 4).clamp(1, 31999);
+        ch.out_period = ch.real_period;
+    }
+
+    fn fine_pitch_slide_down(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.fine_down_speed
+        } else {
+            param
+        };
+        ch.fine_down_speed = p;
+        ch.real_period = (ch.real_period + p as i32 * 4).clamp(1, 31999);
+        ch.out_period = ch.real_period;
+    }
+
+    fn extra_fine_porta(&self, ch: &mut Channel, param: u8) {
+        let kind = param >> 4;
+        let mut p = param & 0x0F;
+        match kind {
+            1 => {
+                if p == 0 {
+                    p = ch.extra_fine_up_speed;
+                }
+                ch.extra_fine_up_speed = p;
+                ch.real_period = (ch.real_period - p as i32).clamp(1, 31999);
+                ch.out_period = ch.real_period;
+            }
+            2 => {
+                if p == 0 {
+                    p = ch.extra_fine_down_speed;
+                }
+                ch.extra_fine_down_speed = p;
+                ch.real_period = (ch.real_period + p as i32).clamp(1, 31999);
+                ch.out_period = ch.real_period;
+            }
+            _ => {}
+        }
+    }
+
+    fn portamento(&self, ch: &mut Channel) {
+        if ch.porta_direction == 0 {
+            return;
+        }
+        if ch.porta_direction > 1 {
+            ch.real_period -= ch.porta_speed;
+            if ch.real_period <= ch.porta_target_period {
+                ch.porta_direction = 1;
+                ch.real_period = ch.porta_target_period;
+            }
+        } else {
+            ch.real_period += ch.porta_speed;
+            if ch.real_period >= ch.porta_target_period {
+                ch.real_period = ch.porta_target_period;
+            }
+        }
+        ch.real_period = ch.real_period.clamp(1, 31999);
+        if ch.semitone_porta {
+            // Quantize the slide output to semitone steps.
+            let linear = self.module.linear();
+            let base = if linear {
+                4608i32
+            } else {
+                note_period(false, 49, 0)
+            };
+            if linear {
+                let rel = base - ch.real_period;
+                let steps = (rel as f64 / 64.0).round() as i32;
+                ch.out_period = (base - steps * 64).clamp(1, 31999);
+            } else {
+                let semis = 12.0 * (ch.real_period as f64 / base as f64).log2();
+                ch.out_period = (base as f64 * 2f64.powf(semis.round() / 12.0)).round() as i32;
+                ch.out_period = ch.out_period.clamp(1, 31999);
+            }
+        } else {
+            ch.out_period = ch.real_period;
+        }
+    }
+
+    fn prepare_portamento(&mut self, ch: &mut Channel, cell: Cell, inst: u8) {
+        if cell.note > 0 {
+            if cell.note == NOTE_OFF {
+                self.key_off(ch);
+            } else {
+                let actual = cell.note as i32 + ch.relative_note as i32;
+                if (1..=121).contains(&actual) {
+                    let target = note_period(self.module.linear(), actual, ch.finetune);
+                    ch.porta_target_period = target;
+                    ch.porta_direction = if target == ch.real_period {
+                        0
+                    } else if target > ch.real_period {
+                        1
+                    } else {
+                        2
+                    };
+                }
+            }
+        }
+        if inst > 0 {
+            Self::reset_volumes(ch);
+            if cell.note != NOTE_OFF {
+                self.trigger_instrument(ch);
+            }
+        }
+    }
+
+    fn vol_slide(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.vol_slide_speed
+        } else {
+            param
+        };
+        ch.vol_slide_speed = p;
+        let mut nv = ch.real_vol;
+        if p & 0xF0 == 0 {
+            nv -= p as i32;
+            if nv < 0 {
+                nv = 0;
+            }
+        } else {
+            nv += (p >> 4) as i32;
+            if nv > 64 {
+                nv = 64;
+            }
+        }
+        ch.real_vol = nv;
+        ch.out_vol = nv;
+    }
+
+    fn global_vol_slide(&mut self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.global_vol_slide_speed
+        } else {
+            param
+        };
+        ch.global_vol_slide_speed = p;
+        let mut nv = self.global_volume as i32;
+        if p & 0xF0 == 0 {
+            nv -= p as i32;
+            if nv < 0 {
+                nv = 0;
+            }
+        } else {
+            nv += (p >> 4) as i32;
+            if nv > 64 {
+                nv = 64;
+            }
+        }
+        self.global_volume = nv as u8;
+    }
+
+    fn fine_vol_slide_up(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 { ch.fine_up_speed } else { param };
+        // FT2 keeps a separate memory for fine volume slides via E Ax/Ex? The
+        // reference reuses the channel's fine volume slide memories.
+        ch.fine_up_speed = p;
+        ch.real_vol = (ch.real_vol + p as i32).min(64);
+        ch.out_vol = ch.real_vol;
+    }
+
+    fn fine_vol_slide_down(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.fine_down_speed
+        } else {
+            param
+        };
+        ch.fine_down_speed = p;
+        ch.real_vol = (ch.real_vol - p as i32).max(0);
+        ch.out_vol = ch.real_vol;
+    }
+
+    fn panning_slide(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 {
+            ch.panning_slide_speed
+        } else {
+            param
+        };
+        ch.panning_slide_speed = p;
+        let mut np = ch.out_pan;
+        if p & 0xF0 == 0 {
+            np -= p as i32;
+            if np < 0 {
+                np = 0;
+            }
+        } else {
+            np += (p >> 4) as i32;
+            if np > 255 {
+                np = 255;
+            }
+        }
+        ch.out_pan = np.clamp(0, 255);
+    }
+
+    fn key_off_cmd(&mut self, ch: &mut Channel, param: u8, tick: u32) {
+        if (param & 31) as u32 == tick {
+            self.key_off(ch);
+        }
+    }
+
+    fn set_envelope_position(&self, ch: &mut Channel, param: u8) {
+        let idx = ch.instrument.saturating_sub(1) as usize;
+        let Some(ins) = self.module.instruments.get(idx) else {
+            return;
+        };
+        if ins.vol_env.enabled() {
+            ch.vol_env_tick = param as i32 - 1;
+            ch.vol_env_pos = 0;
+        }
+        if ins.pan_env.enabled() {
+            ch.pan_env_tick = param as i32 - 1;
+            ch.pan_env_pos = 0;
+        }
+    }
+
+    fn multi_note_retrig(
+        &mut self,
+        ch: &mut Channel,
+        param: u8,
+        vol_column_data: u8,
+        initial: bool,
+    ) {
+        let mut speed = param & 0x0F;
+        if speed == 0 {
+            speed = ch.retrig_speed;
+        }
+        ch.retrig_speed = speed;
+        let mut vol = param >> 4;
+        if vol == 0 {
+            vol = ch.retrig_vol;
+        }
+        ch.retrig_vol = vol;
+        if initial && vol_column_data == 0 {
+            self.do_multi_note_retrig(ch);
+        }
+    }
+
+    fn do_multi_note_retrig(&mut self, ch: &mut Channel) {
+        let speed = ch.retrig_speed.max(1);
+        let cnt = ch.retrig_counter + 1;
+        if cnt < speed {
+            ch.retrig_counter = cnt;
+            return;
+        }
+        ch.retrig_counter = 0;
+        let mut vol = ch.real_vol;
+        match ch.retrig_vol {
+            0x1 => vol -= 1,
+            0x2 => vol -= 2,
+            0x3 => vol -= 4,
+            0x4 => vol -= 8,
+            0x5 => vol -= 16,
+            0x6 => vol = (vol >> 1) + (vol >> 3) + (vol >> 4),
+            0x7 => vol >>= 1,
+            0x8 => {}
+            0x9 => vol += 1,
+            0xA => vol += 2,
+            0xB => vol += 4,
+            0xC => vol += 8,
+            0xD => vol += 16,
+            0xE => vol = (vol >> 1) + vol,
+            0xF => vol += vol,
+            _ => {}
+        }
+        vol = vol.clamp(0, 64);
+        ch.real_vol = vol;
+        ch.out_vol = vol;
+        if (0x10..=0x50).contains(&ch.vol_col) {
+            let v = (ch.vol_col - 0x10).min(64) as i32;
+            ch.real_vol = v;
+            ch.out_vol = v;
+        } else if (0xC0..=0xCF).contains(&ch.vol_col) {
+            ch.out_pan = ((ch.vol_col & 0x0F) as i32) << 4;
+        }
+        self.trigger_note(ch, 0, 0, 0);
+    }
+
+    fn tremor(&self, ch: &mut Channel, param: u8) {
+        let p = if param == 0 { ch.tremor_param } else { param };
+        ch.tremor_param = p;
+        let tremor_sign = ch.tremor_pos & 0x80;
+        let mut data = (ch.tremor_pos & 0x7F).wrapping_sub(1);
+        let mut sign = tremor_sign;
+        if (data as i8) < 0 {
+            if sign == 0x80 {
+                sign = 0;
+                data = p & 0x0F;
+            } else {
+                sign = 0x80;
+                data = p >> 4;
+            }
+        }
+        ch.tremor_pos = sign | data;
+        ch.out_vol = if sign == 0x80 { ch.real_vol } else { 0 };
+    }
+
+    fn retrig_note(&mut self, ch: &mut Channel, param: u8, tick: u32) {
+        if param == 0 {
+            return;
+        }
+        if tick % param as u32 == 0 {
+            self.trigger_note(ch, 0, 0, 0);
+            self.trigger_instrument(ch);
+        }
+    }
+
+    fn note_cut(&self, ch: &mut Channel, param: u8, tick: u32) {
+        if tick == param as u32 {
+            ch.real_vol = 0;
+            ch.out_vol = 0;
+        }
+    }
+
+    fn note_delay(&mut self, ch: &mut Channel, param: u8, tick: u32) {
+        if param == 0 || tick != param as u32 {
+            return;
+        }
+        let note = ch.row_note;
+        self.trigger_note(ch, note, 0, 0);
+        if ch.row_instrument > 0 {
+            Self::reset_volumes(ch);
+            self.trigger_instrument(ch);
+        }
+        let vc = ch.row_vol_col;
+        if (0x10..=0x50).contains(&vc) {
+            let v = (vc - 0x10).min(64) as i32;
+            ch.out_vol = v;
+            ch.real_vol = v;
+        } else if (0xC0..=0xCF).contains(&vc) {
+            ch.out_pan = ((vc & 0x0F) as i32) << 4;
+        }
+    }
+
+    fn extended_tick_zero(&mut self, ch: &mut Channel, param: u8) {
+        let kind = param >> 4;
+        let low = param & 0x0F;
+        match kind {
+            0x1 => self.fine_pitch_slide_up(ch, low),
+            0x2 => self.fine_pitch_slide_down(ch, low),
+            0x3 => ch.semitone_porta = low != 0,
+            0x4 => {
+                // Set vibrato waveform/control (low nibble).
+                ch.vib_ctrl = (ch.vib_ctrl & 0xF0) | (low & 0x0F);
+            }
+            0x5 => { /* E5x set finetune is applied in trigger_note */ }
+            0x6 => {
+                if low == 0 {
+                    ch.pattern_loop_start = self.row as u8;
+                } else if ch.pattern_loop_count == 0 {
+                    ch.pattern_loop_count = low;
+                    self.pattern_loop_jump = Some(ch.pattern_loop_start as usize);
+                } else {
+                    ch.pattern_loop_count -= 1;
+                    if ch.pattern_loop_count > 0 {
+                        self.pattern_loop_jump = Some(ch.pattern_loop_start as usize);
+                    }
+                }
+            }
+            0x7 => {
+                // Set tremolo waveform/control (high nibble).
+                ch.vib_ctrl = ((low & 0x0F) << 4) | (ch.vib_ctrl & 0x0F);
+            }
+            0x8 => {
+                // Not used by FT2's E-command table, but several XM editors
+                // write E8x as set-panning. Honour it as pan = x*17.
+                ch.out_pan = (low as i32 * 17).min(255);
+            }
+            0x9 => { /* E9x retrigger runs on non-zero ticks */ }
+            0xA => self.fine_vol_slide_up(ch, low),
+            0xB => self.fine_vol_slide_down(ch, low),
+            0xC => {
+                if low == 0 {
+                    ch.real_vol = 0;
+                    ch.out_vol = 0;
+                }
+            }
+            0xD => { /* delayed note is triggered on its tick */ }
+            0xE => {
+                if self.pattern_delay_repeat == 0 && self.pattern_delay_pending == 0 {
+                    self.pattern_delay_pending = low as u32;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn extended_tick_nonzero(&mut self, ch: &mut Channel, param: u8, tick: u32) {
+        let kind = param >> 4;
+        let low = param & 0x0F;
+        match kind {
+            0x9 => self.retrig_note(ch, low, tick),
+            0xC => self.note_cut(ch, low, tick),
+            0xD => self.note_delay(ch, low, tick),
+            _ => {}
+        }
+    }
+
+    fn handle_more_effects_tick_zero(&mut self, ch: &mut Channel, effect: u8, param: u8) {
+        match effect {
+            FX_POSITION_JUMP => {
+                self.pos_jump_flag = true;
+                // Combine with a Dxx on another channel; only default the break
+                // row to 0 when no pattern break has been seen yet.
+                if self.break_row.is_none() {
+                    self.break_row = Some(0);
+                }
+                if self.mode == PlayMode::Song {
+                    self.jump_order = Some(param as usize);
+                }
+            }
+            FX_PATTERN_BREAK => {
+                let row = ((param >> 4) as usize) * 10 + (param & 0x0F) as usize;
+                self.break_row = Some(if row <= 63 { row } else { 0 });
+                self.pos_jump_flag = true;
+            }
+            FX_EXTENDED => self.extended_tick_zero(ch, param),
+            FX_SET_SPEED => {
+                if param >= 32 {
+                    self.bpm = param as u32;
+                } else if param > 0 {
+                    self.speed = param as u32;
+                }
+            }
+            FX_SET_GLOBAL_VOLUME => {
+                self.global_volume = param.min(64);
+            }
+            FX_SET_ENVELOPE_POS => self.set_envelope_position(ch, param),
+            _ => {}
+        }
+    }
+
+    fn handle_effects_tick_zero(&mut self, ch: &mut Channel, vol_col: u8, effect: u8, param: u8) {
+        // ---- Volume column tick-zero effects ----
+        let mut new_vol_col = vol_col;
+        match vol_col & 0xF0 {
+            0x10..=0x50 => {
+                let mut v = vol_col.wrapping_sub(16);
+                if v > 64 {
+                    v = 64;
+                }
+                new_vol_col = v;
+                ch.real_vol = v as i32;
+                ch.out_vol = v as i32;
+            }
+            0x80 => {
+                let v = (ch.real_vol - (vol_col & 0x0F) as i32).max(0) as u8;
+                new_vol_col = v;
+                ch.real_vol = v as i32;
+                ch.out_vol = v as i32;
+            }
+            0x90 => {
+                let v = (ch.real_vol + (vol_col & 0x0F) as i32).min(64) as u8;
+                new_vol_col = v;
+                ch.real_vol = v as i32;
+                ch.out_vol = v as i32;
+            }
+            0xA0 => {
+                let s = (vol_col & 0x0F) * 4;
+                new_vol_col = s;
+                if s != 0 {
+                    ch.vib_speed = s;
+                }
+            }
+            0xC0 => {
+                let p = (vol_col & 0x0F) << 4;
+                new_vol_col = p;
+                ch.out_pan = p as i32;
+            }
+            _ => {}
+        }
+
+        // ---- Effect tick-zero handlers ----
+        if effect == 0 && param == 0 {
+            return;
+        }
+        match effect {
+            FX_SET_PANNING => ch.out_pan = param as i32,
+            FX_SET_VOLUME => {
+                let v = param.min(64) as i32;
+                ch.real_vol = v;
+                ch.out_vol = v;
+            }
+            FX_MULTI_RETRIG => self.multi_note_retrig(ch, param, new_vol_col, true),
+            FX_EXTRA_FINE_PORTA => self.extra_fine_porta(ch, param),
+            _ => {}
+        }
+        self.handle_more_effects_tick_zero(ch, effect, param);
+    }
+
+    fn handle_effects_tick_nonzero_ch(&mut self, ch: &mut Channel, tick: u32) {
+        // Volume column effects on non-zero ticks.
+        match ch.vol_col & 0xF0 {
+            0x60 => {
+                let v = (ch.real_vol - (ch.vol_col & 0x0F) as i32).max(0);
+                ch.real_vol = v;
+                ch.out_vol = v;
+            }
+            0x70 => {
+                let v = (ch.real_vol + (ch.vol_col & 0x0F) as i32).min(64);
+                ch.real_vol = v;
+                ch.out_vol = v;
+            }
+            0xB0 => {
+                let d = ch.vol_col & 0x0F;
+                if d > 0 {
+                    ch.vib_depth = d;
+                }
+                self.do_vibrato(ch);
+            }
+            0xD0 => {
+                let n = (ch.vol_col & 0x0F) as i32;
+                if n > 0 {
+                    ch.out_pan = (ch.out_pan - n).max(0);
+                }
+            }
+            0xE0 => {
+                let n = (ch.vol_col & 0x0F) as i32;
+                ch.out_pan = (ch.out_pan + n).min(255);
+            }
+            0xF0 => self.portamento(ch),
+            _ => {}
+        }
+
+        let effect = ch.effect;
+        let param = ch.param;
+        if effect == 0 && param == 0 {
+            return;
+        }
+        if effect > 0x21 {
+            return;
+        }
+        match effect {
+            FX_ARPEGGIO => self.arpeggio(ch, param, tick),
+            FX_PORTA_UP => self.pitch_slide_up(ch, param),
+            FX_PORTA_DOWN => self.pitch_slide_down(ch, param),
+            FX_TONE_PORTA => self.portamento(ch),
+            FX_VIBRATO => {
+                if param > 0 {
+                    let depth = param & 0x0F;
+                    if depth > 0 {
+                        ch.vib_depth = depth;
+                    }
+                    let speed = (param & 0xF0) >> 2;
+                    if speed > 0 {
+                        ch.vib_speed = speed;
+                    }
+                }
+                self.do_vibrato(ch);
+            }
+            FX_TONE_PORTA_VOL_SLIDE => {
+                self.portamento(ch);
+                self.vol_slide(ch, param);
+            }
+            FX_VIBRATO_VOL_SLIDE => {
+                self.do_vibrato(ch);
+                self.vol_slide(ch, param);
+            }
+            FX_TREMOLO => {
+                if param > 0 {
+                    let depth = param & 0x0F;
+                    if depth > 0 {
+                        ch.trem_depth = depth;
+                    }
+                    let speed = (param & 0xF0) >> 2;
+                    if speed > 0 {
+                        ch.trem_speed = speed;
+                    }
+                }
+                let mut tmp = ((ch.trem_pos >> 2) & 0x1F) as usize;
+                match (ch.vib_ctrl >> 4) & 3 {
+                    0 => tmp = vibrato_table()[tmp] as usize,
+                    1 => {
+                        let mut v = ((tmp as u8) << 3) as u8;
+                        // FT2 quirk: checks the vibrato position sign here.
+                        if (ch.vib_pos as i8) < 0 {
+                            v = !v;
+                        }
+                        tmp = v as usize;
+                    }
+                    _ => tmp = 255,
+                }
+                let delta = ((tmp as i32) * (ch.trem_depth as i32)) >> 6;
+                let tv = if (ch.trem_pos as i8) < 0 {
+                    (ch.real_vol - delta).max(0)
+                } else {
+                    (ch.real_vol + delta).min(64)
+                };
+                ch.out_vol = tv;
+                ch.trem_pos = ch.trem_pos.wrapping_add(ch.trem_speed);
+            }
+            FX_VOLUME_SLIDE => self.vol_slide(ch, param),
+            FX_EXTENDED => self.extended_tick_nonzero(ch, param, tick),
+            FX_GLOBAL_VOLUME_SLIDE => self.global_vol_slide(ch, param),
+            FX_KEY_OFF => self.key_off_cmd(ch, param, tick),
+            FX_PANNING_SLIDE => self.panning_slide(ch, param),
+            FX_MULTI_RETRIG => self.do_multi_note_retrig(ch),
+            FX_TREMOR => self.tremor(ch, param),
+            _ => {}
+        }
+    }
+
+    // ---- Row/channel processing --------------------------------------------
+
+    fn process_row_channel(&mut self, ch_idx: usize, cell: Cell) {
+        let mut ch = self.channels[ch_idx];
+
+        // Restore period effects from the previous row when they end.
+        if ch.effect == 0 {
+            if ch.param > 0 {
+                ch.out_period = ch.real_period;
+            }
+        } else if (ch.effect == FX_VIBRATO || ch.effect == FX_VIBRATO_VOL_SLIDE)
+            && cell.effect != FX_VIBRATO
+            && cell.effect != FX_VIBRATO_VOL_SLIDE
+        {
+            ch.out_period = ch.real_period;
+        }
+
+        ch.vol_col = cell.volume;
+        ch.row_note = cell.note;
+        ch.row_instrument = cell.instrument;
+        ch.row_vol_col = cell.volume;
+        ch.effect = cell.effect;
+        ch.param = cell.param;
+
+        let mut inst = cell.instrument;
+        if inst > 0 {
+            if inst as usize <= MAX_INSTRUMENTS {
+                ch.instrument = inst;
+            } else {
+                inst = 0;
+            }
+        }
+
+        // Note delay (ED1..EDF): nothing else happens on tick 0.
+        if cell.effect == FX_EXTENDED && (cell.param >> 4) == 0x0D && (cell.param & 0x0F) > 0 {
+            self.channels[ch_idx] = ch;
+            return;
+        }
+
+        // Volume-column tone portamento (Txx group).
+        if (cell.volume & 0xF0) == 0xF0 {
+            let p = cell.volume & 0x0F;
+            if p > 0 {
+                ch.porta_speed = (p as i32 * 16) * 4;
+            }
+            self.prepare_portamento(&mut ch, cell, inst);
+            self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+            self.channels[ch_idx] = ch;
+            return;
+        }
+
+        if cell.effect == FX_TONE_PORTA || cell.effect == FX_TONE_PORTA_VOL_SLIDE {
+            if cell.effect != FX_TONE_PORTA_VOL_SLIDE && cell.param != 0 {
+                ch.porta_speed = cell.param as i32 * 4;
+            }
+            self.prepare_portamento(&mut ch, cell, inst);
+            self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+            self.channels[ch_idx] = ch;
+            return;
+        }
+
+        if cell.effect == FX_KEY_OFF && cell.param == 0 {
+            self.key_off(&mut ch);
+            if inst > 0 {
+                Self::reset_volumes(&mut ch);
+            }
+            self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+            self.channels[ch_idx] = ch;
+            return;
+        }
+
+        if cell.note == 0 {
+            if inst > 0 {
+                Self::reset_volumes(&mut ch);
+                self.trigger_instrument(&mut ch);
+            }
+            self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+            self.channels[ch_idx] = ch;
+            return;
+        }
+
+        if cell.note == NOTE_OFF {
+            self.key_off(&mut ch);
+        } else {
+            self.trigger_note(&mut ch, cell.note, cell.effect, cell.param);
+        }
+        if inst > 0 {
+            Self::reset_volumes(&mut ch);
+            if cell.note != NOTE_OFF {
+                self.trigger_instrument(&mut ch);
+            }
+        }
+        self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+        self.channels[ch_idx] = ch;
+    }
+
+    /// Process tick zero of the current row. When `read_new_notes` is false
+    /// (pattern delay repeat), only non-zero-style effects run.
+    fn run_tick_zero(&mut self, read_new_notes: bool) {
+        let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+        if read_new_notes {
+            let pattern_idx = self.pattern_index;
+            let row = self.row;
+            let mut cells = [Cell::default(); INTERNAL_CHANNELS];
+            let use_arranger = matches!(self.mode, PlayMode::Song | PlayMode::Jam)
+                && self.module.arranger.is_some();
+            if use_arranger {
+                let slot = self.song_pos;
+                for (c, cell) in cells.iter_mut().enumerate().take(ch_count) {
+                    *cell = self.module.arranger_cell(slot, c, row);
+                }
+            } else if let Some(pat) = self.module.patterns.get(pattern_idx) {
+                for (c, slot) in cells.iter_mut().enumerate().take(ch_count) {
+                    *slot = pat.get(row, c, ch_count);
+                }
+            }
+            for c in 0..ch_count {
+                self.process_row_channel(c, cells[c]);
+            }
+        } else {
+            for c in 0..ch_count {
+                let mut ch = self.channels[c];
+                self.handle_effects_tick_nonzero_ch(&mut ch, 0);
+                self.channels[c] = ch;
+            }
+        }
+        for c in 0..ch_count {
+            self.update_channel(c);
+        }
+        self.total_ticks = self.total_ticks.wrapping_add(1);
+    }
+
+    /// Determine the next row/order at the end of a row. Returns true when new
+    /// notes should be read for tick zero, false when staying on the same row
+    /// because of a pattern delay.
+    fn advance_row(&mut self) -> bool {
+        if self.pattern_delay_pending > 0 {
+            self.pattern_delay_repeat = self.pattern_delay_pending;
+            self.pattern_delay_pending = 0;
+        }
+        let mut row = self.row + 1;
+        let mut staying = false;
+        if self.pattern_delay_repeat > 0 {
+            self.pattern_delay_repeat -= 1;
+            row = self.row;
+            staying = true;
+        }
+        if let Some(lr) = self.pattern_loop_jump.take() {
+            row = lr;
+            staying = false;
+        }
+        let rows = self.current_rows().max(1);
+        if row >= rows || self.pos_jump_flag {
+            if self.mode == PlayMode::Jam {
+                let len = self.module.orders.len().max(1);
+                let target = self
+                    .queued_jam_order
+                    .take()
+                    .unwrap_or(self.song_pos)
+                    .min(len - 1);
+                self.song_pos = target;
+                self.pattern_index = self.module.pattern_for_order(target);
+                self.row = 0;
+                self.pos_jump_flag = false;
+                self.break_row = None;
+                self.jump_order = None;
+                self.pattern_loop_jump = None;
+                self.pattern_delay_pending = 0;
+                self.pattern_delay_repeat = 0;
+                for ch in self.channels.iter_mut() {
+                    ch.pattern_loop_count = 0;
+                }
+                return true;
+            }
+            let target_row = self.break_row.take().unwrap_or(0);
+            self.pos_jump_flag = false;
+            let jump_order = self.jump_order.take();
+            if self.mode == PlayMode::Song {
+                let len = self.module.orders.len().max(1);
+                let next_order = match jump_order {
+                    // ProTracker/FT2 wrap an out-of-range Bxx target to order 0.
+                    Some(o) => {
+                        if o >= len {
+                            0
+                        } else {
+                            o
+                        }
+                    }
+                    None => self.song_pos + 1,
+                };
+                if jump_order.is_none() && next_order >= len {
+                    if self.stop_at_end {
+                        self.playing = false;
+                        self.finished = true;
+                        self.row = target_row.min(rows - 1);
+                        return false;
+                    }
+                    let restart = (self.module.restart_pos as usize).min(len - 1);
+                    self.song_pos = restart;
+                } else {
+                    self.song_pos = next_order.min(len - 1);
+                }
+                self.pattern_index = self.module.pattern_for_order(self.song_pos);
+            }
+            let new_rows = self.current_rows().max(1);
+            self.row = if target_row >= new_rows {
+                0
+            } else {
+                target_row
+            };
+            true
+        } else {
+            if row >= rows {
+                row = 0;
+            }
+            self.row = row;
+            !staying
+        }
+    }
+
+    fn advance_tick(&mut self) {
+        if !self.playing {
+            return;
+        }
+        self.tick += 1;
+        if self.tick >= self.speed.max(1) {
+            self.tick = 0;
+            let read_new_notes = self.advance_row();
+            if !self.playing {
+                return;
+            }
+            self.run_tick_zero(read_new_notes);
+        } else {
+            let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+            let tick = self.tick;
+            for c in 0..ch_count {
+                let mut ch = self.channels[c];
+                self.handle_effects_tick_nonzero_ch(&mut ch, tick);
+                self.channels[c] = ch;
+                self.update_channel(c);
+            }
+        }
+    }
+
+    // ---- Preview (keyjazz) -------------------------------------------------
+
+    pub fn preview_note_on(&mut self, instrument: u8, note: u8) {
+        if note == 0 || note >= NOTE_OFF {
+            self.preview = None;
+            return;
+        }
+        let Some(ins) = self.module.instrument(instrument) else {
+            self.preview = None;
+            return;
+        };
+        let Some(smp_idx) = ins.sample_for_note(note) else {
+            self.preview = None;
+            return;
+        };
+        let Some(smp) = ins.samples.get(smp_idx) else {
+            self.preview = None;
+            return;
+        };
+        if smp.data.is_empty() {
+            self.preview = None;
+            return;
+        }
+        let actual = note as i32 + smp.rel_note as i32;
+        if !(1..=121).contains(&actual) {
+            self.preview = None;
+            return;
+        }
+        let period = note_period(self.module.linear(), actual, smp.finetune);
+        let step = period_to_step(period, self.module.linear(), self.mix_rate);
+        self.preview = Some(PreviewState {
+            instrument,
+            sample_idx: smp_idx,
+            pos: 0.0,
+            step,
+            volume: 0.62,
+            pan: 128.0,
+        });
+    }
+
+    // ---- Mixing ------------------------------------------------------------
+
+    fn mix_frame(&mut self) -> (f32, f32, f32) {
+        let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+        let mut out_l = 0.0f32;
+        let mut out_r = 0.0f32;
+        let any_solo = self.solo.iter().take(ch_count).any(|&s| s);
+
+        for i in 0..ch_count {
+            let audible = !self.mute[i] && (!any_solo || self.solo[i]);
+            if !audible {
+                continue;
+            }
+            let mut ch = self.channels[i];
+            if !ch.active || ch.final_vol <= 0.0 {
+                continue;
+            }
+            let ins_idx = ch.instrument.saturating_sub(1) as usize;
+            let Some(ins) = self.module.instruments.get(ins_idx) else {
+                ch.active = false;
+                self.channels[i] = ch;
+                continue;
+            };
+            let Some(smp) = ins.samples.get(ch.sample_idx) else {
+                ch.active = false;
+                self.channels[i] = ch;
+                continue;
+            };
+            if smp.data.is_empty() {
+                ch.active = false;
+                self.channels[i] = ch;
+                continue;
+            }
+            let len = smp.data.len() as f64;
+            let has_loop = smp.has_valid_loop();
+            if !has_loop {
+                if ch.pos >= len {
+                    ch.active = false;
+                    self.channels[i] = ch;
+                    continue;
+                }
+            } else {
+                let ls = smp.loop_start as f64;
+                let ll = smp.loop_length as f64;
+                match smp.loop_type {
+                    LoopType::Forward => {
+                        if ch.pos >= ls + ll {
+                            ch.pos = ls + (ch.pos - ls).rem_euclid(ll);
+                        }
+                    }
+                    LoopType::PingPong => {
+                        if ch.pos >= ls + 2.0 * ll {
+                            ch.pos = ls + (ch.pos - ls).rem_euclid(2.0 * ll);
+                        }
+                    }
+                    LoopType::None => {}
+                }
+            }
+            let v = read_sample_cubic(smp, ch.pos).clamp(-4.0, 4.0);
+            let pan = ch.final_pan.clamp(0, 255) as f32 / 255.0;
+            let ang = pan * FRAC_PI_2;
+            let l = v * ch.final_vol * ang.cos();
+            let r = v * ch.final_vol * ang.sin();
+            out_l += l;
+            out_r += r;
+            let peak = (v * ch.final_vol).abs() * FRAC_1_SQRT_2;
+            if peak > self.peak_l[i] {
+                self.peak_l[i] = peak;
+            }
+            if peak > self.peak_r[i] {
+                self.peak_r[i] = peak;
+            }
+            ch.pos += ch.step;
+            self.channels[i] = ch;
+        }
+        self.mix_preview(&mut out_l, &mut out_r);
+        let master = MASTER_GAIN;
+        let l = soft_limit(out_l * master);
+        let r = soft_limit(out_r * master);
+        (l, r, (l + r) * 0.5)
+    }
+
+    fn mix_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
+        let Some(mut pv) = self.preview else { return };
+        let Some(ins) = self
+            .module
+            .instruments
+            .get(pv.instrument.saturating_sub(1) as usize)
+        else {
+            self.preview = None;
+            return;
+        };
+        let Some(smp) = ins.samples.get(pv.sample_idx) else {
+            self.preview = None;
+            return;
+        };
+        if smp.data.is_empty() {
+            self.preview = None;
+            return;
+        }
+        let len = smp.data.len() as f64;
+        if pv.pos >= len && smp.loop_type == LoopType::None {
+            self.preview = None;
+            return;
+        }
+        let v = read_sample_cubic(smp, pv.pos).clamp(-4.0, 4.0);
+        let pan = (pv.pan / 255.0).clamp(0.0, 1.0);
+        let ang = pan * FRAC_PI_2;
+        *out_l += v * pv.volume * ang.cos();
+        *out_r += v * pv.volume * ang.sin();
+        pv.pos += pv.step;
+        self.preview = Some(pv);
+    }
+
+    /// Render interleaved stereo float samples. Advances the replayer in real
+    /// time according to the current BPM and mix rate.
+    pub fn render(&mut self, out: &mut [f32]) {
+        let frames = out.len() / 2;
+        if frames == 0 {
+            return;
+        }
+        if !self.playing && self.preview.is_none() {
+            for s in out.iter_mut().take(frames * 2) {
+                *s = 0.0;
+            }
+            self.decay_meters();
+            return;
+        }
+        if self.playing && self.paused {
+            // Frozen transport: output silence (preview notes may still sound),
+            // preserve every timing/sample/envelope state, and let meters decay.
+            for f in 0..frames {
+                let mut l = 0.0f32;
+                let mut r = 0.0f32;
+                self.mix_preview(&mut l, &mut r);
+                let master = MASTER_GAIN;
+                out[f * 2] = soft_limit(l * master);
+                out[f * 2 + 1] = soft_limit(r * master);
+            }
+            self.decay_meters();
+            return;
+        }
+        self.peak_l = [0.0; MAX_CHANNELS];
+        self.peak_r = [0.0; MAX_CHANNELS];
+        for f in 0..frames {
+            if self.playing {
+                if self.frames_left <= 0.0 {
+                    self.advance_tick();
+                    self.frames_left += self.tick_duration_frames();
+                }
+                if self.playing {
+                    let (l, r, mono) = self.mix_frame();
+                    out[f * 2] = l;
+                    out[f * 2 + 1] = r;
+                    self.scope[self.scope_pos] = mono;
+                    self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
+                    self.frames_left -= 1.0;
+                    self.elapsed_seconds += 1.0 / self.mix_rate as f64;
+                    continue;
+                }
+            }
+            // Not playing: preview voices may still sound.
+            let mut l = 0.0f32;
+            let mut r = 0.0f32;
+            self.mix_preview(&mut l, &mut r);
+            let master = MASTER_GAIN;
+            let l = soft_limit(l * master);
+            let r = soft_limit(r * master);
+            out[f * 2] = l;
+            out[f * 2 + 1] = r;
+        }
+        for i in 0..MAX_CHANNELS {
+            self.vu_l[i] = self.vu_l[i] * 0.78 + self.peak_l[i] * 0.22;
+            self.vu_r[i] = self.vu_r[i] * 0.78 + self.peak_r[i] * 0.22;
+        }
+    }
+
+    fn decay_meters(&mut self) {
+        for i in 0..MAX_CHANNELS {
+            self.vu_l[i] *= 0.8;
+            self.vu_r[i] *= 0.8;
+        }
+    }
+}
+
+fn soft_limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 {
+        x
+    } else {
+        x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
+    }
+}
+
+fn cubic(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
+    let a0 = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
+    let a1 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let a2 = -0.5 * y0 + 0.5 * y2;
+    let a3 = y1;
+    ((a0 * t + a1) * t + a2) * t + a3
+}
+
+/// Cubic sample read with forward / ping-pong loop support.
+fn read_sample_cubic(sample: &Sample, pos: f64) -> f32 {
+    let len = sample.data.len();
+    if len == 0 || pos < 0.0 {
+        return 0.0;
+    }
+    let loop_valid = sample.has_valid_loop();
+    match sample.loop_type {
+        LoopType::PingPong if loop_valid => {
+            let ls = sample.loop_start as i64;
+            let l = sample.loop_length as i64;
+            let period = 2 * l;
+            let map = |q: i64| -> f32 {
+                if q < 0 {
+                    return 0.0;
+                }
+                let idx = if q < ls {
+                    q
+                } else {
+                    let u = (q - ls).rem_euclid(period);
+                    let off = if u < l { u } else { period - 1 - u };
+                    ls + off
+                };
+                if idx >= 0 && (idx as usize) < len {
+                    sample.data[idx as usize]
+                } else {
+                    0.0
+                }
+            };
+            let base = pos.floor();
+            let frac = (pos - base) as f32;
+            let b = base as i64;
+            cubic(map(b - 1), map(b), map(b + 1), map(b + 2), frac)
+        }
+        LoopType::Forward if loop_valid => {
+            let ls = sample.loop_start as i64;
+            let le = ls + sample.loop_length as i64;
+            let ll = sample.loop_length as i64;
+            let get = |i: i64| -> f32 {
+                if i < 0 {
+                    return 0.0;
+                }
+                let idx = if i >= le {
+                    ls + (i - ls).rem_euclid(ll)
+                } else {
+                    i
+                };
+                if idx >= 0 && (idx as usize) < len {
+                    sample.data[idx as usize]
+                } else {
+                    0.0
+                }
+            };
+            let base = pos.floor();
+            let frac = (pos - base) as f32;
+            let b = base as i64;
+            cubic(get(b - 1), get(b), get(b + 1), get(b + 2), frac)
+        }
+        _ => {
+            let get = |i: i64| -> f32 {
+                if i >= 0 && (i as usize) < len {
+                    sample.data[i as usize]
+                } else {
+                    0.0
+                }
+            };
+            let base = pos.floor();
+            let frac = (pos - base) as f32;
+            let b = base as i64;
+            cubic(get(b - 1), get(b), get(b + 1), get(b + 2), frac)
+        }
+    }
+}
+
+/// Render a module offline to interleaved stereo float samples.
+///
+/// Stops when playback would leave the last order (or after `max_seconds` for
+/// songs that loop via position jumps). A short fade-out avoids end clicks.
+pub fn render_module(module: &Module, sample_rate: u32, max_seconds: f64) -> Vec<f32> {
+    let mut e = Engine::new(module.clone(), sample_rate);
+    e.stop_at_end = true;
+    e.play_song(0, 0);
+    let max_frames = ((max_seconds.max(0.1)) * sample_rate as f64) as usize;
+    let mut out: Vec<f32> = Vec::new();
+    let mut buf = [0.0f32; 2 * 1024];
+    while e.playing && out.len() / 2 < max_frames {
+        e.render(&mut buf);
+        let remaining = max_frames - out.len() / 2;
+        let take = remaining.min(1024) * 2;
+        out.extend_from_slice(&buf[..take]);
+    }
+    // Retain only stereo pairs.
+    let mut frames = out.len() / 2;
+    if frames == 0 {
+        return vec![0.0; 2];
+    }
+    let fade_frames = (sample_rate as usize / 200).min(frames);
+    for i in 0..fade_frames {
+        let idx = frames - 1 - i;
+        let g = i as f32 / fade_frames as f32;
+        out[idx * 2] *= g;
+        out[idx * 2 + 1] *= g;
+    }
+    let _ = &mut frames;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo::build_demo_song;
+
+    #[test]
+    fn period_tables() {
+        // C-4 finetune 0: linear 4608, Amiga 1712, both -> 8363 Hz at C-4.
+        assert_eq!(note_period(true, 49, 0), 4608);
+        assert_eq!(note_period(false, 49, 0), 1712);
+        let step = period_to_step(4608, true, 8363);
+        assert!((step - 1.0).abs() < 1e-9);
+        // One octave up halves the period in linear mode.
+        assert_eq!(note_period(true, 61, 0), 4608 - 12 * 64);
+    }
+
+    #[test]
+    fn envelope_sustain_and_loop() {
+        let env = Envelope {
+            points: vec![(0, 64), (5, 32), (10, 64)],
+            sustain: 1,
+            loop_start: 0,
+            loop_end: 2,
+            flags: 0x01 | 0x02 | 0x04,
+        };
+        let mut st = EnvEval { tick: -1, pos: 0 };
+        let vals: Vec<i32> = (0..8)
+            .map(|_| eval_envelope(&env, &mut st, false))
+            .collect();
+        assert_eq!(vals[0], 64);
+        assert_eq!(vals[5], 32);
+        // Held at sustain after tick 5.
+        assert_eq!(vals[6], 32);
+        assert_eq!(vals[7], 32);
+        let rel: Vec<i32> = (0..7).map(|_| eval_envelope(&env, &mut st, true)).collect();
+        // After key-off it moves through the loop.
+        assert!(rel.iter().any(|&v| v > 32));
+    }
+
+    #[test]
+    fn engine_renders_demo_audio() {
+        let m = build_demo_song();
+        let out = render_module(&m, 44100, 20.0);
+        assert!(out.len() > 44100 * 2, "should render at least a second");
+        let peak = out.iter().cloned().fold(0.0f32, |a, b| a.max(b.abs()));
+        let rms = (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
+        assert!(peak > 0.05, "peak too low: {peak}");
+        assert!(rms > 0.005, "rms too low: {rms}");
+        assert!(peak <= 1.0, "output must stay clipped: {peak}");
+        assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn volume_and_panning_effects() {
+        let mut m = Module::new(2);
+        m.instruments[0] = Instrument {
+            name: "S".into(),
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                name: "dc".into(),
+                data: vec![0.5; 10000],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 10000,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        // Row 0: note C-4, instrument 1, volume 64, set panning hard left (80 = 0x50? no 0x00 left)
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                note: 49,
+                instrument: 1,
+                volume: 0x50,
+                effect: FX_SET_PANNING,
+                param: 0x00,
+            },
+        );
+        // Row 1: volume slide down 0x10 (down 0? 0x10 = up 1). Use 0x02 down.
+        m.patterns[0].set(
+            1,
+            0,
+            2,
+            Cell {
+                instrument: 0,
+                volume: 0,
+                effect: FX_VOLUME_SLIDE,
+                param: 0x02,
+                ..Cell::default()
+            },
+        );
+        m.speed = 3;
+        m.bpm = 125;
+        let mut e = Engine::new(m, 44100);
+        e.play_pattern(0, 0);
+        let mut buf = vec![0.0f32; 2 * 5000];
+        e.render(&mut buf);
+        let left: f32 = buf.iter().step_by(2).map(|x| x.abs()).fold(0.0, f32::max);
+        let right: f32 = buf
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|x| x.abs())
+            .fold(0.0, f32::max);
+        assert!(left > 0.05, "left channel should have signal, got {left}");
+        assert!(
+            left > right * 4.0,
+            "hard-left panning should suppress right: L={left} R={right}"
+        );
+    }
+
+    #[test]
+    fn position_jump_out_of_range_wraps_to_order_zero() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 255;
+        m.patterns.push(Pattern::new(4, 2));
+        m.patterns[1].resize_rows(4, 2);
+        m.orders = vec![0, 1];
+        // Start at order 1; B40 is beyond the order list and must wrap to 0.
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns[1].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_POSITION_JUMP,
+                param: 0x40,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.stop_at_end = true;
+        e.play_song(1, 0);
+        e.advance_tick();
+        assert!(e.playing, "out-of-range Bxx should wrap, not end the song");
+        assert_eq!((e.song_pos, e.row), (0, 0));
+    }
+
+    #[test]
+    fn position_jump_and_break_combine_regardless_of_channel_order() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 255;
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns.push(Pattern::new(4, 2));
+        m.orders = vec![0, 1];
+        // Pattern break on the lower-numbered channel, position jump on the next.
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_PATTERN_BREAK,
+                param: 0x02,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            0,
+            1,
+            2,
+            Cell {
+                effect: FX_POSITION_JUMP,
+                param: 0x01,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.play_song(0, 0);
+        e.advance_tick();
+        assert_eq!((e.song_pos, e.row), (1, 2));
+    }
+
+    #[test]
+    fn jam_mode_loops_clip_and_switches_on_queue() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 250;
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns.push(Pattern::new(4, 2));
+        m.orders = vec![0, 1];
+        let mut e = Engine::new(m, 50000);
+        e.play_jam(0);
+        assert_eq!(e.mode, PlayMode::Jam);
+        assert_eq!((e.song_pos, e.row), (0, 0));
+        // Play through all 4 rows: the clip must loop on itself.
+        for _ in 0..4 {
+            e.advance_tick();
+        }
+        assert_eq!((e.song_pos, e.row), (0, 0));
+        assert!(e.playing);
+        // Queue clip 1 and let the current clip reach its boundary.
+        e.queue_jam_order(1);
+        assert_eq!(e.queued_jam_order, Some(1));
+        e.advance_tick(); // row 1
+        e.advance_tick(); // row 2
+        e.advance_tick(); // row 3
+        e.advance_tick(); // boundary -> queued clip 1
+        assert_eq!((e.song_pos, e.row), (1, 0));
+        assert_eq!(e.queued_jam_order, None);
+        // Clip 1 loops until another clip is queued or launched.
+        for _ in 0..4 {
+            e.advance_tick();
+        }
+        assert_eq!((e.song_pos, e.row), (1, 0));
+        e.play_jam(0);
+        assert_eq!((e.song_pos, e.row), (0, 0));
+    }
+
+    #[test]
+    fn pause_freezes_transport_and_resume_continues() {
+        let m = build_demo_song();
+        let mut e = Engine::new(m, 50000);
+        e.play_song(0, 0);
+        let mut buf = vec![0.0f32; 2 * 4096];
+        e.render(&mut buf);
+        assert!(buf.iter().any(|&v| v.abs() > 1e-5));
+        let elapsed = e.elapsed_seconds;
+        let row = e.row;
+        let tick = e.tick;
+        let frames_left = e.frames_left;
+        let pos0: Vec<f64> = e.channels.iter().map(|c| c.pos).collect();
+        let note0 = e.channel_note(0);
+        assert_eq!(e.toggle_pause(), Some(true));
+        assert!(e.paused);
+        // Paused render is silent (no preview active) and changes no state.
+        buf.fill(1.0);
+        e.render(&mut buf);
+        assert!(buf.iter().all(|&v| v == 0.0));
+        assert_eq!(e.elapsed_seconds, elapsed);
+        assert_eq!((e.row, e.tick), (row, tick));
+        assert_eq!(e.frames_left, frames_left);
+        for (c, p) in e.channels.iter().zip(pos0.iter()) {
+            assert_eq!(c.pos, *p);
+        }
+        assert_eq!(e.channel_note(0), note0);
+        // Resuming continues from the exact same point and produces audio again.
+        assert_eq!(e.toggle_pause(), Some(false));
+        assert!(!e.paused);
+        buf.fill(0.0);
+        e.render(&mut buf);
+        assert!(buf.iter().any(|&v| v.abs() > 1e-5));
+        assert!(e.elapsed_seconds > elapsed);
+        assert!(e.channels.iter().zip(pos0.iter()).any(|(c, p)| c.pos != *p));
+        // Stopping clears pause; toggling while stopped does nothing.
+        e.toggle_pause();
+        assert!(e.paused);
+        e.stop();
+        assert!(!e.paused);
+        assert_eq!(e.toggle_pause(), None);
+    }
+
+    #[test]
+    fn arranger_lanes_resolve_per_channel_in_song_and_jam() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 250;
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns.push(Pattern::new(4, 2));
+        m.orders = vec![0];
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        // Slate channel 1 primary empty; source pattern 1 carries a note there.
+        m.patterns[1].set(
+            0,
+            1,
+            2,
+            Cell {
+                note: 53,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        m.set_lane_ref(0, 1, LaneRef::Pattern(1));
+        let mut e = Engine::new(m, 50000);
+        e.play_song(0, 0);
+        assert_eq!(e.channel_note(0), 49);
+        assert_eq!(e.channel_note(1), 53);
+        // Same resolution applies to Live Jam clips.
+        e.play_jam(0);
+        assert_eq!(e.channel_note(0), 49);
+        assert_eq!(e.channel_note(1), 53);
+        // Muting a lane drops only that channel's row trigger.
+        {
+            let m = &mut e.module;
+            m.set_lane_ref(0, 0, LaneRef::Off);
+        }
+        e.play_song(0, 0);
+        assert_eq!(e.channel_note(0), 0);
+        assert_eq!(e.channel_note(1), 53);
+    }
+
+    #[test]
+    fn pattern_delay_repeats_row_without_retriggering_notes() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 255;
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_EXTENDED,
+                param: 0xE2,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.play_song(0, 0);
+        let mut rows = vec![e.row];
+        for _ in 0..5 {
+            e.advance_tick();
+            rows.push(e.row);
+        }
+        // Row 0 is played once plus two extra repeats (EE2), then row 1.
+        assert_eq!(rows, vec![0, 0, 0, 1, 2, 3], "rows: {rows:?}");
+    }
+
+    #[test]
+    fn position_jump_and_pattern_break_order() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 255;
+        for _ in 0..4 {
+            m.patterns.push(Pattern::new(4, 2));
+        }
+        m.patterns[0].resize_rows(4, 2);
+        m.patterns[1].resize_rows(4, 2);
+        m.patterns[2].resize_rows(4, 2);
+        m.patterns[3].resize_rows(4, 2);
+        m.orders = vec![0, 1, 2, 3];
+        // Order 0 row 0 jumps to order 2; order 2 row 0 breaks to row 2 and
+        // therefore continues at order 3 row 2.
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_POSITION_JUMP,
+                param: 2,
+                ..Cell::default()
+            },
+        );
+        m.patterns[2].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_PATTERN_BREAK,
+                param: 0x02,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.play_song(0, 0);
+        e.advance_tick();
+        assert_eq!(
+            (e.song_pos, e.row),
+            (2, 0),
+            "Bxx should jump to order 2 row 0"
+        );
+        e.advance_tick();
+        assert_eq!(
+            (e.song_pos, e.row),
+            (3, 2),
+            "Dxx should break to row 2 of the next order"
+        );
+    }
+
+    #[test]
+    fn pingpong_loop_keeps_playing() {
+        let mut m = Module::new(2);
+        m.instruments[0] = Instrument {
+            name: "loop".into(),
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                name: "sine".into(),
+                data: (0..100).map(|i| ((i as f32) * 0.2).sin() * 0.5).collect(),
+                volume: 64,
+                loop_start: 0,
+                loop_length: 100,
+                loop_type: LoopType::PingPong,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.play_song(0, 0);
+        let mut buf = vec![0.0f32; 2 * 44100];
+        e.render(&mut buf);
+        let tail_energy: f32 = buf[buf.len() - 4410..].iter().map(|x| x * x).sum();
+        let peak = buf.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(
+            peak > 0.05,
+            "ping-pong loop should produce audio, peak={peak}"
+        );
+        assert!(
+            tail_energy > 0.01,
+            "ping-pong loop should still be sounding after one second"
+        );
+        assert!(buf.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn pattern_loop_and_break() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 255;
+        // E60 at row 0 sets loop start, E61 at row 1 loops once, D03 at row 2 breaks to row 3 next order.
+        m.patterns[0].set(
+            0,
+            0,
+            2,
+            Cell {
+                effect: FX_EXTENDED,
+                param: 0x60,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            1,
+            0,
+            2,
+            Cell {
+                effect: FX_EXTENDED,
+                param: 0x61,
+                ..Cell::default()
+            },
+        );
+        m.patterns[0].set(
+            2,
+            0,
+            2,
+            Cell {
+                effect: FX_PATTERN_BREAK,
+                param: 0x03,
+                ..Cell::default()
+            },
+        );
+        m.patterns.push(Pattern::new(64, 2));
+        m.orders = vec![0, 1];
+        let mut e = Engine::new(m, 44100);
+        e.stop_at_end = true;
+        e.play_song(0, 0);
+        let mut visited = vec![(e.song_pos, e.row)];
+        for _ in 0..8 {
+            e.advance_tick();
+            visited.push((e.song_pos, e.row));
+        }
+        // Row 0, 1 (loop back), 0, 1, 2 (break to next order row 3), 3, 4, 5.
+        assert_eq!(
+            &visited[..7],
+            &[(0, 0), (0, 1), (0, 0), (0, 1), (0, 2), (1, 3), (1, 4)],
+            "visited: {visited:?}"
+        );
+    }
+}

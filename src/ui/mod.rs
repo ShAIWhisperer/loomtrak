@@ -1,0 +1,427 @@
+//! GUI entry point, argument parsing and the main event loop.
+
+pub mod app;
+pub mod fb;
+pub mod fx_assist;
+pub mod icon;
+pub mod input;
+pub mod layout;
+pub mod render;
+pub mod tutorial;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, ScaleMode, Window, WindowOptions};
+
+use crate::audio;
+use crate::engine::Engine;
+use crate::model::Module;
+
+use app::{App, ConfirmAction, Dialog, FileMode, Screen};
+use fb::{Frame, SCREEN_H, SCREEN_W};
+
+pub fn run_gui(args: Vec<String>) -> Result<(), String> {
+    let mut screenshot: Option<PathBuf> = None;
+    let mut screen_override: Option<Screen> = None;
+    let mut mute_audio = false;
+    let mut module_path: Option<PathBuf> = None;
+    let mut dialog_override: Option<String> = None;
+    let mut initial_scale = Scale::X2;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--screenshot" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("--screenshot needs a path argument".into());
+                }
+                screenshot = Some(PathBuf::from(&args[i]));
+            }
+            "--screen" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(
+                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial)".into(),
+                    );
+                }
+                screen_override = Some(parse_screen(&args[i])?);
+            }
+            "--mute-audio" => mute_audio = true,
+            "--scale" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("--scale needs a value (1 or 2)".into());
+                }
+                initial_scale = match args[i].as_str() {
+                    "1" | "x1" | "X1" => Scale::X1,
+                    "2" | "x2" | "X2" => Scale::X2,
+                    other => {
+                        return Err(format!(
+                            "unknown --scale value '{other}' (use 1 or 2; the window is freely resizable)"
+                        ))
+                    }
+                };
+            }
+            "--dialog" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(
+                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|lanepicker|info)"
+                            .into(),
+                    );
+                }
+                dialog_override = Some(args[i].clone());
+            }
+            "--help" | "-h" => {
+                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--scale 1|2] [FILE.xm|FILE.mod]");
+                return Ok(());
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("unknown option {other} (try: loomtrak --help)"));
+            }
+            other => {
+                if module_path.is_some() {
+                    return Err("multiple module files given".into());
+                }
+                module_path = Some(PathBuf::from(other));
+            }
+        }
+        i += 1;
+    }
+
+    let mut startup_message: Option<String> = None;
+    let module: Module = if let Some(path) = &module_path {
+        match crate::load_module(path) {
+            Ok(m) => m,
+            Err(e) => {
+                let msg = format!(
+                    "Could not load {}: {e}. Loaded built-in demo instead.",
+                    path.display()
+                );
+                eprintln!("loomtrak: {msg}");
+                startup_message = Some(msg);
+                app::startup_module()
+            }
+        }
+    } else {
+        app::startup_module()
+    };
+
+    let engine = Arc::new(Mutex::new(Engine::new(module, 44100)));
+
+    let headless = screenshot.is_some();
+    let (audio_label, audio_ok, _audio_out): (String, bool, Option<audio::AudioOutput>) =
+        if !mute_audio && !headless {
+            match audio::start_audio(Arc::clone(&engine)) {
+                Ok(out) => {
+                    let label = format!("{} @ {} Hz", out.device_name, out.sample_rate);
+                    (label, true, Some(out))
+                }
+                Err(e) => {
+                    eprintln!(
+                        "loomtrak: audio output unavailable ({e}); running in silent clock mode"
+                    );
+                    (format!("silent ({e})"), false, None)
+                }
+            }
+        } else {
+            ("muted".into(), false, None)
+        };
+
+    let mut app = App::new(
+        Arc::clone(&engine),
+        audio_ok,
+        audio_label.clone(),
+        module_path.as_deref(),
+    );
+    if let Some(scr) = screen_override {
+        app.screen = scr;
+    }
+    if let Some(msg) = startup_message {
+        app.set_status(msg);
+    } else if let Some(path) = &module_path {
+        let name = app.lock().module.name.clone();
+        app.set_status(format!(
+            "Loaded {}",
+            if name.is_empty() {
+                path.display().to_string()
+            } else {
+                name
+            }
+        ));
+    } else {
+        app.set_status("Welcome to LoomTrak - press F1 for help, F5 to play");
+    }
+    app.screenshot_path = screenshot.clone();
+
+    if let Some(dlg) = dialog_override {
+        match dlg.as_str() {
+            "open" => app.open_file_browser(FileMode::OpenModule),
+            "save" => app.open_file_browser(FileMode::SaveModule),
+            "project" => app.open_file_browser(FileMode::SaveProject),
+            "export" => app.open_file_browser(FileMode::ExportWav),
+            "import" => {
+                app.screen = Screen::Instrument;
+                app.open_file_browser(FileMode::ImportSample);
+            }
+            "message" => {
+                app.dialog = Some(Dialog::Message {
+                    title: "Example message".into(),
+                    lines: vec![
+                        "This is a modal message dialog.".into(),
+                        "Press Enter, Space or click OK to close it.".into(),
+                    ],
+                    error: false,
+                });
+            }
+            "confirm" => {
+                app.dialog = Some(Dialog::Confirm {
+                    title: "Confirm action".into(),
+                    message: "Discard unsaved changes and continue?".into(),
+                    action: ConfirmAction::NewModule,
+                });
+            }
+            "prompt" => app.open_rename_module(),
+            "info" | "songinfo" => app.open_song_info(),
+            "fxassist" | "fx" => {
+                app.screen = Screen::Pattern;
+                app.open_fx_assist();
+                if let Some(Dialog::FxAssist(st)) = app.dialog.as_mut() {
+                    if let Some(idx) = fx_assist::def_index("0") {
+                        st.select_def(idx);
+                    }
+                }
+            }
+            "lanepicker" | "lane" => {
+                app.screen = Screen::Arranger;
+                app.open_lane_picker();
+            }
+            other => return Err(format!("unknown --dialog value '{other}'")),
+        }
+    }
+
+    if let Some(path) = screenshot {
+        let (frame, _spots) = {
+            let eng = app.lock();
+            render::render(&app, &eng)
+        };
+        write_ppm(&path, &frame)?;
+        println!(
+            "Wrote screenshot {} ({}x{})",
+            path.display(),
+            SCREEN_W,
+            SCREEN_H
+        );
+        return Ok(());
+    }
+
+    // minifb uses the initial window name as the Wayland app_id; use the
+    // desktop-file basename there and set the full title immediately after.
+    let mut window = Window::new(
+        "loomtrak",
+        SCREEN_W,
+        SCREEN_H,
+        WindowOptions {
+            resize: true,
+            scale: initial_scale,
+            scale_mode: ScaleMode::AspectRatioStretch,
+            ..WindowOptions::default()
+        },
+    )
+    .map_err(|e| format!("failed to open window: {e}"))?;
+    window.set_title("LoomTrak - dual-engine retro tracker");
+    apply_window_icon(&mut window);
+    window.set_target_fps(60);
+
+    let mut last_clock = Instant::now();
+    let mut clock_carry = 0.0f64;
+
+    while window.is_open() && !app.quit {
+        let keys = window.get_keys_pressed(KeyRepeat::No);
+        let held = window.get_keys();
+        let shift = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
+        let ctrl = window.is_key_down(Key::LeftCtrl) || window.is_key_down(Key::RightCtrl);
+        let (ww, wh) = window.get_size();
+        let (raw_x, raw_y) = window
+            .get_unscaled_mouse_pos(MouseMode::Pass)
+            .unwrap_or((-1.0, -1.0));
+        let (mx, my) = window_mouse_to_logical(ww, wh, raw_x, raw_y);
+        let down = window.get_mouse_down(MouseButton::Left);
+        let scroll = window.get_scroll_wheel();
+
+        app.handle_keys(&keys, shift, ctrl);
+        app.update_preview_hold(&held);
+        app.handle_mouse(mx, my, down, shift, scroll);
+        app.update_playback_follow();
+        app.poll_wav_export();
+
+        // If no audio device is available, advance the engine with a wall-clock
+        // driven silent render so playback, VU meters and scopes still work.
+        if !app.audio_ok {
+            let now = Instant::now();
+            let dt = (now - last_clock).as_secs_f64().min(0.1);
+            last_clock = now;
+            let (rate, playing) = {
+                let eng = app.lock();
+                (eng.mix_rate, eng.playing)
+            };
+            if playing {
+                clock_carry += dt * rate as f64;
+                let frames = clock_carry.floor() as usize;
+                clock_carry -= frames as f64;
+                if frames > 0 {
+                    let mut buf = vec![0.0f32; frames * 2];
+                    let mut eng = app.lock();
+                    eng.render(&mut buf);
+                }
+            } else {
+                clock_carry = 0.0;
+            }
+        }
+
+        let (frame, spots) = {
+            let eng = app.lock();
+            render::render(&app, &eng)
+        };
+        app.hotspots = spots;
+
+        window
+            .update_with_buffer(&frame.px, SCREEN_W, SCREEN_H)
+            .map_err(|e| format!("failed to present frame: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Install the LoomTrak icon on the native window where the backend allows it.
+///
+/// minifb supports runtime icons on X11 only (`_NET_WM_ICON`). On Linux it
+/// prefers its Wayland backend whenever a Wayland session is reachable, and
+/// `set_icon` panics with `unimplemented!()` there; Wayland compositors take
+/// the icon from the installed `loomtrak.desktop` + icon theme instead. The
+/// window is created with app_id `loomtrak` for that lookup.
+fn apply_window_icon(window: &mut Window) {
+    #[cfg(target_os = "linux")]
+    {
+        if wayland_backend_reachable() {
+            return;
+        }
+        match icon::x11_icon_buffer() {
+            Ok(buffer) => match minifb::Icon::try_from(buffer.as_slice()) {
+                Ok(icon) => window.set_icon(icon),
+                Err(e) => eprintln!("loomtrak: warning: cannot build window icon: {e}"),
+            },
+            Err(e) => eprintln!("loomtrak: warning: cannot build window icon: {e}"),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_backend_reachable() -> bool {
+    if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
+        if !display.is_empty() {
+            return true;
+        }
+    }
+    // wayland-client's connect_to_env() defaults to `wayland-0` in
+    // XDG_RUNTIME_DIR when WAYLAND_DISPLAY is unset.
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| PathBuf::from(dir).join("wayland-0").exists())
+        .unwrap_or(false)
+}
+
+fn parse_screen(s: &str) -> Result<Screen, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "pattern" | "pat" | "p" => Ok(Screen::Pattern),
+        "instrument" | "inst" | "ins" | "i" => Ok(Screen::Instrument),
+        "sample" | "smp" | "s" => Ok(Screen::Sample),
+        "orders" | "order" | "ord" | "o" => Ok(Screen::Orders),
+        "arranger" | "arrange" | "matrix" | "arr" | "m" => Ok(Screen::Arranger),
+        "jam" | "j" => Ok(Screen::Jam),
+        "help" | "h" => Ok(Screen::Help),
+        "tutorial" | "guide" | "tour" | "t" => Ok(Screen::Tutorial),
+        other => Err(format!(
+            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial)"
+        )),
+    }
+}
+
+fn write_ppm(path: &PathBuf, frame: &Frame) -> Result<(), String> {
+    let mut file = std::fs::File::create(path)
+        .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    write!(file, "P6\n{} {}\n255\n", SCREEN_W, SCREEN_H).map_err(|e| e.to_string())?;
+    let mut buf = Vec::with_capacity(SCREEN_W * SCREEN_H * 3);
+    for &p in &frame.px {
+        buf.push(((p >> 16) & 0xFF) as u8);
+        buf.push(((p >> 8) & 0xFF) as u8);
+        buf.push((p & 0xFF) as u8);
+    }
+    file.write_all(&buf).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Map raw window pixel coordinates into the logical 960x540 canvas, matching
+/// minifb's `ScaleMode::AspectRatioStretch` letterbox geometry.
+pub fn window_mouse_to_logical(
+    win_w: usize,
+    win_h: usize,
+    mouse_x: f32,
+    mouse_y: f32,
+) -> (i32, i32) {
+    if win_w == 0 || win_h == 0 || !mouse_x.is_finite() || !mouse_y.is_finite() {
+        return (-1, -1);
+    }
+    let scale = (win_w as f32 / SCREEN_W as f32).min(win_h as f32 / SCREEN_H as f32);
+    if !scale.is_finite() || scale <= 0.0 {
+        return (-1, -1);
+    }
+    let content_w = SCREEN_W as f32 * scale;
+    let content_h = SCREEN_H as f32 * scale;
+    let off_x = (win_w as f32 - content_w) / 2.0;
+    let off_y = (win_h as f32 - content_h) / 2.0;
+    let lx = (mouse_x - off_x) / scale;
+    let ly = (mouse_y - off_y) / scale;
+    if lx >= 0.0 && ly >= 0.0 && lx < SCREEN_W as f32 && ly < SCREEN_H as f32 {
+        (lx.floor() as i32, ly.floor() as i32)
+    } else {
+        (-1, -1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_mapping_handles_default_and_letterboxed_windows() {
+        // Default 2x window (1920x1080): logical coords are half of raw pixels.
+        assert_eq!(window_mouse_to_logical(1920, 1080, 100.0, 60.0), (50, 30));
+        assert_eq!(window_mouse_to_logical(1920, 1080, 0.0, 0.0), (0, 0));
+        assert_eq!(
+            window_mouse_to_logical(1920, 1080, 1919.0, 1079.0),
+            (959, 539)
+        );
+        // Wider than 16:9 -> pillarboxed at left/right.
+        assert_eq!(window_mouse_to_logical(2400, 1080, 240.0, 0.0), (0, 0));
+        assert_eq!(window_mouse_to_logical(2400, 1080, 100.0, 100.0), (-1, -1));
+        assert_eq!(
+            window_mouse_to_logical(2400, 1080, 2159.0, 540.0),
+            (959, 270)
+        );
+        assert_eq!(window_mouse_to_logical(2400, 1080, 2200.0, 540.0), (-1, -1));
+        // Taller than 16:9 -> letterboxed at top/bottom.
+        assert_eq!(window_mouse_to_logical(1920, 1200, 100.0, 59.0), (-1, -1));
+        assert_eq!(window_mouse_to_logical(1920, 1200, 100.0, 60.0), (50, 0));
+        assert_eq!(window_mouse_to_logical(1920, 1200, 100.0, 120.0), (50, 30));
+        // 1x window.
+        assert_eq!(window_mouse_to_logical(960, 540, 639.0, 539.0), (639, 539));
+        // Degenerate size.
+        assert_eq!(window_mouse_to_logical(0, 0, 1.0, 1.0), (-1, -1));
+    }
+}
