@@ -18,6 +18,7 @@ use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, ScaleMode, Window, W
 
 use crate::audio;
 use crate::engine::Engine;
+use crate::midi;
 use crate::model::Module;
 
 use app::{App, ConfirmAction, Dialog, FileMode, Screen};
@@ -27,6 +28,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut screenshot: Option<PathBuf> = None;
     let mut screen_override: Option<Screen> = None;
     let mut mute_audio = false;
+    let mut mute_midi = false;
     let mut module_path: Option<PathBuf> = None;
     let mut dialog_override: Option<String> = None;
     let mut initial_scale = Scale::X2;
@@ -50,6 +52,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 screen_override = Some(parse_screen(&args[i])?);
             }
             "--mute-audio" => mute_audio = true,
+            "--no-midi" => mute_midi = true,
             "--scale" => {
                 i += 1;
                 if i >= args.len() {
@@ -76,7 +79,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 dialog_override = Some(args[i].clone());
             }
             "--help" | "-h" => {
-                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--scale 1|2] [FILE.xm|FILE.mod]");
+                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod]");
                 return Ok(());
             }
             other if other.starts_with('-') => {
@@ -236,6 +239,32 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     apply_window_icon(&mut window);
     window.set_target_fps(60);
 
+    // MIDI keyboard input: connect all available input ports automatically.
+    let startup_status = app.status_message().map(str::to_string);
+    let (midi_tx, midi_rx) = std::sync::mpsc::channel();
+    let _midi = if mute_midi {
+        None
+    } else {
+        match midi::start_midi_input(midi_tx) {
+            Ok(handle) => {
+                if !handle.ports.is_empty() {
+                    let names = handle.ports.join(", ");
+                    eprintln!("loomtrak: MIDI input: {names}");
+                    let msg = match startup_status {
+                        Some(base) => format!("{base} | MIDI: {names}"),
+                        None => format!("MIDI input: {names}"),
+                    };
+                    app.set_status(msg);
+                }
+                Some(handle)
+            }
+            Err(e) => {
+                eprintln!("loomtrak: MIDI input unavailable ({e})");
+                None
+            }
+        }
+    };
+
     let mut last_clock = Instant::now();
     let mut clock_carry = 0.0f64;
 
@@ -253,6 +282,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         let scroll = window.get_scroll_wheel();
 
         app.handle_keys(&keys, shift, ctrl);
+        app.poll_midi(&midi_rx);
         app.update_preview_hold(&held);
         app.handle_mouse(mx, my, down, shift, scroll);
         app.update_playback_follow();

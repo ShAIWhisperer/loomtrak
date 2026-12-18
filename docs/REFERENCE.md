@@ -11,7 +11,7 @@ details, test coverage and known differences from the original trackers.
 ## Contents
 
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
-2. [Controls](#controls) — global keys, tutorial, Song Info, dual engine,
+2. [Controls](#controls) — global keys, MIDI keyboard, tutorial, Song Info, dual engine,
    pattern editing, FX Assist, instruments/samples, Orders, Song Arranger and
    Live Jam
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
@@ -44,6 +44,7 @@ GUI options (mainly for testing and documentation):
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | lanepicker | info
 --mute-audio             Do not open an audio device
+--no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
                          (default 2; the window is freely resizable)
 ```
@@ -110,6 +111,25 @@ Press **F1** inside the app for this reference on screen.
 | `Esc` | Close dialog / cancel numeric edit / clear selection / stop playback / back to pattern |
 | Mouse wheel over sidebar | Orders list steps selection; mixer pages 10-channel banks |
 | Window edges/corners | Resize freely; 16:9 content scales with aspect-fit letterboxing |
+
+### MIDI keyboard input
+
+LoomTrak connects automatically to **all available MIDI input ports** at
+startup (ALSA sequencer on Linux, CoreMIDI on macOS, WinMM on Windows); the
+connected port names are printed to stderr and shown in the status bar. Pass
+`--no-midi` to disable MIDI input.
+
+- Note-on previews the selected instrument (`F4` previews the selected sample
+  directly; `JAM` applies scale lock when enabled). Volume/panning envelopes and
+  auto-vibrato are applied to MIDI previews too.
+- With `F2` Pattern, EDIT on and the cursor in the note column, incoming MIDI
+  notes are written at the cursor using the selected instrument and advance one
+  row. Notes outside the XM range (C-0..B-7) are ignored.
+- The sustain pedal (CC64) holds notes after key release; CC120/CC123 clear
+  sounding notes. Velocity, aftertouch, pitch bend and MIDI clock are not
+  interpreted (velocity 0 note-on is treated as note-off).
+- Computer-keyboard piano keys and MIDI notes share the monophonic preview; a
+  MIDI note-off/release falls back to the most recent held MIDI key, if any.
 
 ### Guided tutorial (`Ctrl+T`) and written guide
 
@@ -501,7 +521,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (73 tests)
+cargo test                 # library unit tests + UI integration tests (75 tests)
 cargo build --release
 ```
 

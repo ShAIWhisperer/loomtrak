@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-informational.svg)](Cargo.toml)
-[![Tests: 73 passing](https://img.shields.io/badge/tests-73%20passing-brightgreen.svg)](#testing)
+[![Tests: 75 passing](https://img.shields.io/badge/tests-75%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -125,6 +125,11 @@ mode.
   auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
   lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
   storage.
+- **MIDI keyboard input** — USB/MIDI keyboards are detected automatically at
+  startup (all available input ports). Notes preview the selected instrument or
+  sample, apply envelopes/auto-vibrato, and record into the pattern when EDIT is
+  on in the note column; sustain pedal (CC64) is supported. Use `--no-midi` to
+  disable MIDI input.
 - **Song Arranger / Pattern Matrix (`MATRIX`)** — per-channel lanes let you
   reuse a channel column from another pattern (`*P03`), keep the slot's
   **Primary** pattern (`P00`), or silence it (`OFF`). Layer songs without
@@ -204,7 +209,7 @@ Song Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 73 tests: 47 unit + 26 UI integration
+cargo test                     # 75 tests: 48 unit + 27 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -262,6 +267,7 @@ GUI options (mainly for testing and documentation):
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | lanepicker | info
 --mute-audio             Do not open an audio device
+--no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
                          (default 2; the window is freely resizable)
 ```
@@ -304,6 +310,7 @@ src/
   wav.rs         RIFF/WAVE reader (PCM 8/16/24/32, float32, mono/stereo), 16-bit writer and streaming writer
   wavexport.rs   Background WAV song export thread with progress, cancellation and safe rename
   engine.rs      FT2-style tick replayer, envelopes, effects, preview, cubic mixer, Jam mode, VU/scope
+  midi.rs        MIDI input port connections and message parsing (note on/off, CC64 sustain)
   demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
   audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
   error.rs       Error type
@@ -341,7 +348,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 73 tests: 47 library unit tests + 26 UI integration tests
+cargo test          # 75 tests: 48 library unit tests + 27 UI integration tests
 cargo test --release
 cargo build --release
 ```
@@ -409,9 +416,9 @@ Issues, bug reports and pull requests are welcome on
   are **not liable for any loss, damage or other liability** connected with
   the software.
 - **Third-party software:** direct dependencies are `cpal` (Apache-2.0),
-  `minifb` (MIT OR Apache-2.0), `font8x8` (MIT) and `libc` (MIT OR
-  Apache-2.0). All 156 third-party packages pinned in `Cargo.lock` use
-  permissive licenses; the Linux build compiles 41 of them. Full inventory,
+  `minifb` (MIT OR Apache-2.0), `font8x8` (MIT), `libc` (MIT OR Apache-2.0)
+  and `midir` (MIT). All 194 third-party packages pinned in `Cargo.lock` use
+  permissive licenses; the Linux build compiles 42 of them. Full inventory,
   system-library notes and behavioral references are in
   [`THIRD_PARTY.md`](THIRD_PARTY.md); verbatim license and notice texts are in
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). No GPL/LGPL/AGPL code is

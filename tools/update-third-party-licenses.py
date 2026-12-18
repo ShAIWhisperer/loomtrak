@@ -31,6 +31,7 @@ DIRECT_NOTES = {
     "cpal": "Cross-platform audio output (ALSA on Linux, CoreAudio on macOS, Windows audio APIs)",
     "font8x8": "8×8 bitmap glyphs for the VGA-style UI (crate MIT; glyph data derives from public-domain VGA fonts)",
     "libc": "Small OS/libc calls (restores default SIGPIPE behavior in the CLI)",
+    "midir": "Cross-platform MIDI keyboard input (ALSA sequencer on Linux, CoreMIDI on macOS, WinMM on Windows)",
     "minifb": "Windowed framebuffer presentation, resize/input handling and X11 window icon",
 }
 
@@ -381,7 +382,7 @@ development references involved in the project, with their licenses and scope.
 - **{active_count}** of them are compiled by the standard Linux x86_64 build
   (normal + build dependencies, verified with `cargo tree`). The rest are
   target-specific dependencies resolved for other platforms supported by
-  `minifb`/`cpal` (Windows, macOS, Android, WebAssembly, Redox/UEFI).
+  `minifb`, `cpal` and `midir` (Windows, macOS, Android, WebAssembly, Redox/UEFI).
 - All third-party packages use **permissive licenses** (MIT, Apache-2.0, BSD,
   ISC, Unlicense, Zlib, Unicode-3.0, or permissive combinations of those).
   No package is licensed exclusively under GPL, LGPL, AGPL or SSPL.
@@ -395,7 +396,7 @@ development references involved in the project, with their licenses and scope.
 
 ## Direct dependencies
 
-These are the four crates declared in LoomTrak's `Cargo.toml`:
+These are the {len(direct_pkgs)} crates declared in LoomTrak's `Cargo.toml`:
 
 {chr(10).join(direct_lines)}
 
@@ -409,6 +410,9 @@ Notes:
 - **`font8x8`** is MIT-licensed; its README notes that the glyph data derives
   from public-domain IBM VGA fonts.
 - **`libc`** is dual-licensed MIT OR Apache-2.0.
+- **`midir`** is MIT-licensed. It connects to MIDI input ports through the
+  OS MIDI API (ALSA sequencer on Linux, CoreMIDI on macOS, WinMM on Windows);
+  no MIDI device is required to run LoomTrak.
 
 ## License expressions in the dependency graph
 

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use loomtrak::demo::build_demo_song;
 use loomtrak::engine::Engine;
+use loomtrak::midi::MidiEvent;
 use loomtrak::model::*;
 use loomtrak::ui::app::*;
 use loomtrak::ui::fb::{SCREEN_H, SCREEN_W};
@@ -2186,5 +2187,82 @@ fn instrument_and_sample_screens_keyboard_preview() {
         "sample preview should produce audio"
     );
     app.update_preview_hold(&[]);
+    assert!(!app.preview_active);
+}
+
+#[test]
+fn midi_keyboard_preview_recording_and_sustain() {
+    let mut app = make_app(build_demo_song());
+    // F3 preview without touching the pattern.
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 60,
+        velocity: 100,
+    });
+    assert!(app.preview_active);
+    assert_eq!(app.preview_note, Some(49)); // middle C = C-4
+    let mut buf = vec![0.0f32; 256];
+    app.lock().render(&mut buf);
+    assert!(buf.iter().any(|v| v.abs() > 0.0));
+    app.update_preview_hold(&[]); // MIDI note still held: must not stop preview
+    assert!(app.preview_active);
+    app.handle_midi_event(MidiEvent::NoteOff { note: 60 });
+    assert!(!app.preview_active);
+
+    // Out-of-range MIDI notes are ignored.
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 5,
+        velocity: 90,
+    });
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 120,
+        velocity: 90,
+    });
+    assert!(!app.preview_active);
+
+    // Sustain pedal holds released notes until pedal up.
+    app.handle_midi_event(MidiEvent::ControlChange {
+        controller: 64,
+        value: 127,
+    });
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 60,
+        velocity: 100,
+    });
+    app.handle_midi_event(MidiEvent::NoteOff { note: 60 });
+    assert!(app.preview_active, "sustain pedal keeps the note sounding");
+    app.handle_midi_event(MidiEvent::ControlChange {
+        controller: 64,
+        value: 0,
+    });
+    assert!(!app.preview_active);
+
+    // Pattern EDIT + note column records incoming MIDI notes and advances.
+    app.screen = Screen::Pattern;
+    app.edit_mode = true;
+    app.cursor_row = 0;
+    app.cursor_channel = 0;
+    app.cursor_pos = 0;
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 62,
+        velocity: 100,
+    });
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, 51); // D-4
+    assert_eq!(app.cursor_row, 1);
+    assert!(app.preview_active);
+    app.handle_midi_event(MidiEvent::NoteOff { note: 62 });
+    assert!(!app.preview_active);
+
+    // Dialogs swallow MIDI events.
+    app.dialog = Some(Dialog::Message {
+        title: "test".into(),
+        lines: vec!["busy".into()],
+        error: false,
+    });
+    app.handle_midi_event(MidiEvent::NoteOn {
+        note: 60,
+        velocity: 100,
+    });
     assert!(!app.preview_active);
 }

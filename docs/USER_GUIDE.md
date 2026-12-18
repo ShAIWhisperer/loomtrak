@@ -215,6 +215,11 @@ snapshot.
   to audition the selected instrument. Volume/panning envelopes and
   auto-vibrato apply to the preview; fade-out runs after key-off during
   playback. In `F4` the keys preview the selected sample directly.
+- **MIDI keyboard:** connect any USB/MIDI keyboard before or after launching
+  LoomTrak — all MIDI input ports are opened automatically (use `--no-midi` to
+  disable). Play notes to audition the selected instrument/sample; with
+  Pattern EDIT on and the cursor in the note column, MIDI notes are recorded
+  and advance the row. The sustain pedal (CC64) holds released notes.
 - **Envelopes:** `VOL` / `PAN` select the envelope; click the graph to add a
   point (envelope switches on), drag points to move them, `Delete` removes the
   selected point (two points minimum). `ON`, `SUS`, `LOOP` toggle flags.

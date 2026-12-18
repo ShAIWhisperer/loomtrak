@@ -4,6 +4,7 @@ pub mod audio;
 pub mod demo;
 pub mod engine;
 pub mod error;
+pub mod midi;
 pub mod model;
 pub mod modfile;
 pub mod project;

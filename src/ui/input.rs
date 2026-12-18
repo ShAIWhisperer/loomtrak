@@ -1,10 +1,12 @@
 //! Keyboard and mouse handling for the tracker interface.
 
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use minifb::Key;
 
 use crate::engine::PlayMode;
+use crate::midi::MidiEvent;
 use crate::model::*;
 
 use super::app::*;
@@ -192,7 +194,7 @@ impl App {
     }
 
     pub fn update_preview_hold(&mut self, held: &[Key]) {
-        if self.preview_active {
+        if self.preview_active && self.midi_active_note.is_none() {
             let still = held.iter().any(|&k| piano_key_semitone(k).is_some());
             if !still {
                 self.lock().stop_preview();
@@ -203,6 +205,142 @@ impl App {
     }
 
     fn stop_preview_if_active(&mut self) {
+        if self.preview_active {
+            self.lock().stop_preview();
+            self.preview_active = false;
+            self.preview_note = None;
+        }
+        self.midi_active_note = None;
+    }
+
+    /// Drain pending MIDI input events; call once per UI frame.
+    pub fn poll_midi(&mut self, rx: &Receiver<MidiEvent>) {
+        while let Ok(event) = rx.try_recv() {
+            self.handle_midi_event(event);
+        }
+    }
+
+    /// Apply one MIDI input event (note preview, pattern entry, sustain pedal).
+    pub fn handle_midi_event(&mut self, event: MidiEvent) {
+        if self.dialog.is_some() {
+            return;
+        }
+        match event {
+            MidiEvent::NoteOn { note, velocity } => {
+                if velocity == 0 {
+                    self.midi_note_off(note);
+                } else {
+                    self.midi_note_on(note);
+                }
+            }
+            MidiEvent::NoteOff { note } => self.midi_note_off(note),
+            MidiEvent::ControlChange { controller, value } => match controller {
+                64 => self.midi_set_sustain(value >= 64),
+                120 | 123 => {
+                    self.midi_keys_down.clear();
+                    self.midi_sustained.clear();
+                    self.midi_sustain = false;
+                    self.stop_midi_preview();
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn midi_note_on(&mut self, midi_note: u8) {
+        let Some(xm_note) = midi_note_to_xm(midi_note) else {
+            return;
+        };
+        let was_down = self.midi_keys_down.contains(&midi_note);
+        self.midi_keys_down.retain(|&n| n != midi_note);
+        self.midi_keys_down.push(midi_note);
+        self.midi_sustained.retain(|&n| n != midi_note);
+        self.midi_active_note = Some(midi_note);
+        self.start_midi_preview(midi_note);
+        if !was_down && self.screen == Screen::Pattern && self.edit_mode && self.cursor_pos == 0 {
+            self.write_note_at_cursor(xm_note);
+        }
+    }
+
+    fn midi_note_off(&mut self, midi_note: u8) {
+        self.midi_keys_down.retain(|&n| n != midi_note);
+        if self.midi_sustain {
+            if midi_note_to_xm(midi_note).is_some() && !self.midi_sustained.contains(&midi_note) {
+                self.midi_sustained.push(midi_note);
+            }
+            return;
+        }
+        self.midi_sustained.retain(|&n| n != midi_note);
+        if self.midi_active_note == Some(midi_note) {
+            self.midi_retrigger_from_held();
+        }
+    }
+
+    fn midi_set_sustain(&mut self, on: bool) {
+        if self.midi_sustain == on {
+            return;
+        }
+        self.midi_sustain = on;
+        if !on {
+            self.midi_sustained.clear();
+            if self
+                .midi_active_note
+                .map(|n| self.midi_keys_down.contains(&n))
+                .unwrap_or(false)
+            {
+                return;
+            }
+            self.midi_retrigger_from_held();
+        }
+    }
+
+    fn midi_retrigger_from_held(&mut self) {
+        let next = self.midi_keys_down.last().copied().or_else(|| {
+            if self.midi_sustain {
+                self.midi_sustained.last().copied()
+            } else {
+                None
+            }
+        });
+        match next {
+            Some(note) => {
+                self.midi_active_note = Some(note);
+                self.start_midi_preview(note);
+            }
+            None => self.stop_midi_preview(),
+        }
+    }
+
+    fn start_midi_preview(&mut self, midi_note: u8) {
+        let Some(xm_note) = midi_note_to_xm(midi_note) else {
+            return;
+        };
+        let note = if self.screen == Screen::Jam {
+            let snapped = if self.jam_scale_lock {
+                snap_note_to_scale(xm_note, self.jam_root, self.jam_scale)
+            } else {
+                xm_note
+            };
+            self.jam_last_note = Some(snapped);
+            snapped
+        } else {
+            xm_note
+        };
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            if self.screen == Screen::Sample {
+                eng.preview_sample_on(self.selected_instrument, self.selected_sample, note);
+            } else {
+                eng.preview_note_on(self.selected_instrument, note);
+            }
+        }
+        self.preview_active = true;
+        self.preview_note = Some(note);
+    }
+
+    fn stop_midi_preview(&mut self) {
+        self.midi_active_note = None;
         if self.preview_active {
             self.lock().stop_preview();
             self.preview_active = false;
@@ -2621,6 +2759,16 @@ pub fn file_scroll_into_view(state: &mut FileState) {
     }
     let max_scroll = state.entries.len().saturating_sub(FILE_VISIBLE_ROWS);
     state.scroll = state.scroll.min(max_scroll);
+}
+
+/// Convert a MIDI note number (C-1 = 24? standard: middle C = 60 = C-4) to
+/// LoomTrak's XM note byte (1 = C-0 .. 96 = B-7). MIDI 60 -> 49 (C-4).
+fn midi_note_to_xm(note: u8) -> Option<u8> {
+    if (12..=107).contains(&note) {
+        Some(note - 11)
+    } else {
+        None
+    }
 }
 
 pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {

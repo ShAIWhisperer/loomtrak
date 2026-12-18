@@ -506,6 +506,12 @@ pub struct App {
     pub preview_active: bool,
     pub preview_note: Option<u8>,
 
+    // MIDI keyboard input state
+    pub midi_keys_down: Vec<u8>,
+    pub midi_sustained: Vec<u8>,
+    pub midi_sustain: bool,
+    pub midi_active_note: Option<u8>,
+
     // Status / environment
     pub status: Option<(String, Instant)>,
     pub last_dir: PathBuf,
@@ -575,6 +581,10 @@ impl App {
             mouse_prev_down: false,
             preview_active: false,
             preview_note: None,
+            midi_keys_down: Vec::new(),
+            midi_sustained: Vec::new(),
+            midi_sustain: false,
+            midi_active_note: None,
             status: None,
             last_dir,
             audio_ok,
