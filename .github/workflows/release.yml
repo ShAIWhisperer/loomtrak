@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-linux:
-    name: Linux (.deb + tarball)
+    name: Linux (.deb, AppImage, tarball)
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
@@ -50,6 +50,38 @@ jobs:
           cp -r assets/icons "$STAGE/assets/icons"
           tar -C dist -czf "dist/LoomTrak-${VERSION}-linux-x86_64.tar.gz" "loomtrak-${VERSION}-linux-x86_64"
 
+      - name: Build AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          APPDIR="dist/LoomTrak.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+            "$APPDIR/usr/share/doc/loomtrak"
+          cp target/release/loomtrak "$APPDIR/usr/bin/loomtrak"
+          cp assets/loomtrak.desktop "$APPDIR/loomtrak.desktop"
+          cp assets/loomtrak.desktop "$APPDIR/usr/share/applications/loomtrak.desktop"
+          cp assets/icons/loomtrak-256.png "$APPDIR/loomtrak.png"
+          cp assets/icons/loomtrak-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/loomtrak.png"
+          cp assets/icons/loomtrak.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/loomtrak.svg"
+          cp LICENSE README.md TERMS_OF_USE.md THIRD_PARTY.md THIRD_PARTY_LICENSES.md "$APPDIR/usr/share/doc/loomtrak/"
+          cp docs/USER_GUIDE.md docs/REFERENCE.md "$APPDIR/usr/share/doc/loomtrak/"
+          cat > "$APPDIR/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/loomtrak" "$@"
+          APPRUN
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o /tmp/appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          (cd /tmp && /tmp/appimagetool.AppImage --appimage-extract >/dev/null)
+          ARCH=x86_64 /tmp/squashfs-root/AppRun --no-appstream "$APPDIR" \
+            "dist/LoomTrak-${VERSION}-linux-x86_64.AppImage"
+          chmod +x "dist/LoomTrak-${VERSION}-linux-x86_64.AppImage"
+          rm -rf "$APPDIR"
+
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
@@ -57,6 +89,135 @@ jobs:
           path: |
             target/debian/*.deb
             dist/*.tar.gz
+            dist/*.AppImage
+          if-no-files-found: error
+
+  build-arch:
+    name: Arch Linux (.pkg.tar.zst)
+    runs-on: ubuntu-22.04
+    container:
+      image: archlinux:base-devel
+      options: --user root
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed git rust pkgconf alsa-lib
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Arch package
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p /build dist
+          cp packaging/arch/PKGBUILD /build/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" /build/PKGBUILD
+          useradd -m builder
+          chown -R builder:builder /build
+          su builder -c "cd /build && makepkg --noconfirm"
+          cp /build/loomtrak-*.pkg.tar.zst dist/
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: arch-packages
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS (universal .app + .dmg)
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build universal release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create -output dist/loomtrak \
+            target/aarch64-apple-darwin/release/loomtrak \
+            target/x86_64-apple-darwin/release/loomtrak
+          lipo -info dist/loomtrak
+          ./dist/loomtrak --version
+
+      - name: Create macOS app bundle and DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          ICONSET="dist/LoomTrak.iconset"
+          mkdir -p "$ICONSET"
+          cp assets/icons/loomtrak-16.png  "$ICONSET/icon_16x16.png"
+          cp assets/icons/loomtrak-32.png  "$ICONSET/icon_16x16@2x.png"
+          cp assets/icons/loomtrak-32.png  "$ICONSET/icon_32x32.png"
+          cp assets/icons/loomtrak-64.png  "$ICONSET/icon_32x32@2x.png"
+          cp assets/icons/loomtrak-128.png "$ICONSET/icon_128x128.png"
+          cp assets/icons/loomtrak-256.png "$ICONSET/icon_128x128@2x.png"
+          cp assets/icons/loomtrak-256.png "$ICONSET/icon_256x256.png"
+          cp assets/icons/loomtrak-512.png "$ICONSET/icon_256x256@2x.png"
+          cp assets/icons/loomtrak-512.png "$ICONSET/icon_512x512.png"
+          sips -z 1024 1024 assets/icons/loomtrak-512.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+          iconutil -c icns "$ICONSET" -o dist/LoomTrak.icns
+          APP="dist/LoomTrak.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/docs"
+          cp dist/loomtrak "$APP/Contents/MacOS/loomtrak"
+          cp dist/LoomTrak.icns "$APP/Contents/Resources/LoomTrak.icns"
+          cp LICENSE README.md TERMS_OF_USE.md THIRD_PARTY.md THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/"
+          cp docs/USER_GUIDE.md docs/REFERENCE.md "$APP/Contents/Resources/docs/"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>LoomTrak</string>
+            <key>CFBundleDisplayName</key><string>LoomTrak</string>
+            <key>CFBundleIdentifier</key><string>com.github.franticnick.loomtrak</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>loomtrak</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleIconFile</key><string>LoomTrak</string>
+            <key>LSMinimumSystemVersion</key><string>10.15</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Tracker Module</string>
+                <key>CFBundleTypeRole</key><string>Editor</string>
+                <key>CFBundleTypeExtensions</key>
+                <array><string>xm</string><string>mod</string><string>loomtrak</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - "$APP"
+          (cd dist && ditto -c -k --sequesterRsrc --keepParent LoomTrak.app "LoomTrak-${VERSION}-macos-universal.zip")
+          mkdir -p dist/dmg
+          cp -R "$APP" dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname "LoomTrak ${VERSION}" -srcfolder dist/dmg -ov -format UDZO \
+            "dist/LoomTrak-${VERSION}-macos-universal.dmg"
+          ls -lh dist
+
+      - name: Upload macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          path: |
+            dist/*.zip
+            dist/*.dmg
           if-no-files-found: error
 
   build-windows:
@@ -112,7 +273,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-arch, build-macos, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -133,7 +294,9 @@ jobs:
           echo "Downloaded artifact tree:"
           find release-assets -type f -printf '%p\n' | sort
           mkdir -p release
-          find release-assets -type f \( -name '*.deb' -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.exe' \) -exec cp -v {} release/ \;
+          find release-assets -type f \( -name '*.deb' -o -name '*.pkg.tar.zst' -o -name '*.AppImage' \
+            -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.exe' -o -name '*.dmg' \) \
+            -exec cp -v {} release/ \;
           test "$(ls -A release)" != ""
           (cd release && sha256sum -- * > SHA256SUMS.txt)
           ls -lh release
@@ -147,7 +310,12 @@ jobs:
 
           - **Linux (.deb, Debian/Ubuntu x86_64):** install with
             \`sudo apt install ./loomtrak_*_amd64.deb\` (requires \`libasound2\`).
+          - **Linux (AppImage, x86_64):** \`chmod +x LoomTrak-*.AppImage && ./LoomTrak-*.AppImage\`.
           - **Linux (portable .tar.gz):** extract and run \`./loomtrak\`.
+          - **Arch Linux (x86_64):** install with \`sudo pacman -U ./loomtrak-*-x86_64.pkg.tar.zst\`.
+          - **macOS (universal Intel + Apple Silicon):** open the \`.dmg\` and drag
+            LoomTrak to Applications, or unzip the \`.zip\`. The app is ad-hoc signed
+            but not notarized; on first launch use right-click → Open if Gatekeeper blocks it.
           - **Windows (x64 installer):** run \`LoomTrak-*-windows-x64-setup.exe\`.
           - **Windows (portable .zip):** extract and run \`loomtrak.exe\`.
           - \`SHA256SUMS.txt\` contains checksums for every asset.
@@ -172,6 +340,7 @@ jobs:
           EOF
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
           else
             gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
           fi

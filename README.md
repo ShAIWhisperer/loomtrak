@@ -34,9 +34,15 @@ the app for the interactive **LoomTrak Academy** tutorial, or follow the
 
 ### Prebuilt packages
 
-Download the latest Linux `.deb` / portable `.tar.gz` or Windows x64 installer /
-portable `.zip` from **[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**,
-or build from source below.
+Download the latest release from
+**[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**:
+
+- **Linux x64:** `.deb` package, `AppImage`, or portable `.tar.gz`
+- **Arch Linux x64:** `.pkg.tar.zst` package (`sudo pacman -U ...`)
+- **macOS:** universal `.dmg` / `app` zip (Intel + Apple Silicon)
+- **Windows x64:** Inno Setup installer `.exe` or portable `.zip`
+
+Or build from source below.
 
 ### 1. Install prerequisites
 

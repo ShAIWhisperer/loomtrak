@@ -1,0 +1,41 @@
+# Maintainer: LoomTrak contributors
+# Arch Linux package definition for LoomTrak.
+#
+# Build from this repository:
+#   cd packaging/arch && makepkg -s --noconfirm
+# (pkgver is updated automatically by the release workflow to match the tag.)
+
+pkgname=loomtrak
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules"
+arch=('x86_64')
+url="https://github.com/franticnick/loomtrak"
+license=('MIT')
+depends=('alsa-lib' 'gcc-libs')
+makedepends=('rust' 'pkgconf')
+source=("loomtrak::git+https://github.com/franticnick/loomtrak.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/loomtrak"
+  cargo build --release --locked
+}
+
+package() {
+  cd "$srcdir/loomtrak"
+  install -Dm755 target/release/loomtrak "$pkgdir/usr/bin/loomtrak"
+  install -Dm644 assets/loomtrak.desktop "$pkgdir/usr/share/applications/loomtrak.desktop"
+  local size
+  for size in 16 32 48 64 128 256 512; do
+    install -Dm644 "assets/icons/loomtrak-${size}.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/loomtrak.png"
+  done
+  install -Dm644 assets/icons/loomtrak.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/loomtrak.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/loomtrak/LICENSE"
+  install -d "$pkgdir/usr/share/doc/loomtrak"
+  install -m644 LICENSE README.md TERMS_OF_USE.md THIRD_PARTY.md \
+    THIRD_PARTY_LICENSES.md "$pkgdir/usr/share/doc/loomtrak/"
+  install -m644 docs/USER_GUIDE.md docs/REFERENCE.md "$pkgdir/usr/share/doc/loomtrak/"
+}
