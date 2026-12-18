@@ -123,9 +123,3 @@ liability for fraud, willful misconduct, or death or personal injury caused by
 negligence where such liability cannot be limited). If any part of these Terms
 conflicts with mandatory applicable law, that law prevails to the extent of the
 conflict.
-
-## 10. Not legal advice
-
-These Terms are provided for transparency and to set expectations about use of
-the Software. They are not legal advice. If you need legal advice about your
-rights or obligations, consult a qualified lawyer in your jurisdiction.

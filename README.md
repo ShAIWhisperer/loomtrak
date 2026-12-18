@@ -403,6 +403,6 @@ Issues, bug reports and pull requests are welcome on
   II or ProTracker. “FastTracker”, “FastTracker II” and “ProTracker” are used
   only to describe file-format and workflow compatibility. The name “LoomTrak”
   was chosen after checking web/trademark searches, package registries and
-  domain/DNS availability; this is not legal advice.
+  domain/DNS availability.
 
 <p align="center"><sub>Built with Rust · XM + MOD · dual-engine retro tracker</sub></p>

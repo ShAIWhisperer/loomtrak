@@ -5,7 +5,6 @@ LoomTrak itself is MIT-licensed (see [`LICENSE`](LICENSE)). This file reproduces
 - **Generated file:** produced by [`tools/update-third-party-licenses.py`](tools/update-third-party-licenses.py) from `cargo metadata --locked`, the extracted crate sources, and the upstream license copies under `tools/upstream_licenses/` (provenance and commit hashes are in [`THIRD_PARTY.md`](THIRD_PARTY.md)). Re-run it after updating dependencies.
 - Identical license texts are grouped once; every crate whose package or linked upstream folder contains that exact file is listed. Search for a crate name to find its notices (a dual-licensed crate appears in multiple sections).
 - The package inventory, license expressions, system libraries and reference attributions are in [`THIRD_PARTY.md`](THIRD_PARTY.md).
-- Intro and summary are informational, not legal advice.
 
 ## Contents
 
@@ -5935,4 +5934,4 @@ These packages declare their license in `Cargo.toml`, but neither their publishe
 | `oboe-sys` | 0.6.1 | Apache-2.0 | K. <kayo@illumium.org> | https://github.com/katyo/oboe-rs |
 | `r-efi` | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | — | https://github.com/r-efi/r-efi |
 
-Each entry above also links to its upstream repository for the authoritative license file. If you redistribute LoomTrak binaries, consider including the upstream license files from those repositories in your notices bundle. This document is informational and is not legal advice.
+Each entry above also links to its upstream repository for the authoritative license file. If you redistribute LoomTrak binaries, consider including the upstream license files from those repositories in your notices bundle.
