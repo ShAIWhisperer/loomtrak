@@ -303,7 +303,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-arch, build-macos, build-windows]
+    needs: [build-linux, build-arch, build-windows]
+    if: needs.build-linux.result == 'success' && needs.build-arch.result == 'success' && needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -374,3 +375,38 @@ jobs:
           else
             gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
           fi
+
+  publish-macos:
+    name: Publish macOS artifacts
+    needs: [build-macos, publish]
+    if: needs.build-macos.result == 'success' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: macos-packages
+          path: mac-assets
+
+      - name: Upload macOS artifacts and update checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -lh mac-assets
+          gh release upload "$TAG" mac-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          mkdir -p sums
+          cd sums
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir . || true
+          if [ -f SHA256SUMS.txt ]; then
+            grep -v 'macos-universal' SHA256SUMS.txt > new.txt || true
+          else
+            : > new.txt
+          fi
+          (cd ../mac-assets && sha256sum -- *.dmg *.zip) >> new.txt
+          sort -k2 new.txt -o SHA256SUMS.txt
+          gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
