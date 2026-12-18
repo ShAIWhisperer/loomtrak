@@ -16,9 +16,13 @@ depends=('alsa-lib' 'gcc-libs')
 makedepends=('rust' 'pkgconf')
 source=("loomtrak::git+https://github.com/franticnick/loomtrak.git#tag=v${pkgver}")
 sha256sums=('SKIP')
+options=('!debug')
 
 build() {
   cd "$srcdir/loomtrak"
+  # Arch's makepkg CFLAGS/LDFLAGS interfere with minifb's bundled scalar.c
+  # static archive during Rust LTO linking; let Cargo/rustc use its own flags.
+  unset CFLAGS CXXFLAGS LDFLAGS RUSTFLAGS
   cargo build --release --locked
 }
 

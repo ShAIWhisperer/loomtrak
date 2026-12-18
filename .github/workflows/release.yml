@@ -116,7 +116,7 @@ jobs:
           useradd -m builder
           chown -R builder:builder /build
           su builder -c "cd /build && makepkg --noconfirm"
-          cp /build/loomtrak-*.pkg.tar.zst dist/
+          cp /build/loomtrak-[0-9]*.pkg.tar.zst dist/
 
       - name: Upload Arch package
         uses: actions/upload-artifact@v4
