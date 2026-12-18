@@ -501,7 +501,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (72 tests)
+cargo test                 # library unit tests + UI integration tests (73 tests)
 cargo build --release
 ```
 
