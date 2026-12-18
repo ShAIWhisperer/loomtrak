@@ -251,10 +251,14 @@ FX Assist edits the effect column; volume-column shortcuts (`V`, `D/U`, `F/G`,
 - Click the envelope graph to add a point (envelopes switch on automatically);
   drag points to edit them. Points stay sorted by tick; `Delete` removes the
   selected point (minimum two points remain).
+- Piano keys (`Z S X D C V G B H N J M` and `Q 2 W 3 E R 5 T 6 Y 7 U`, with
+  `[`/`]` changing octave) preview the selected instrument using the current
+  sample map. Hold a key to sustain a looped sample; releasing stops it.
 - `Tab` switches between volume and panning envelopes. The `VOL`/`PAN` buttons
   select the active envelope; `ON`, `SUS`, `LOOP` toggle flags. Keyboard
-  shortcuts when no field is selected: `V`/`P` select envelope, `E`/`S`/`L`
-  toggle On/Sustain/Loop.
+  shortcuts when no field is selected: `Shift+V`/`Shift+P` select envelope,
+  `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop (plain letters are
+  piano keys).
 - `SUS`, `LPS`, `LPE`, `FADE`, `SWP`, `DEP`, `RATE` are clickable numeric
   fields — click and type digits (decimal for envelope indices, hex for fadeout
   and vibrato values). `Enter` or `Esc` finishes editing; `Backspace` deletes
@@ -278,6 +282,8 @@ FX Assist edits the effect column; volume-column shortcuts (`V`, `D/U`, `F/G`,
   Off → Forward → Ping-pong, `Bits:` toggles 8/16-bit storage.
 - Numeric fields for volume, finetune, panning, rel. note, loop start and loop
   length work like the instrument-editor fields.
+- With no field selected, piano keys preview the currently selected sample
+  directly (rather than following the instrument's sample map).
 
 ### Orders & song settings (`F12`)
 
@@ -493,7 +499,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (70 tests)
+cargo test                 # library unit tests + UI integration tests (71 tests)
 cargo build --release
 ```
 

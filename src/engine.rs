@@ -1706,7 +1706,24 @@ impl Engine {
             self.preview = None;
             return;
         };
-        let Some(smp) = ins.samples.get(smp_idx) else {
+        self.arm_preview(instrument, smp_idx, note);
+    }
+
+    /// Preview one specific sample of an instrument (used by the sample editor).
+    pub fn preview_sample_on(&mut self, instrument: u8, sample_idx: usize, note: u8) {
+        if note == 0 || note >= NOTE_OFF {
+            self.preview = None;
+            return;
+        }
+        self.arm_preview(instrument, sample_idx, note);
+    }
+
+    fn arm_preview(&mut self, instrument: u8, sample_idx: usize, note: u8) {
+        let Some(ins) = self.module.instrument(instrument) else {
+            self.preview = None;
+            return;
+        };
+        let Some(smp) = ins.samples.get(sample_idx) else {
             self.preview = None;
             return;
         };
@@ -1723,7 +1740,7 @@ impl Engine {
         let step = period_to_step(period, self.module.linear(), self.mix_rate);
         self.preview = Some(PreviewState {
             instrument,
-            sample_idx: smp_idx,
+            sample_idx,
             pos: 0.0,
             step,
             volume: 0.62,

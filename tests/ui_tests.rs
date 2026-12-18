@@ -2143,3 +2143,48 @@ fn all_screens_and_dialogs_render_without_panicking() {
     assert!(spots.iter().any(|h| h.action == Action::FileCancel));
     assert!(spots.iter().any(|h| h.action == Action::FileConfirm));
 }
+
+#[test]
+fn instrument_and_sample_screens_keyboard_preview() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    let before_flags = app.lock().module.instruments[0].vol_env.flags;
+    // Plain piano keys must audition the instrument, not edit patterns or toggle flags.
+    app.handle_keys(&[Key::S], false, false);
+    assert!(app.preview_active);
+    assert_eq!(app.preview_note, Some(50)); // D# in octave 4
+    assert_eq!(
+        app.lock().module.instruments[0].vol_env.flags,
+        before_flags,
+        "plain S is a piano key in F3, not a sustain toggle"
+    );
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, 4).note, 0);
+    let mut buf = vec![0.0f32; 256];
+    app.lock().render(&mut buf);
+    assert!(
+        buf.iter().any(|v| v.abs() > 0.0),
+        "instrument preview should produce audio"
+    );
+    app.update_preview_hold(&[]);
+    assert!(!app.preview_active);
+
+    // Shift+letter still toggles envelope flags.
+    app.handle_keys(&[Key::S], true, false);
+    assert_ne!(app.lock().module.instruments[0].vol_env.flags, before_flags);
+    assert!(!app.preview_active);
+
+    // F4 previews the selected sample directly with the same piano keys.
+    app.screen = Screen::Sample;
+    app.handle_keys(&[Key::Z], false, false);
+    assert!(app.preview_active);
+    assert_eq!(app.preview_note, Some(49)); // C in octave 4
+    let mut buf = vec![0.0f32; 256];
+    app.lock().render(&mut buf);
+    assert!(
+        buf.iter().any(|v| v.abs() > 0.0),
+        "sample preview should produce audio"
+    );
+    app.update_preview_hold(&[]);
+    assert!(!app.preview_active);
+}

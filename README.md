@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-informational.svg)](Cargo.toml)
-[![Tests: 70 passing](https://img.shields.io/badge/tests-70%20passing-brightgreen.svg)](#testing)
+[![Tests: 71 passing](https://img.shields.io/badge/tests-71%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -204,7 +204,7 @@ Song Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 70 tests: 45 unit + 25 UI integration
+cargo test                     # 71 tests: 45 unit + 26 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -318,7 +318,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    25 integration tests for editing, transport, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    26 integration tests for editing, transport, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   USER_GUIDE.md  Friendly walkthrough, workflow recipes and key reference
   REFERENCE.md   Complete controls, effects, MOD format/export, CLI, testing and scope
@@ -341,7 +341,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 70 tests: 45 library unit tests + 25 UI integration tests
+cargo test          # 71 tests: 45 library unit tests + 26 UI integration tests
 cargo test --release
 cargo build --release
 ```

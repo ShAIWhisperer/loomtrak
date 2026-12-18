@@ -210,9 +210,15 @@ snapshot.
 
 - 80 visible instrument slots (up to 128 in the file); `Ctrl+Up/Down` or the
   `<` / `>` buttons change instrument. `Rename` sets the instrument name.
+- **Preview:** with no numeric field active, play the piano keys
+  (`Z S X D C V G B H N J M` / `Q 2 W 3 E R 5 T 6 Y 7 U`, octave with `[`/`]`)
+  to audition the selected instrument. In `F4` the keys preview the selected
+  sample directly.
 - **Envelopes:** `VOL` / `PAN` select the envelope; click the graph to add a
   point (envelope switches on), drag points to move them, `Delete` removes the
   selected point (two points minimum). `ON`, `SUS`, `LOOP` toggle flags.
+  With no field selected, `Shift+V`/`Shift+P` select the envelope and
+  `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop.
   Numeric fields edit sustain/loop points, fadeout, vibrato type/sweep/depth/
   rate.
 - **Sample map:** grid of octaves 0–7 × 12 semitones; click a cell to cycle the

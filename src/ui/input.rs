@@ -210,6 +210,39 @@ impl App {
         }
     }
 
+    /// Audition a piano key with the selected instrument's sample map.
+    fn preview_piano_key(&mut self, key: Key) -> bool {
+        self.preview_piano_key_inner(key, false)
+    }
+
+    /// Audition a piano key with the currently selected sample directly.
+    fn preview_sample_piano_key(&mut self, key: Key) -> bool {
+        self.preview_piano_key_inner(key, true)
+    }
+
+    fn preview_piano_key_inner(&mut self, key: Key, selected_sample: bool) -> bool {
+        let Some(semi) = piano_key_semitone(key) else {
+            return false;
+        };
+        let raw = 1 + self.octave as i32 * 12 + semi;
+        if raw > 96 {
+            return false;
+        }
+        let note = raw as u8;
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            if selected_sample {
+                eng.preview_sample_on(self.selected_instrument, self.selected_sample, note);
+            } else {
+                eng.preview_note_on(self.selected_instrument, note);
+            }
+        }
+        self.preview_active = true;
+        self.preview_note = Some(note);
+        true
+    }
+
     fn handle_global_key(&mut self, key: Key, shift: bool, ctrl: bool) {
         // Function keys first.
         match key {
@@ -978,7 +1011,7 @@ impl App {
 
     // ---- Instrument editor keys --------------------------------------------
 
-    fn handle_instrument_key(&mut self, key: Key, _shift: bool, ctrl: bool) {
+    fn handle_instrument_key(&mut self, key: Key, shift: bool, ctrl: bool) {
         if ctrl {
             return;
         }
@@ -1011,6 +1044,43 @@ impl App {
             }
             return;
         }
+        // Piano keys preview the selected instrument; envelope shortcuts use Shift
+        // because plain S/V/E (and others) are musical keys.
+        if shift {
+            if let Some(c) = key_letter(key) {
+                let handled = match c {
+                    'V' => {
+                        self.env_edit = EnvKind::Vol;
+                        self.env_point_sel = None;
+                        true
+                    }
+                    'P' => {
+                        self.env_edit = EnvKind::Pan;
+                        self.env_point_sel = None;
+                        true
+                    }
+                    'E' => {
+                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::On as u8);
+                        true
+                    }
+                    'S' => {
+                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::Sustain as u8);
+                        true
+                    }
+                    'L' => {
+                        self.env_toggle_flag(self.env_edit, EnvelopeFlag::Loop as u8);
+                        true
+                    }
+                    _ => false,
+                };
+                if handled {
+                    return;
+                }
+            }
+        }
+        if self.preview_piano_key(key) {
+            return;
+        }
         match key {
             Key::Tab => {
                 self.env_edit = match self.env_edit {
@@ -1020,19 +1090,7 @@ impl App {
                 self.env_point_sel = None;
             }
             Key::Delete | Key::Backspace => self.delete_selected_env_point(),
-            _ => {
-                if let Some(c) = key_letter(key) {
-                    // Quick envelope toggles.
-                    match c {
-                        'V' => self.env_edit = EnvKind::Vol,
-                        'P' => self.env_edit = EnvKind::Pan,
-                        'E' => self.env_toggle_flag(self.env_edit, EnvelopeFlag::On as u8),
-                        'S' => self.env_toggle_flag(self.env_edit, EnvelopeFlag::Sustain as u8),
-                        'L' => self.env_toggle_flag(self.env_edit, EnvelopeFlag::Loop as u8),
-                        _ => {}
-                    }
-                }
-            }
+            _ => {}
         }
     }
 
@@ -1087,6 +1145,9 @@ impl App {
                     }
                 }
             }
+            return;
+        }
+        if self.preview_sample_piano_key(key) {
             return;
         }
         match key {

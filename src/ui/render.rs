@@ -696,8 +696,8 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
     f.hline(0, STATUS_Y, SCREEN_W as i32, PANEL_LINE);
     let default_hint = match app.screen {
         Screen::Pattern => "Enter FX Assist  Space Edit  [ ] Octave  Ctrl+Z Undo  F5/F6 Play",
-        Screen::Instrument => "Click graph to add/drag points. Click fields to edit.",
-        Screen::Sample => "Drag wave=select; top lane=loop; LoopSel uses selection.",
+        Screen::Instrument => "Piano keys Z-M/Q-U preview. Click graph/fields to edit.",
+        Screen::Sample => "Piano keys preview. Drag wave=select; top lane=loop.",
         Screen::Orders => "Up/Dn order  Left/Right pattern  Ins/Del add/remove",
         Screen::Arranger => "Enter pick  Del prim  O off  Ins +slot  U new pat  Ctrl+Del -slot",
         Screen::Jam => "Space play/stop  Enter launch  Click=queue  Shift+click=now",
@@ -3150,9 +3150,10 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 }
             }
             &[
+                "Piano keys Z-M / Q-U preview",
                 "Click graph: add/drag points",
                 "Drag sample map cells",
-                "F4 edits waveform and loop",
+                "Shift+V/P/E/S/L envelope keys",
                 "Ctrl+I imports WAV sample",
             ]
         }
@@ -3178,6 +3179,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 info.push("No sample selected".into());
             }
             &[
+                "Piano keys preview selected sample",
                 "Drag waveform to select",
                 "Drag top lane to set loop",
                 "LoopSel uses selection",
