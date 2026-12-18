@@ -353,6 +353,8 @@ jobs:
 
           ## What's new
 
+          - Automatic MIDI keyboard input (preview, pattern recording, sustain pedal, `--no-midi`)
+          - Low-latency audio buffer request for responsive keyboard preview
           - F3/F4 piano-key preview works and applies volume/panning envelopes and auto-vibrato
           - Instrument-editor envelope shortcuts moved to Shift+V/P/E/S/L (plain S/V/E play notes)
           - Debian package now shows the menu icon reliably on Linux Mint/Cinnamon and refreshes icon caches
