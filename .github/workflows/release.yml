@@ -15,6 +15,15 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Retry checkout if needed
+        if: hashFiles('Cargo.toml') == ''
+        uses: actions/checkout@v4
+
+      - name: Verify checkout
+        shell: bash
+        run: test -f Cargo.toml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -100,10 +109,7 @@ jobs:
       options: --user root
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed git rust pkgconf alsa-lib
-
-      - name: Check out repository
-        uses: actions/checkout@v4
+        run: pacman -Syu --noconfirm --needed rust pkgconf alsa-lib ca-certificates
 
       - name: Build Arch package
         shell: bash
@@ -111,8 +117,14 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p /build dist
-          cp packaging/arch/PKGBUILD /build/PKGBUILD
-          sed -i "s/^pkgver=.*/pkgver=${VERSION}/" /build/PKGBUILD
+          curl --retry 5 --retry-all-errors --retry-delay 3 -fsSL \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}/packaging/arch/PKGBUILD" \
+            -o /build/PKGBUILD
+          curl --retry 5 --retry-all-errors --retry-delay 3 -fsSL \
+            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" \
+            -o "/build/loomtrak-${VERSION}.tar.gz"
+          SHA=$(sha256sum "/build/loomtrak-${VERSION}.tar.gz" | awk '{print $1}')
+          sed -i "s/^pkgver=.*/pkgver=${VERSION}/; s|^source=.*|source=(\"loomtrak-\${pkgver}.tar.gz\")|; s/^sha256sums=.*/sha256sums=('${SHA}')/" /build/PKGBUILD
           useradd -m builder
           chown -R builder:builder /build
           su builder -c "cd /build && makepkg --noconfirm"
@@ -131,6 +143,15 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Retry checkout if needed
+        if: hashFiles('Cargo.toml') == ''
+        uses: actions/checkout@v4
+
+      - name: Verify checkout
+        shell: bash
+        run: test -f Cargo.toml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -226,6 +247,15 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Retry checkout if needed
+        if: hashFiles('Cargo.toml') == ''
+        uses: actions/checkout@v4
+
+      - name: Verify checkout
+        shell: bash
+        run: test -f Cargo.toml
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

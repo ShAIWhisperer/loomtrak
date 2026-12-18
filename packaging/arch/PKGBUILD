@@ -14,12 +14,12 @@ url="https://github.com/franticnick/loomtrak"
 license=('MIT')
 depends=('alsa-lib' 'gcc-libs')
 makedepends=('rust' 'pkgconf')
-source=("loomtrak::git+https://github.com/franticnick/loomtrak.git#tag=v${pkgver}")
+source=("https://github.com/franticnick/loomtrak/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 options=('!debug')
 
 build() {
-  cd "$srcdir/loomtrak"
+  cd "$srcdir/loomtrak-${pkgver}"
   # Arch's makepkg CFLAGS/LDFLAGS interfere with minifb's bundled scalar.c
   # static archive during Rust LTO linking; let Cargo/rustc use its own flags.
   unset CFLAGS CXXFLAGS LDFLAGS RUSTFLAGS
@@ -27,7 +27,7 @@ build() {
 }
 
 package() {
-  cd "$srcdir/loomtrak"
+  cd "$srcdir/loomtrak-${pkgver}"
   install -Dm755 target/release/loomtrak "$pkgdir/usr/bin/loomtrak"
   install -Dm644 assets/loomtrak.desktop "$pkgdir/usr/share/applications/loomtrak.desktop"
   local size
