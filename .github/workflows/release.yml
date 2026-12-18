@@ -130,8 +130,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          (cd release-assets && sha256sum * > SHA256SUMS.txt)
-          ls -lh release-assets
+          echo "Downloaded artifact tree:"
+          find release-assets -type f -printf '%p\n' | sort
+          mkdir -p release
+          find release-assets -type f \( -name '*.deb' -o -name '*.tar.gz' -o -name '*.zip' -o -name '*.exe' \) -exec cp -v {} release/ \;
+          test "$(ls -A release)" != ""
+          (cd release && sha256sum -- * > SHA256SUMS.txt)
+          ls -lh release
           cat > notes.md <<EOF
           # LoomTrak ${TAG}
 
@@ -166,7 +171,7 @@ jobs:
           \`TERMS_OF_USE.md\` in the archive.
           EOF
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" release/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
+            gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
           fi
