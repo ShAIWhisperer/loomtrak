@@ -329,6 +329,11 @@ assets/
   screenshots/   UI screenshots used in the docs
 tools/
   update-third-party-licenses.py   Regenerates THIRD_PARTY.md and THIRD_PARTY_LICENSES.md
+packaging/
+  arch/PKGBUILD          Arch Linux package recipe
+  windows/loomtrak.iss   Inno Setup installer script (Windows x64)
+.github/workflows/
+  release.yml            Tag-triggered Linux (.deb/AppImage/tar.gz), Arch, macOS and Windows builds
 ```
 
 ---
