@@ -35,9 +35,11 @@ extended-description = """LoomTrak is a dual-engine retro music tracker for Fast
 section = "sound"
 priority = "optional"
 depends = "$auto"
+maintainer-scripts = "packaging/linux/debian"
 assets = [
     ["target/release/loomtrak", "usr/bin/", "755"],
-    ["assets/loomtrak.desktop", "usr/share/applications/", "644"],
+    ["packaging/linux/loomtrak.desktop", "usr/share/applications/loomtrak.desktop", "644"],
+    ["assets/icons/loomtrak-256.png", "usr/share/pixmaps/loomtrak.png", "644"],
     ["assets/icons/loomtrak-16.png", "usr/share/icons/hicolor/16x16/apps/loomtrak.png", "644"],
     ["assets/icons/loomtrak-32.png", "usr/share/icons/hicolor/32x32/apps/loomtrak.png", "644"],
     ["assets/icons/loomtrak-48.png", "usr/share/icons/hicolor/48x48/apps/loomtrak.png", "644"],

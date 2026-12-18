@@ -14,12 +14,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Verify checkout
         shell: bash
@@ -92,7 +92,7 @@ jobs:
           rm -rf "$APPDIR"
 
       - name: Upload Linux packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: linux-packages
           path: |
@@ -131,7 +131,7 @@ jobs:
           cp /build/loomtrak-[0-9]*.pkg.tar.zst dist/
 
       - name: Upload Arch package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: arch-packages
           path: dist/*.pkg.tar.zst
@@ -142,12 +142,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Verify checkout
         shell: bash
@@ -233,7 +233,7 @@ jobs:
           ls -lh dist
 
       - name: Upload macOS packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: macos-packages
           path: |
@@ -246,12 +246,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         continue-on-error: true
 
       - name: Retry checkout if needed
         if: hashFiles('Cargo.toml') == ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Verify checkout
         shell: bash
@@ -293,7 +293,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-packages
           path: |
@@ -309,7 +309,7 @@ jobs:
       contents: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: release-assets
           merge-multiple: true

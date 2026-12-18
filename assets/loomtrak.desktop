@@ -4,6 +4,7 @@ Version=1.0
 Name=LoomTrak
 GenericName=Dual-engine retro tracker
 Comment=Compose and play XM and ProTracker MOD modules
+Keywords=loomtrak;tracker;music;xm;mod;protracker;fasttracker;sequencer;
 Exec=loomtrak %f
 Icon=loomtrak
 Terminal=false
