@@ -8,6 +8,7 @@
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-informational.svg)](Cargo.toml)
 [![Tests: 70 passing](https://img.shields.io/badge/tests-70%20passing-brightgreen.svg)](#testing)
+[![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
 workflows into one friendly, FullHD-oriented, VGA-style desktop tracker. It
@@ -30,6 +31,12 @@ the app for the interactive **LoomTrak Academy** tutorial, or follow the
 ---
 
 ## Quick start
+
+### Prebuilt packages
+
+Download the latest Linux `.deb` / portable `.tar.gz` or Windows x64 installer /
+portable `.zip` from **[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**,
+or build from source below.
 
 ### 1. Install prerequisites
 

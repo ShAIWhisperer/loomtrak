@@ -1,5 +1,6 @@
-# Build artifacts
+# Build and packaging artifacts
 /target/
+/dist/
 **/*.rs.bk
 *.pdb
 

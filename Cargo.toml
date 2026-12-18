@@ -26,6 +26,34 @@ font8x8 = "0.3.1"
 libc = "0.2"
 minifb = "0.29.1"
 
+
+[package.metadata.deb]
+maintainer = "franticnick <franticnick@users.noreply.github.com>"
+copyright = "2026 franticnick and LoomTrak contributors"
+license-file = ["LICENSE", "1"]
+extended-description = """LoomTrak is a dual-engine retro music tracker for FastTracker II XM and ProTracker MOD modules, written in Rust with a resizable FullHD VGA-style interface, pattern/instrument/sample editors, a non-destructive Song Arranger, Live Jam clip launcher and XM/MOD/WAV export."""
+section = "sound"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/loomtrak", "usr/bin/", "755"],
+    ["assets/loomtrak.desktop", "usr/share/applications/", "644"],
+    ["assets/icons/loomtrak-16.png", "usr/share/icons/hicolor/16x16/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-32.png", "usr/share/icons/hicolor/32x32/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-48.png", "usr/share/icons/hicolor/48x48/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-64.png", "usr/share/icons/hicolor/64x64/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-128.png", "usr/share/icons/hicolor/128x128/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-256.png", "usr/share/icons/hicolor/256x256/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak-512.png", "usr/share/icons/hicolor/512x512/apps/loomtrak.png", "644"],
+    ["assets/icons/loomtrak.svg", "usr/share/icons/hicolor/scalable/apps/loomtrak.svg", "644"],
+    ["README.md", "usr/share/doc/loomtrak/README.md", "644"],
+    ["docs/USER_GUIDE.md", "usr/share/doc/loomtrak/USER_GUIDE.md", "644"],
+    ["docs/REFERENCE.md", "usr/share/doc/loomtrak/REFERENCE.md", "644"],
+    ["TERMS_OF_USE.md", "usr/share/doc/loomtrak/TERMS_OF_USE.md", "644"],
+    ["THIRD_PARTY.md", "usr/share/doc/loomtrak/THIRD_PARTY.md", "644"],
+    ["THIRD_PARTY_LICENSES.md", "usr/share/doc/loomtrak/THIRD_PARTY_LICENSES.md", "644"],
+]
+
 [profile.release]
 opt-level = 3
 lto = "thin"

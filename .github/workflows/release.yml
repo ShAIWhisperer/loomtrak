@@ -1,0 +1,172 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Linux (.deb + tarball)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked --version 3.8.0
+
+      - name: Build Debian package
+        run: cargo deb --no-build
+
+      - name: Build portable tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="dist/loomtrak-${VERSION}-linux-x86_64"
+          mkdir -p "$STAGE/docs" "$STAGE/assets"
+          cp target/release/loomtrak "$STAGE/"
+          cp LICENSE README.md TERMS_OF_USE.md THIRD_PARTY.md THIRD_PARTY_LICENSES.md "$STAGE/"
+          cp docs/USER_GUIDE.md docs/REFERENCE.md "$STAGE/docs/"
+          cp assets/loomtrak.desktop "$STAGE/assets/"
+          cp -r assets/icons "$STAGE/assets/icons"
+          tar -C dist -czf "dist/LoomTrak-${VERSION}-linux-x86_64.tar.gz" "loomtrak-${VERSION}-linux-x86_64"
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            target/debian/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (installer + zip)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Build portable zip
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $stage = "dist\LoomTrak-$version-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target\release\loomtrak.exe $stage
+          Copy-Item assets\icons\loomtrak.ico $stage
+          Copy-Item LICENSE,README.md,TERMS_OF_USE.md,THIRD_PARTY.md,THIRD_PARTY_LICENSES.md $stage
+          New-Item -ItemType Directory -Force -Path "$stage\docs" | Out-Null
+          Copy-Item docs\USER_GUIDE.md,docs\REFERENCE.md "$stage\docs"
+          Compress-Archive -Path $stage -DestinationPath "dist\LoomTrak-$version-windows-x64.zip" -Force
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $iscc = Join-Path "${env:ProgramFiles(x86)}" "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"
+          }
+          $repo = (Get-Location).Path
+          & $iscc "/DMyAppVersion=$version" "/DRepoRoot=$repo" "packaging\windows\loomtrak.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/*.zip
+            dist/windows/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create checksums and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+          cat > notes.md <<EOF
+          # LoomTrak ${TAG}
+
+          First public release of **LoomTrak**, a dual-engine retro tracker for
+          FastTracker II XM and ProTracker MOD modules, written in Rust.
+
+          ## Downloads
+
+          - **Linux (.deb, Debian/Ubuntu x86_64):** install with
+            \`sudo apt install ./loomtrak_*_amd64.deb\` (requires \`libasound2\`).
+          - **Linux (portable .tar.gz):** extract and run \`./loomtrak\`.
+          - **Windows (x64 installer):** run \`LoomTrak-*-windows-x64-setup.exe\`.
+          - **Windows (portable .zip):** extract and run \`loomtrak.exe\`.
+          - \`SHA256SUMS.txt\` contains checksums for every asset.
+
+          ## Highlights
+
+          - XM and ProTracker MOD playback with dual XM-linear / ProTracker-Amiga engines
+          - Resizable FullHD VGA UI with persistent sidebar and interactive scrollbars
+          - Pattern editor with blocks, transpose, interpolation and playback follow
+          - FX Assist effect picker/editor, instrument and sample editors
+          - Non-destructive Song Arranger / Pattern Matrix and native \`.loomtrak\` projects
+          - Live Jam clip launcher, pause/resume, Song Info, guided tutorial
+          - XM/MOD/WAV export (WAV export with background progress and cancel)
+
+          See \`README.md\`, \`docs/USER_GUIDE.md\`, and \`docs/REFERENCE.md\` for usage,
+          build instructions, third-party notices and Terms of Use. Linux packages
+          embed the desktop entry and hicolor icons; the Windows installer creates
+          Start Menu and optional desktop shortcuts.
+
+          **License:** MIT. **Terms:** provided "as is" without warranties; see
+          \`TERMS_OF_USE.md\` in the archive.
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --title "LoomTrak $TAG" --notes-file notes.md
+          fi
