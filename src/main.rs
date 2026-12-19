@@ -30,21 +30,23 @@ GUI OPTIONS:
                                           Open a dialog/help overlay immediately (handy with --screenshot)
     --mute-audio                          Do not open an audio device (useful for testing)
     --no-midi                             Do not connect MIDI input ports
-    --scale 1|2                           Initial window scale (default 2: 1920x1080; freely resizable)
+    --scale 1|2                           Initial window scale (default 2; default 1 on ARM64 Linux; freely resizable)
 
 GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 the MANUAL tab has the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
     F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
+    Ctrl+Shift+W export current pattern WAV   Ctrl+Shift+R rescan MIDI inputs (top bar PAT WAV / RESCAN)
     Ctrl+F toggles playback follow
     Window: resizable 16:9; persistent sidebar has instruments, mixer (M/S/MSTR) and inspector.
     Pattern: channel bar below rows scrolls channels (drag/click/arrows, Shift+Tab prev).
     WAV export runs in the background with a progress dialog and Cancel (Esc).
     Pattern: Enter opens FX Assist (named effects, sliders, presets), Space=edit mode,
-             Shift+Arrows=select block, Ctrl+C/X/V=copy/cut/paste, Ctrl+A=select all,
-             Ctrl+E=interpolate, Ctrl+Shift+Up/Down=transpose, piano keys enter notes,
-             arrows move the cursor.
+             Shift+Arrows or mouse drag=select block (drag edges auto-scroll; click CH header=track),
+             Ctrl+C/X/V=copy/cut/paste, Ctrl+A=select all, Ctrl+E=interpolate,
+             Ctrl+Shift+Up/Down=transpose, piano keys enter notes, arrows move the cursor.
+    F3:      SAMPLE MAP click=cycle, drag=paint, MAP ALL; New Ins/Dup Ins/Dup Smp/To New Ins.
     Global:  I Song Info (name, author/tracker, format, counts, duration).
              Ctrl+T opens the 10-lesson Guided Tutorial (LoomTrak Academy).
     Matrix:  Ctrl+Shift+M opens the Song Arranger. Enter/click picks a lane's source

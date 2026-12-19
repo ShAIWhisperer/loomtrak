@@ -14,9 +14,10 @@ This guide explains every supported message, mode, mapping and LED color.
 
 ## 1. Quick start
 
-1. **Connect your keyboard before launching LoomTrak.** LoomTrak scans and
-   opens every available MIDI input port once at startup; restart the app if
-   you plug a device in later.
+1. **Connect your keyboard and launch LoomTrak.** LoomTrak scans and opens
+   every available MIDI input port at startup. If you plug a device in later,
+   click **`RESCAN`** in the top bar (or press **`Ctrl+Shift+R`**) — no restart
+   needed.
 2. Start LoomTrak normally (do **not** pass `--no-midi`).
 
     On Linux/macOS/Windows the available port names are printed to the
@@ -48,10 +49,12 @@ This guide explains every supported message, mode, mapping and LED color.
   - Linux: ALSA sequencer (`midir`)
   - macOS: CoreMIDI
   - Windows: WinMM
-- **Startup scan only.** Ports are enumerated when the GUI starts. Unplugging or
-  plugging a keyboard while LoomTrak is running is not hot-plugged; restart
-  LoomTrak to re-scan. The virtual `Midi Through` port on Linux is harmless and
-  can be ignored (or disable all MIDI input with `--no-midi`).
+- **Startup scan + `RESCAN`.** Ports are enumerated when the GUI starts.
+  LoomTrak does not poll for hot-plugs continuously, but top-bar **`RESCAN`**
+  (or **`Ctrl+Shift+R`**) closes every MIDI port, drains stale events and
+  reopens all currently available inputs, re-applying Launchkey DAW setup and
+  pad LEDs. The virtual `Midi Through` port on Linux is harmless and can be
+  ignored (or disable all MIDI input with `--no-midi`).
 - **Threading.** Incoming bytes are parsed on the MIDI callback thread and
   delivered to the UI frame loop as events. The UI thread applies them to
   previews, the pattern editor, transport and Launchkey feedback.
@@ -390,9 +393,9 @@ requires the dialog's Enter buttons.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| No notes / no MIDI input | App started with `--no-midi`, port not present at startup, or MIDI unavailable | Start without `--no-midi`; check terminal for `loomtrak: MIDI input:` or `MIDI input unavailable`; connect device before launching and restart. |
-| Keyboard plugged in after launch does nothing | Ports are scanned only at startup | Restart LoomTrak. |
-| Launchkey shows in terminal but no `Launchkey ready` | Port name does not contain `Launchkey`/`Launch Key`, or no DAW output port could be opened | Check port naming; close other DAW/MIDI software using the DAW port and restart. |
+| No notes / no MIDI input | App started with `--no-midi`, port not present at startup, or MIDI unavailable | Start without `--no-midi`; check terminal for `loomtrak: MIDI input:` or `MIDI input unavailable`; connect device and click **RESCAN** (`Ctrl+Shift+R`). |
+| Keyboard plugged in after launch does nothing | New port has not been opened yet | Click top-bar **RESCAN** or press **`Ctrl+Shift+R`** (no restart needed). |
+| Launchkey shows in terminal but no `Launchkey ready` | Port name does not contain `Launchkey`/`Launch Key`, or no DAW output port could be opened | Check port naming; close other DAW/MIDI software using the DAW port and press **RESCAN** (`Ctrl+Shift+R`). |
 | Launchkey transport/pads not controlling LoomTrak | Not in DAW mode or DAW port busy | Ensure `Launchkey ready` appears; restart after closing other DAWs. |
 | Pads don't play piano notes | Session layout pads are mixer/clip controls | Hold **Shift + Drum pad** on the Launchkey to switch to Drum layout, or choose a Custom layout. |
 | Pad LEDs don't change | Custom layout or hardware unplugged; only Session/Drum layouts are colored | Use Session or Drum layout; LEDs refresh automatically on layout change. |

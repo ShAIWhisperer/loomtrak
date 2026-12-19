@@ -26,7 +26,7 @@ export to XM, MOD and WAV.
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v0.4.3</span>
+<span class="lt-pill">v0.5.0</span>
 </div>
 
 </div>
@@ -63,9 +63,10 @@ discoverable.
     ---
 
     EDIT vs REC are clearly separated (amber vs red). Use edit step
-    (`Ctrl+1`–`9`), insert/delete row, whole-track copy/paste with copy
-    scopes, Pattern Tools, pattern wrap, chord mode and **FX Assist** to
-    edit without memorizing hex.
+    (`Ctrl+1`–`9`), insert/delete row, mouse-drag block selection (with edge
+    auto-scroll and channel-header track selection), whole-track copy/paste with
+    copy scopes, Pattern Tools, pattern wrap, chord mode, global undo/redo and
+    **FX Assist** to edit without memorizing hex.
 
     [:octicons-arrow-right-24: Pattern editor](USER_GUIDE.md#4-pattern-editor-basics-f2)
 
@@ -84,8 +85,10 @@ discoverable.
     ---
 
     Design mono samples offline with Synth, Drum and FX models, preview them
-    raw or from MIDI, and Add/Replace them into instruments. The 28-instrument
-    Starter Kit provides drums, basses, leads, pads and FX — all procedural.
+    raw or from MIDI, and Add/Replace them into instruments. The 96-note sample
+    map supports click-cycle, drag-paint and **MAP ALL**, with New/Duplicate/
+    Move instrument buttons. The 28-instrument Starter Kit provides drums,
+    basses, leads, pads and FX — all procedural.
     The sidebar **INSTRUMENTS** list shows all 128 slots with names and sample
     counts, so instrument-name credits and MOD sample names are always visible.
 
@@ -141,6 +144,7 @@ discoverable.
 Grab the latest build from **[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**:
 
 - **Linux x64:** `.deb`, `AppImage`, or portable `.tar.gz`
+- **Linux ARM64 / Raspberry Pi:** `.deb` or portable `.tar.gz` (64-bit Raspberry Pi OS; Pi 4/5 recommended)
 - **Arch Linux x64:** `.pkg.tar.zst`
 - **macOS:** universal `.dmg` or app `.zip` (Intel + Apple Silicon)
 - **Windows x64:** Inno Setup installer `.exe` or portable `.zip`
@@ -189,7 +193,7 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| **Pattern editor** — playback follow, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
+| **Pattern editor** — smooth continuous playback follow, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
 | **Instrument editor** — envelopes, vibrato and sample map | **Sample editor** — waveform, loop lane and selection |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |

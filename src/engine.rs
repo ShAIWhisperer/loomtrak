@@ -19,6 +19,110 @@ pub const MAX_MASTER_VOLUME: u8 = 200;
 pub const DEFAULT_CHANNEL_VOLUME: u8 = 100;
 /// Highest per-channel mixer fader gain (percent).
 pub const MAX_CHANNEL_VOLUME: u8 = 200;
+/// Output ceiling of the lookahead limiter, leaving a tiny margin for
+/// integer device conversion without waveshaping below the ceiling.
+const LIMITER_CEILING: f32 = 0.98;
+/// Lookahead window of the output limiter in seconds. Two milliseconds is
+/// short enough to feel instantaneous while giving gain reduction time to
+/// ramp smoothly for every over-ceiling peak.
+const LIMITER_LOOKAHEAD_SECS: f32 = 0.002;
+/// Time constant for the limiter to recover after a transient (seconds).
+const LIMITER_RELEASE_SECS: f32 = 0.08;
+
+/// Transparent stereo-linked lookahead peak limiter.
+///
+/// The old waveshaping soft limiter started compressing every sample above
+/// 0.8, which coloured ordinary multi-channel tracker sums. This limiter
+/// leaves anything below `LIMITER_CEILING` bit-exact and only lowers gain
+/// smoothly (over the lookahead window) when a peak would exceed the ceiling,
+/// then recovers with a short exponential release. Audio is delayed by the
+/// lookahead window (about 2 ms), which is inaudible for tracker playback.
+struct LookaheadLimiter {
+    delay_l: Vec<f32>,
+    delay_r: Vec<f32>,
+    /// Desired per-sample gains over the upcoming lookahead window.
+    window: Vec<f32>,
+    delay_pos: usize,
+    window_pos: usize,
+    gain: f32,
+    attack_step: f32,
+    release_coeff: f32,
+    lookahead: usize,
+}
+
+impl LookaheadLimiter {
+    fn new(sample_rate: u32) -> Self {
+        let mut limiter = Self {
+            delay_l: Vec::new(),
+            delay_r: Vec::new(),
+            window: Vec::new(),
+            delay_pos: 0,
+            window_pos: 0,
+            gain: 1.0,
+            attack_step: 1.0,
+            release_coeff: 0.0,
+            lookahead: 1,
+        };
+        limiter.configure(sample_rate);
+        limiter
+    }
+
+    fn configure(&mut self, sample_rate: u32) {
+        let rate = sample_rate.max(8000);
+        let lookahead = ((rate as f32 * LIMITER_LOOKAHEAD_SECS).round() as usize).max(8);
+        self.lookahead = lookahead;
+        self.delay_l = vec![0.0; lookahead];
+        self.delay_r = vec![0.0; lookahead];
+        self.window = vec![1.0; lookahead + 1];
+        self.attack_step = 1.0 / lookahead as f32;
+        self.release_coeff = 1.0 - (-1.0 / (LIMITER_RELEASE_SECS * rate as f32)).exp();
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        self.delay_l.fill(0.0);
+        self.delay_r.fill(0.0);
+        self.window.fill(1.0);
+        self.delay_pos = 0;
+        self.window_pos = 0;
+        self.gain = 1.0;
+    }
+
+    #[inline]
+    fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let peak = l.abs().max(r.abs());
+        let desired = if peak > LIMITER_CEILING {
+            LIMITER_CEILING / peak
+        } else {
+            1.0
+        };
+        self.window[self.window_pos] = desired;
+        self.window_pos = (self.window_pos + 1) % self.window.len();
+        let mut min_gain = 1.0f32;
+        for &g in &self.window {
+            if g < min_gain {
+                min_gain = g;
+            }
+        }
+        if min_gain < self.gain {
+            self.gain = (self.gain - self.attack_step).max(min_gain);
+        } else if min_gain > self.gain {
+            self.gain += (min_gain - self.gain) * self.release_coeff;
+            if self.gain > min_gain {
+                self.gain = min_gain;
+            }
+        }
+        let out_l = self.delay_l[self.delay_pos] * self.gain;
+        let out_r = self.delay_r[self.delay_pos] * self.gain;
+        self.delay_l[self.delay_pos] = l;
+        self.delay_r[self.delay_pos] = r;
+        self.delay_pos = (self.delay_pos + 1) % self.delay_l.len();
+        (
+            out_l.clamp(-LIMITER_CEILING, LIMITER_CEILING),
+            out_r.clamp(-LIMITER_CEILING, LIMITER_CEILING),
+        )
+    }
+}
 
 /// Snapshot of the user mixer state, used to make background WAV exports
 /// match the live mix (fader levels, master volume, mute and solo).
@@ -412,15 +516,17 @@ pub struct Engine {
     peak_r: [f32; MAX_CHANNELS],
     pub scope: [f32; SCOPE_LEN],
     pub scope_pos: usize,
+    limiter: LookaheadLimiter,
 }
 
 impl Engine {
     pub fn new(module: Module, mix_rate: u32) -> Self {
         let speed = module.speed.max(1) as u32;
         let bpm = module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
+        let mix_rate = mix_rate.max(8000);
         Engine {
             module,
-            mix_rate: mix_rate.max(8000),
+            mix_rate,
             playing: false,
             paused: false,
             mode: PlayMode::Song,
@@ -457,11 +563,13 @@ impl Engine {
             peak_r: [0.0; MAX_CHANNELS],
             scope: [0.0; SCOPE_LEN],
             scope_pos: 0,
+            limiter: LookaheadLimiter::new(mix_rate),
         }
     }
 
     pub fn set_mix_rate(&mut self, rate: u32) {
         self.mix_rate = rate.max(8000);
+        self.limiter.configure(self.mix_rate);
         for i in 0..self.module.channels {
             self.update_channel(i);
         }
@@ -514,6 +622,7 @@ impl Engine {
         self.vu_r = [0.0; MAX_CHANNELS];
         self.scope = [0.0; SCOPE_LEN];
         self.scope_pos = 0;
+        self.limiter.reset();
     }
 
     fn current_rows(&self) -> usize {
@@ -589,6 +698,7 @@ impl Engine {
             return None;
         }
         self.paused = !self.paused;
+        self.limiter.reset();
         Some(self.paused)
     }
 
@@ -596,6 +706,7 @@ impl Engine {
         self.playing = false;
         self.finished = false;
         self.paused = false;
+        self.limiter.reset();
         self.queued_jam_order = None;
         self.preview = None;
         self.raw_preview = None;
@@ -612,6 +723,9 @@ impl Engine {
     pub fn stop_preview(&mut self) {
         self.preview = None;
         self.raw_preview = None;
+        if !self.playing {
+            self.limiter.reset();
+        }
     }
 
     /// Effective frame position of a playing sample preview, for drawing a
@@ -689,6 +803,9 @@ impl Engine {
 
     pub fn stop_raw_preview(&mut self) {
         self.raw_preview = None;
+        if !self.playing {
+            self.limiter.reset();
+        }
     }
 
     pub fn is_muted_by_user(&self, ch: usize) -> bool {
@@ -749,6 +866,20 @@ impl Engine {
 
     pub fn channel_instrument(&self, ch: usize) -> u8 {
         self.channels.get(ch).map(|c| c.instrument).unwrap_or(0)
+    }
+
+    /// Fraction of the current pattern row elapsed (0.0 at the row start,
+    /// approaching 1.0 at the next row). Used by the UI for smooth scrolling
+    /// of the pattern view; the musical/event timing stays row-quantized.
+    pub fn row_progress(&self) -> f32 {
+        if !self.playing {
+            return 0.0;
+        }
+        let speed = self.speed.max(1);
+        let tick_dur = self.tick_duration_frames().max(1.0);
+        let tick_frac = (1.0 - self.frames_left / tick_dur).clamp(0.0, 1.0);
+        let tick = self.tick.min(speed - 1) as f64;
+        ((tick + tick_frac) / speed as f64).clamp(0.0, 1.0) as f32
     }
 
     fn tick_duration_frames(&self) -> f64 {
@@ -2028,7 +2159,9 @@ impl Engine {
 
     // ---- Mixing ------------------------------------------------------------
 
-    fn mix_frame(&mut self) -> (f32, f32, f32) {
+    /// Mix the active channels and previews into un-limited stereo samples
+    /// (already multiplied by the user master gain).
+    fn mix_frame(&mut self) -> (f32, f32) {
         let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
         let mut out_l = 0.0f32;
         let mut out_r = 0.0f32;
@@ -2105,9 +2238,7 @@ impl Engine {
         self.mix_preview(&mut out_l, &mut out_r);
         self.mix_raw_preview(&mut out_l, &mut out_r);
         let master = self.master_gain();
-        let l = soft_limit(out_l * master);
-        let r = soft_limit(out_r * master);
-        (l, r, (l + r) * 0.5)
+        (out_l * master, out_r * master)
     }
 
     fn mix_raw_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
@@ -2245,6 +2376,7 @@ impl Engine {
             return;
         }
         if !self.playing && self.preview.is_none() && self.raw_preview.is_none() {
+            self.limiter.reset();
             for s in out.iter_mut().take(frames * 2) {
                 *s = 0.0;
             }
@@ -2254,14 +2386,24 @@ impl Engine {
         if self.playing && self.paused {
             // Frozen transport: output silence (preview notes may still sound),
             // preserve every timing/sample/envelope state, and let meters decay.
+            if self.preview.is_none() && self.raw_preview.is_none() {
+                self.limiter.reset();
+                for f in 0..frames {
+                    out[f * 2] = 0.0;
+                    out[f * 2 + 1] = 0.0;
+                }
+                self.decay_meters();
+                return;
+            }
             for f in 0..frames {
                 let mut l = 0.0f32;
                 let mut r = 0.0f32;
                 self.mix_preview(&mut l, &mut r);
                 self.mix_raw_preview(&mut l, &mut r);
                 let master = self.master_gain();
-                out[f * 2] = soft_limit(l * master);
-                out[f * 2 + 1] = soft_limit(r * master);
+                let (l, r) = self.limiter.process(l * master, r * master);
+                out[f * 2] = l;
+                out[f * 2 + 1] = r;
             }
             self.decay_meters();
             return;
@@ -2275,10 +2417,11 @@ impl Engine {
                     self.frames_left += self.tick_duration_frames();
                 }
                 if self.playing {
-                    let (l, r, mono) = self.mix_frame();
+                    let (l, r) = self.mix_frame();
+                    let (l, r) = self.limiter.process(l, r);
                     out[f * 2] = l;
                     out[f * 2 + 1] = r;
-                    self.scope[self.scope_pos] = mono;
+                    self.scope[self.scope_pos] = (l + r) * 0.5;
                     self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                     self.frames_left -= 1.0;
                     self.elapsed_seconds += 1.0 / self.mix_rate as f64;
@@ -2291,8 +2434,7 @@ impl Engine {
             self.mix_preview(&mut l, &mut r);
             self.mix_raw_preview(&mut l, &mut r);
             let master = self.master_gain();
-            let l = soft_limit(l * master);
-            let r = soft_limit(r * master);
+            let (l, r) = self.limiter.process(l * master, r * master);
             out[f * 2] = l;
             out[f * 2 + 1] = r;
         }
@@ -2307,15 +2449,6 @@ impl Engine {
             self.vu_l[i] *= 0.8;
             self.vu_r[i] *= 0.8;
         }
-    }
-}
-
-fn soft_limit(x: f32) -> f32 {
-    let a = x.abs();
-    if a <= 0.8 {
-        x
-    } else {
-        x.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
     }
 }
 
@@ -2438,6 +2571,30 @@ pub fn render_module(module: &Module, sample_rate: u32, max_seconds: f64) -> Vec
 mod tests {
     use super::*;
     use crate::demo::build_demo_song;
+
+    #[test]
+    fn row_progress_advances_through_ticks_and_freezes_while_paused() {
+        let mut m = dc_module();
+        m.speed = 2;
+        m.bpm = 250;
+        m.patterns[0].resize_rows(4, 1);
+        // 50000 Hz at 250 BPM => 500 frames per tick, 1000 per row.
+        let mut e = Engine::new(m, 50000);
+        e.play_song(0, 0);
+        assert!(e.row_progress().abs() < 1e-4);
+        let mut buf = vec![0.0f32; 2 * 250];
+        e.render(&mut buf); // half of tick 0
+        let p = e.row_progress();
+        assert!((p - 0.25).abs() < 0.02, "half tick should be 1/4 row: {p}");
+        assert_eq!(e.toggle_pause(), Some(true));
+        let frozen = e.row_progress();
+        e.render(&mut vec![0.0f32; 2 * 300]);
+        assert!((e.row_progress() - frozen).abs() < 1e-6);
+        assert_eq!(e.toggle_pause(), Some(false));
+        e.render(&mut vec![0.0f32; 2 * 500]);
+        let p2 = e.row_progress();
+        assert!(p2 > 0.6, "progress should continue after resume: {p2}");
+    }
 
     #[test]
     fn period_tables() {
@@ -2583,7 +2740,7 @@ mod tests {
         };
         let base = sample(100, 100);
         assert!(base > 0.05, "base level too low: {base}");
-        // Values stay below the soft limiter knee, so scaling is linear.
+        // Values stay below the limiter ceiling, so scaling is linear.
         assert!((sample(200, 100) - base * 2.0).abs() < 1e-4);
         assert!((sample(50, 100) - base * 0.5).abs() < 1e-4);
         assert!(sample(0, 100) < 1e-6);
@@ -2643,8 +2800,78 @@ mod tests {
         let rms = (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
         assert!(peak > 0.05, "peak too low: {peak}");
         assert!(rms > 0.005, "rms too low: {rms}");
-        assert!(peak <= 1.0, "output must stay clipped: {peak}");
+        assert!(
+            peak <= LIMITER_CEILING + 1e-4,
+            "output must stay under the limiter ceiling: {peak}"
+        );
         assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn lookahead_limiter_keeps_peaks_below_ceiling_without_waveshaping() {
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0];
+        m.patterns[0] = Pattern::new(1, 1);
+        let data: Vec<f32> = (0..64)
+            .map(|i| (i as f32 * std::f32::consts::TAU / 64.0).sin())
+            .collect();
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data,
+                volume: 64,
+                loop_start: 0,
+                loop_length: 64,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let render = |master: u8| -> Vec<f32> {
+            let mut e = Engine::new(m.clone(), 44100);
+            e.set_master_volume(master);
+            e.play_song(0, 0);
+            let mut buf = vec![0.0f32; 2 * 4096];
+            e.render(&mut buf);
+            buf
+        };
+        let low = render(50);
+        let high = render(200);
+        assert!(low.iter().all(|x| x.abs() < LIMITER_CEILING));
+        assert!(high.iter().all(|x| x.abs() <= LIMITER_CEILING + 1e-5));
+        assert!(high.iter().any(|x| x.abs() > LIMITER_CEILING * 0.9));
+
+        // The overdriven signal keeps the clean waveform shape: the limiter
+        // applies a smooth gain envelope instead of clipping peaks.
+        let mut min_ratio = f32::INFINITY;
+        let mut max_ratio = 0.0f32;
+        for i in 500..4000 {
+            let l = low[i * 2].abs();
+            if l > 0.05 {
+                let ratio = high[i * 2].abs() / l;
+                min_ratio = min_ratio.min(ratio);
+                max_ratio = max_ratio.max(ratio);
+            }
+        }
+        assert!(min_ratio > 0.0);
+        assert!(
+            max_ratio / min_ratio < 1.02,
+            "limiter should not waveshape the waveform: ratio {min_ratio}..{max_ratio}"
+        );
     }
 
     #[test]

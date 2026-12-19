@@ -949,8 +949,16 @@ impl App {
                 self.execute_action(Action::OpenTutorial);
                 return;
             }
+            if shift && key == Key::W {
+                self.execute_action(Action::ExportPatternWav);
+                return;
+            }
             if key == Key::R {
-                self.toggle_live_record();
+                if shift {
+                    self.execute_action(Action::RescanMidi);
+                } else {
+                    self.toggle_live_record();
+                }
                 return;
             }
             if key == Key::H {
@@ -1473,7 +1481,7 @@ impl App {
             {
                 return;
             }
-            self.push_undo(pat_idx, &pat);
+            self.push_undo_labeled(pat_idx, &pat, "clear cell");
             let channels = eng.module.channels;
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
@@ -1509,7 +1517,7 @@ impl App {
             return;
         }
         let ch0 = self.cursor_channel.min(channels - 1);
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "step entry");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for (i, &n) in notes.iter().enumerate() {
                 let ch = ch0 + i;
@@ -1554,7 +1562,7 @@ impl App {
             return;
         }
         let ch0 = self.cursor_channel.min(channels - 1);
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "note off");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for i in 0..width {
                 let ch = ch0 + i;
@@ -1590,7 +1598,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "edit instrument");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
                 let old = cell.instrument;
@@ -1639,7 +1647,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "edit volume");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
                 let low = cell.volume & 0x0F;
@@ -1663,7 +1671,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "edit volume");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
                 let old = cell.volume;
@@ -1710,7 +1718,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "edit effect");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
                 cell.effect = effect;
@@ -1736,7 +1744,7 @@ impl App {
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "edit effect");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
                 let old = cell.param;
@@ -1883,7 +1891,7 @@ impl App {
         }
         drop(eng);
         if let Some(before) = before {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, "delete envelope point");
         }
         self.env_point_sel = None;
     }
@@ -2300,6 +2308,7 @@ impl App {
             FileMode::SaveModule
                 | FileMode::SaveProject
                 | FileMode::ExportWav
+                | FileMode::ExportPatternWav
                 | FileMode::ExportMod
         );
         let focus_name = filename_mode && state.filename_focus;
@@ -3257,6 +3266,21 @@ impl App {
             && x < PAT_GUTTER + PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32
     }
 
+    fn update_pattern_drag_selection(&mut self, row: usize, ch: usize) {
+        if let Some(sel) = self.pattern_sel.as_mut() {
+            if sel.row != row || sel.ch != ch {
+                sel.row = row;
+                sel.ch = ch;
+            }
+            if sel.row != sel.anchor_row || sel.ch != sel.anchor_ch {
+                self.pattern_drag_moved = true;
+            }
+        }
+        self.cursor_row = row;
+        self.cursor_channel = ch;
+        self.ensure_cursor_visible();
+    }
+
     fn handle_pattern_mouse(
         &mut self,
         x: i32,
@@ -3276,48 +3300,60 @@ impl App {
                 pat_idx,
             )
         };
-        // Channel header row.
-        if click_in(
-            x,
-            y,
-            PAT_GUTTER,
-            PAT_HEADER_Y,
-            PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32,
-            PAT_HEADER_H,
-        ) {
-            if clicked {
-                let ch = self.scroll_channel + ((x - PAT_GUTTER) / PAT_CELL_W) as usize;
-                if ch < channels {
-                    self.cursor_channel = ch;
-                    self.ensure_cursor_visible();
-                    if shift {
-                        self.execute_action(Action::ChannelMute(ch));
+        // While a block drag is active, pointer events belong to the drag
+        // (including auto-scroll over the header/toolbar/channel strips).
+        if !self.pattern_drag_active {
+            // Channel header row.
+            if click_in(
+                x,
+                y,
+                PAT_GUTTER,
+                PAT_HEADER_Y,
+                PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32,
+                PAT_HEADER_H,
+            ) {
+                if clicked {
+                    let ch = self.scroll_channel + ((x - PAT_GUTTER) / PAT_CELL_W) as usize;
+                    if ch < channels {
+                        self.cursor_channel = ch;
+                        self.ensure_cursor_visible();
+                        if shift {
+                            self.execute_action(Action::ChannelMute(ch));
+                        } else {
+                            let last_row = rows.saturating_sub(1);
+                            self.pattern_sel = Some(PatternSelection {
+                                anchor_row: 0,
+                                anchor_ch: ch,
+                                row: last_row,
+                                ch,
+                            });
+                            self.pattern_drag_active = false;
+                            self.pattern_drag_moved = false;
+                            self.set_status(format!(
+                                "Selected track CH{:02} ({} rows) - Ctrl+C copy",
+                                ch + 1,
+                                rows
+                            ));
+                        }
                     }
                 }
+                return;
             }
-            return;
-        }
-        if self.handle_channel_bar_mouse(x, y, down, clicked, released, channels) {
-            return;
-        }
-        let grid_cell = |px: i32, py: i32| -> Option<(usize, usize, i32)> {
-            if px < PAT_GUTTER
-                || py < PAT_ROWS_Y
-                || px >= PAT_GUTTER + PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32
-                || py >= PAT_ROWS_Y + PAT_ROW_H * PAT_VISIBLE_ROWS as i32
-            {
-                return None;
+            if self.handle_channel_bar_mouse(x, y, down, clicked, released, channels) {
+                return;
             }
-            let rel_x = px - PAT_GUTTER;
-            let ch_off = (rel_x / PAT_CELL_W) as usize;
-            let col = ((rel_x % PAT_CELL_W) / 8).clamp(0, PAT_COLS - 1);
-            let ch = self.scroll_channel + ch_off;
-            let row = self.scroll_row + ((py - PAT_ROWS_Y) / PAT_ROW_H) as usize;
-            (ch < channels && row < rows).then_some((row, ch, col))
-        };
+        }
 
         if clicked {
-            if let Some((row, ch, col)) = grid_cell(x, y) {
+            if let Some((row, ch, col)) = pattern_grid_cell(
+                self.scroll_row,
+                self.pattern_scroll_offset(),
+                self.scroll_channel,
+                rows,
+                channels,
+                x,
+                y,
+            ) {
                 let (anchor_row, anchor_ch, extend) = if shift {
                     if let Some(sel) = self.pattern_sel {
                         (sel.anchor_row, sel.anchor_ch, true)
@@ -3358,17 +3394,47 @@ impl App {
 
         if self.pattern_drag_active {
             if down {
-                if let Some((row, ch, _col)) = grid_cell(x, y) {
-                    if let Some(sel) = self.pattern_sel.as_mut() {
-                        sel.row = row;
-                        sel.ch = ch;
-                        if sel.row != sel.anchor_row || sel.ch != sel.anchor_ch {
-                            self.pattern_drag_moved = true;
+                if let Some((row, ch, _col)) = pattern_grid_cell(
+                    self.scroll_row,
+                    self.pattern_scroll_offset(),
+                    self.scroll_channel,
+                    rows,
+                    channels,
+                    x,
+                    y,
+                ) {
+                    self.update_pattern_drag_selection(row, ch);
+                } else if (0..MAIN_W).contains(&x) {
+                    // Dragging above/below the visible rows auto-scrolls the
+                    // pattern and extends the selection to the edge row.
+                    let grid_top = PAT_ROWS_Y;
+                    let grid_bottom = PAT_ROWS_Y + PAT_ROW_H * PAT_VISIBLE_ROWS as i32;
+                    let mut scrolled = false;
+                    if y < grid_top && self.scroll_row > 0 {
+                        self.scroll_row -= 1;
+                        scrolled = true;
+                    } else if y >= grid_bottom {
+                        let max_scroll = rows.saturating_sub(PAT_VISIBLE_ROWS);
+                        if self.scroll_row < max_scroll {
+                            self.scroll_row += 1;
+                            scrolled = true;
                         }
                     }
-                    self.cursor_row = row;
-                    self.cursor_channel = ch;
-                    self.ensure_cursor_visible();
+                    if scrolled || y < grid_top || y >= grid_bottom {
+                        let row = if y < grid_top {
+                            self.scroll_row.min(rows.saturating_sub(1))
+                        } else if y >= grid_bottom {
+                            (self.scroll_row + PAT_VISIBLE_ROWS - 1).min(rows.saturating_sub(1))
+                        } else {
+                            (self.scroll_row + ((y - grid_top) / PAT_ROW_H) as usize)
+                                .min(rows.saturating_sub(1))
+                        };
+                        let rel_x =
+                            (x - PAT_GUTTER).clamp(0, PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32 - 1);
+                        let ch = (self.scroll_channel + (rel_x / PAT_CELL_W) as usize)
+                            .min(channels.saturating_sub(1));
+                        self.update_pattern_drag_selection(row, ch);
+                    }
                 }
             }
             if released {
@@ -3399,42 +3465,151 @@ impl App {
         released: bool,
     ) {
         let ins_idx = (self.selected_instrument - 1) as usize;
-        // Sample map grid.
-        if clicked
-            && click_in(
-                x,
-                y,
+        let map_cell = |px: i32, py: i32| -> Option<usize> {
+            if !click_in(
+                px,
+                py,
                 INS_MAP_X,
                 INS_MAP_Y,
                 INS_MAP_COLS * INS_MAP_CW,
                 INS_MAP_ROWS * INS_MAP_CH,
-            )
-        {
-            let col = ((x - INS_MAP_X) / INS_MAP_CW) as usize;
-            let row = ((y - INS_MAP_Y) / INS_MAP_CH) as usize;
+            ) {
+                return None;
+            }
+            let col = ((px - INS_MAP_X) / INS_MAP_CW) as usize;
+            let row = ((py - INS_MAP_Y) / INS_MAP_CH) as usize;
             let note_idx = row * 12 + col;
-            if note_idx < 96 {
+            (note_idx < 96).then_some(note_idx)
+        };
+
+        // SAMPLE MAP: a single click cycles one cell; pressing and dragging
+        // paints the currently selected sample across every visited cell.
+        if clicked {
+            if self.map_drag_active {
+                self.map_drag_active = false;
+                self.map_drag_moved = false;
+                self.map_drag_changed = false;
+                self.map_drag_before = None;
+            }
+            if let Some(note_idx) = map_cell(x, y) {
                 let before = {
                     let __engine_arc = Arc::clone(&self.engine);
-                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                    let mut before = None;
-                    if let Some(ins) = eng.module.instruments.get(ins_idx) {
-                        if !ins.samples.is_empty() {
-                            before = Some(eng.module.clone());
-                        }
+                    let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    let can_map = eng
+                        .module
+                        .instruments
+                        .get(ins_idx)
+                        .map(|ins| !ins.samples.is_empty())
+                        .unwrap_or(false);
+                    if !can_map {
+                        None
+                    } else {
+                        Some(eng.module.clone())
                     }
-                    if before.is_some() {
-                        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                            let count = ins.samples.len();
-                            let cur = ins.sample_map[note_idx] as usize;
-                            ins.sample_map[note_idx] = ((cur + 1) % count) as u8;
-                            eng.module.modified = true;
-                        }
-                    }
-                    before
                 };
                 if let Some(before) = before {
-                    self.record_module_undo(before);
+                    self.map_drag_active = true;
+                    self.map_drag_start = note_idx;
+                    self.map_drag_last = note_idx;
+                    self.map_drag_moved = false;
+                    self.map_drag_changed = false;
+                    self.map_drag_before = Some(before);
+                } else {
+                    self.set_status("Add or import a sample before mapping notes");
+                }
+                return;
+            }
+        }
+        if self.map_drag_active && down {
+            if let Some(note_idx) = map_cell(x, y) {
+                if note_idx != self.map_drag_last {
+                    let selected = self.selected_sample;
+                    let mut changed = false;
+                    {
+                        let __engine_arc = Arc::clone(&self.engine);
+                        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                        let count = eng
+                            .module
+                            .instruments
+                            .get(ins_idx)
+                            .map(|i| i.samples.len())
+                            .unwrap_or(0);
+                        if selected < count {
+                            if !self.map_drag_moved {
+                                let start = self.map_drag_start;
+                                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                                    if ins.sample_map[start] != selected as u8 {
+                                        ins.sample_map[start] = selected as u8;
+                                        changed = true;
+                                    }
+                                    if start != note_idx
+                                        && ins.sample_map[note_idx] != selected as u8
+                                    {
+                                        ins.sample_map[note_idx] = selected as u8;
+                                        changed = true;
+                                    }
+                                }
+                                self.map_drag_moved = true;
+                            } else if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                                if ins.sample_map[note_idx] != selected as u8 {
+                                    ins.sample_map[note_idx] = selected as u8;
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                eng.module.modified = true;
+                                self.map_drag_changed = true;
+                            }
+                        }
+                    }
+                    self.map_drag_last = note_idx;
+                }
+            }
+            return;
+        }
+        if self.map_drag_active && released {
+            let dragged = self.map_drag_moved;
+            let drag_changed = self.map_drag_changed;
+            let before = self.map_drag_before.take();
+            self.map_drag_active = false;
+            self.map_drag_moved = false;
+            self.map_drag_changed = false;
+            if dragged {
+                if drag_changed {
+                    if let Some(before) = before {
+                        self.record_module_undo_labeled(before, "paint sample map");
+                    }
+                    self.set_status(format!(
+                        "Painted sample {:02X} across the SAMPLE MAP",
+                        self.selected_sample
+                    ));
+                } else {
+                    self.set_status(format!(
+                        "Sample {:02X} was already mapped on those notes",
+                        self.selected_sample
+                    ));
+                }
+            } else {
+                let mut mapped_to = None;
+                {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                        let count = ins.samples.len();
+                        if count > 0 {
+                            let cur = ins.sample_map[self.map_drag_start] as usize;
+                            let next = ((cur + 1) % count) as u8;
+                            ins.sample_map[self.map_drag_start] = next;
+                            eng.module.modified = true;
+                            mapped_to = Some(next);
+                        }
+                    }
+                }
+                if let Some(next) = mapped_to {
+                    if let Some(before) = before {
+                        self.record_module_undo_labeled(before, "sample map");
+                    }
+                    self.set_status(format!("Mapped note to sample {:02X}", next));
                 }
             }
             return;
@@ -3554,7 +3729,7 @@ impl App {
                 drop(eng);
                 if added.is_some() {
                     if let Some(before) = before {
-                        self.record_module_undo(before);
+                        self.record_module_undo_labeled(before, "add envelope point");
                     }
                     self.drag_undo_pushed = true;
                 }
@@ -3631,7 +3806,7 @@ impl App {
                         }
                         drop(eng);
                         if let Some(before) = before {
-                            self.record_module_undo(before);
+                            self.record_module_undo_labeled(before, "drag envelope point");
                             self.drag_undo_pushed = true;
                         }
                     } else {
@@ -3734,7 +3909,7 @@ impl App {
                                 }
                                 drop(eng);
                                 if let Some(before) = before {
-                                    self.record_module_undo(before);
+                                    self.record_module_undo_labeled(before, "drag sample loop");
                                     self.drag_undo_pushed = true;
                                 }
                             } else {
@@ -3784,6 +3959,31 @@ fn midi_note_to_xm(note: u8) -> Option<u8> {
 
 pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     rect_contains(rx, ry, rw, rh, x, y)
+}
+
+fn pattern_grid_cell(
+    scroll_row: usize,
+    scroll_offset_px: i32,
+    scroll_channel: usize,
+    rows: usize,
+    channels: usize,
+    px: i32,
+    py: i32,
+) -> Option<(usize, usize, i32)> {
+    if px < PAT_GUTTER
+        || py < PAT_ROWS_Y
+        || px >= PAT_GUTTER + PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32
+        || py >= PAT_ROWS_Y + PAT_ROW_H * PAT_VISIBLE_ROWS as i32
+    {
+        return None;
+    }
+    let rel_x = px - PAT_GUTTER;
+    let ch_off = (rel_x / PAT_CELL_W) as usize;
+    let col = ((rel_x % PAT_CELL_W) / 8).clamp(0, PAT_COLS - 1);
+    let ch = scroll_channel + ch_off;
+    let rel_y = (py - PAT_ROWS_Y) + scroll_offset_px.clamp(0, PAT_ROW_H - 1);
+    let row = scroll_row + (rel_y / PAT_ROW_H) as usize;
+    (ch < channels && row < rows).then_some((row, ch, col))
 }
 
 /// Convert a fader click x-coordinate into a 0..=max percentage value.

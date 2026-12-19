@@ -37,8 +37,10 @@ cargo build --release
 
 The default window opens at 1920×1080 from a 960×540 logical VGA-style canvas
 and is freely resizable (16:9 content scales with aspect-fit letterboxing).
-Use `--scale 1` if you prefer a 960×540 window on a small display. If no audio
-device is available, playback and VU meters continue in silent clock mode.
+On Linux ARM64 (e.g. Raspberry Pi OS) it defaults to the 960×540 window to keep
+software scaling light (`--scale 2` for FullHD). Use `--scale 1` on any small
+display. If no audio device is available, playback and VU meters continue in
+silent clock mode.
 On X11 the window icon (a cyan L, yellow waveform and magenta playhead) is set
 automatically. To get a desktop-menu/dock launcher—and an icon under Wayland,
 where compositors read it from the installed entry—install
@@ -53,8 +55,9 @@ and **`F8`** to stop.
 
 - **Top bar:** LoomTrak logo, engine badge (`XM-LIN` / `PT-AMI`), song name
   (click it or press `I` for Song Info), transport buttons **PLAY**, **PTN**,
-  **STOP**, **PAUSE/RESUME**, transport state and the **`? HELP F1`** button
-  (opens contextual visual help for the current screen).
+  **STOP**, **PAUSE/RESUME**, **REC**, transport state, **`RESCAN`** (reconnect
+  MIDI inputs), **`PAT WAV`** (export the current pattern as WAV once) and the
+  **`? HELP F1`** button (opens contextual visual help for the current screen).
 - **Deck (top strip):**
   - *Instrument panel*: selected instrument/sample, volume/finetune/panning,
     fadeout/vibrato summary and sample waveform preview.
@@ -140,8 +143,19 @@ piano previews can still sound. Resuming continues exactly where you stopped.
 Starting playback again or pressing Stop clears pause.
 
 When playback follow is on, the Pattern screen scrolls the playing order,
-pattern and row into view. Clicking an order or scrolling rows pauses follow;
-press `Ctrl+F` to re-enable it.
+pattern and row into view; the whole grid scrolls continuously in small pixel
+steps between rows, and a soft translucent red playhead band glides smoothly
+along (holding at the lead row while scrolling). Rows and notes light up softly
+as they overlap the band: row numbers blend toward yellow and every cell column
+(note, instrument, volume and effect) warms strongly toward pale golden-cream
+light, while rows outside the playhead band are dimmed 20% during playback so
+the active row stands out clearly. Stopping restores full-brightness editing
+text, and the highlight follows the grid smoothly without bouncing at row
+switches. Pausing snaps the view to the exact paused row; when paused or stopped
+the row number in the first column is highlighted yellow (the paused playhead
+row, or the cursor row when stopped).
+Clicking an order or scrolling rows pauses follow; press `Ctrl+F` to re-enable
+it.
 
 ---
 
@@ -395,9 +409,12 @@ horizontal channel bar:
 
 - **Mouse drag** — press the left button on a pattern cell and drag across
   rows/channels to select a rectangular block; release to keep it (a single
-  click just moves the cursor). Dragging up/left works too, and `Shift+click`
-  extends from the current anchor. The status bar confirms the block size and
-  the selection is ready for `Ctrl+C`/`Ctrl+X`, Delete or Pattern Tools.
+  click just moves the cursor). Dragging up/left works too, `Shift+click`
+  extends from the current anchor, and dragging above/below the grid
+  auto-scrolls while extending the block to the edge row. Click a **channel
+  header** (`CH01`…) to select that channel's whole track (Shift+click still
+  toggles mute). The status bar confirms the block/track size and the selection
+  is ready for `Ctrl+C`/`Ctrl+X`, Delete or Pattern Tools.
 - **`Shift+Arrows`**, **`Shift+PgUp/PgDn`**, **`Shift+Home/End`** extend a
   rectangular selection; **`Shift+Left/Right`** extend by channels.
 - **`Ctrl+C` / `Ctrl+X` / `Ctrl+V`** copy / cut / paste whole cells (note,
@@ -420,7 +437,7 @@ horizontal channel bar:
 - **`Ctrl+Shift+Up/Down`** transposes selected notes ±1 semitone;
   **`Ctrl+Shift+PgUp/PgDn`** transposes ±12. With no selection, the whole
   pattern is transposed; notes are clamped to the valid range.
-- **Global undo/redo** — **`Ctrl+Z`** / **`Ctrl+Y`** (or **`Ctrl+Shift+Z`** to redo) and the **UNDO**/**REDO** buttons in the sidebar Inspector (also on the Pattern toolbar) undo/redo every edit: pattern cells, blocks, tools, live recording, envelopes, sample map, numeric fields, sample operations (normalize/reverse/crop/fade/loop), sample add/delete/import, Sound Lab Add/Replace, Starter Kit, orders, arranger lanes/To Pat, song settings, module/instrument/sample renames and engine toggle. One mouse drag or numeric-field typing session is a single undo step.
+- **Global undo/redo** — **`Ctrl+Z`** / **`Ctrl+Y`** (or **`Ctrl+Shift+Z`** to redo) and the **UNDO**/**REDO** buttons in the sidebar Inspector (also on the Pattern toolbar) undo/redo every edit: pattern cells, blocks, tools, live recording, envelopes, sample map, numeric fields, sample operations (normalize/reverse/crop/fade/loop), sample add/delete/duplicate/import/move, instrument new/duplicate, Sound Lab Add/Replace, Starter Kit, orders, arranger lanes/To Pat, song settings, renames and engine toggle. One mouse drag, sample-map paint drag or numeric-field typing session is a single undo step, and the status shows what changed (e.g. `Undo: reverse sample`, `Redo: map all notes`).
 
 ---
 
@@ -484,9 +501,10 @@ snapshot.
   playing and shows live frame/percentage. Looped samples wrap/bounce the
   playhead inside the loop range. Piano-key/MIDI previews also move the
   playhead when they sound the displayed sample.
-- **MIDI keyboard:** connect any USB/MIDI keyboard **before** launching
-  LoomTrak — all available MIDI input ports are scanned and opened at startup
-  (restart to detect newly plugged devices; use `--no-midi` to disable). Play
+- **MIDI keyboard:** all available MIDI input ports are scanned and opened at
+  startup. If you connect a keyboard later, click **`RESCAN`** in the top bar or
+  press **`Ctrl+Shift+R`** to close and reopen all ports (Launchkey DAW mode is
+  re-applied automatically; use `--no-midi` to disable MIDI). Play
   notes to audition the selected instrument/sample. With
   Pattern EDIT on, the cursor in the note column, and playback stopped/paused,
   MIDI notes are step-recorded and advance by the edit step. During playback
@@ -500,11 +518,21 @@ snapshot.
   `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop.
   Numeric fields edit sustain/loop points, fadeout, vibrato type/sweep/depth/
   rate.
-- **Sample map:** grid of octaves 0–7 × 12 semitones; click a cell to cycle the
-  sample assigned to that note.
+- **Sample map:** grid of octaves 0–7 × 12 semitones; each cell shows the
+  sample slot in hex for that note (yellow cells = notes using the selected
+  sample). Click a cell to cycle `00 → 01 → …`, press and drag across cells to
+  **paint** the currently selected sample, or click **`MAP ALL`** to assign all
+  96 notes to the selected sample in one step. Adding a first sample to an empty
+  instrument maps all notes automatically; adding a second/later sample keeps
+  the existing map and reminds you to assign notes (F3 piano/MIDI keys follow
+  this map; F4 previews the selected sample directly).
 - **Sample list:** up to 16 samples per instrument; `Import WAV`, `New`,
-  `Delete`, `Name`. Fields edit volume, finetune, panning, relative note, loop
-  start/length, loop type and 8/16-bit storage.
+  `Delete`, `Name`. The bottom workflow row adds **`New Ins`** (selects the
+  first empty instrument slot ready for a sample), **`Dup Ins`** (duplicates the
+  current instrument to a free slot), **`Dup Smp`** (duplicates the selected
+  sample) and **`To New Ins`** (moves the selected sample into a new instrument,
+  mapped to all notes). Fields edit volume, finetune, panning, relative note,
+  loop start/length, loop type and 8/16-bit storage.
 - **Starter Kit:** click **`Starter Kit`** in the Instrument (or Sample) screen
   header to load 28 procedurally synthesized instruments into slots 01–28:
   - *Drums (01–12):* Kick Tight, Kick Deep, Snare, Clap, Rimshot, Closed Hat,
@@ -534,7 +562,10 @@ snapshot.
   any); `Esc` closes and stops preview.
   The dialog shows a live waveform preview, frames/loop mode, target instrument
   and inline errors (e.g. instrument full at 16 samples, or replacing an empty
-  slot).
+  slot). The target line spells out both actions before you commit — e.g.
+  `Add: S03 I01 "Kick" (2/16)   Repl: S02 "Pulse Lead"` — and the footer buttons
+  read `ADD TO I01 [Enter]` and `REPLACE S02 [Shift+Enter]` so appending to the
+  instrument is never confused with overwriting a sample.
 
   Parameters per model:
   - *Synth:* Waveform (Sine/Triangle/Saw/Square/Pulse), Loop ON (short looped
@@ -545,10 +576,12 @@ snapshot.
     Noise Decay, Noise Tone, Click, Seed.
   - *FX:* Duration, Start Hz, End Hz, Tone Mix, Noise Filter, Seed.
 
-  Generated samples are ordinary mono XM samples; Add appends a sample (and
-  names an empty instrument after the preset), Replace overwrites the selected
-  sample index. Sample operations and Sound Lab Add/Replace are undoable
-  with the global undo/redo history.
+  Generated samples are ordinary mono XM samples; Add appends as the next
+  sample slot (auto-mapping all notes when it becomes sample `00` of an empty
+  instrument), while Replace overwrites the selected sample index. When Add
+  creates a later sample (`01`+), the status reminds you to map notes via
+  **SAMPLE MAP** or **MAP ALL**. Sample operations and Sound Lab Add/Replace are
+  undoable with the global undo/redo history.
 - The bottom **SAMPLE PREVIEW** panel is a live audition view: **PLAY [Space]** or clicking the waveform starts/stops the selected sample, the loop region is shaded, and a moving playhead shows the position with a frame/percent readout. The **SAMPLE STATS** strip on F4 lists frames/duration, peak/RMS/DC, zero crossings, loop and selection details.
 
 ### Sample editor
@@ -578,7 +611,8 @@ snapshot.
 - Song Settings: `Name` + **Rename Module**, `Channels`, `Speed`, `BPM`,
   `Restart order`, `Engine` toggle, order actions (`+Ord`, `-Ord`, `Up`,
   `Down`, `New`, `Exp MOD`, `Exp WAV`), `Order pattern` and `Pattern rows`
-  steppers, and transport buttons.
+  steppers, and transport buttons. For a single pattern instead of the whole
+  song, use the top-bar **`PAT WAV`** button (or `Ctrl+Shift+W`).
 
 ### Song Arranger / Pattern Matrix (`MATRIX` tab or `Ctrl+Shift+M`)
 
@@ -654,7 +688,11 @@ Notes:
   drag the bar, use the **−**/**+** buttons (5% steps), or click the percentage
   to reset 100%. Default 100% is unity gain (already louder than earlier
   builds, which had a fixed lower master gain); raise it toward 200% to boost
-  quiet songs or lower it for headroom. The fader levels multiply on top of
+  quiet songs or lower it for headroom. Multi-channel tracker mixes can sum
+  above full scale, so LoomTrak runs the final output through a transparent
+  lookahead peak limiter (2 ms lookahead, 0.98 ceiling, 80 ms release):
+  material below 0.98 stays linear and over-ceiling peaks are turned down
+  smoothly instead of distorting. The fader levels multiply on top of
   XM sample/pattern volume and global volume, so they never rewrite pattern
   data. Mixer state (master, channel faders, mute/solo) is preserved when you
   load another module in the same session and is captured by GUI WAV export.
@@ -782,6 +820,8 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
    seconds. For loops past the estimate it switches to extended render.
 3. Press `CANCEL EXPORT` (or `Esc`) if needed; an existing output file remains
    untouched and temporary files are cleaned up.
+4. To render **only the current pattern once**, use top-bar `PAT WAV` or
+   `Ctrl+Shift+W` instead of `F11`; the dialog suggests `<song>_Pxx.wav`.
 
 ---
 
@@ -802,7 +842,9 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+M` | Export ProTracker MOD |
 | `Ctrl+I` | Import WAV sample |
 | `Ctrl+O`/`Ctrl+S`/`Ctrl+N` | Open / Quick save / New |
-| `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z` | Undo / Redo (global edits; Shift+Z redoes) |
+| `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z` | Undo / Redo (global edits; Shift+Z redoes; status names the action) |
+| `Ctrl+Shift+W` | Export the current pattern to WAV (`PAT WAV`) |
+| `Ctrl+Shift+R` | Rescan MIDI inputs (`RESCAN`) |
 | `Ctrl+F` | Toggle playback follow |
 | `I` | Song Info |
 | `Esc` | Cancel / stop / back to Pattern |

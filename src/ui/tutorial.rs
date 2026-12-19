@@ -33,7 +33,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "F5 plays the whole song, F6 loops the current pattern, F7 plays from the cursor order and row, and F8 stops. Esc also stops when playback is active.",
             "P (or the top-bar PAUSE/RESUME button) freezes playback exactly in place - row, tick, envelopes and sample positions. Press it again to continue; audio is silent while paused.",
-            "While playing, the Pattern view follows the playing order, pattern and row automatically. Ctrl+F toggles that follow mode; clicking an order or scrolling the rows pauses it while you browse.",
+            "While playing, the Pattern view follows the playing order, pattern and row automatically; the whole grid scrolls continuously in smooth pixel steps with a soft red playhead band across the row. Ctrl+F toggles that follow mode; clicking an order or scrolling the rows pauses it while you browse.",
         ],
         try_it: &[
             "Press F5 to start the Neon Circuit demo.",
@@ -65,7 +65,7 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "BLOCKS, COPY AND TRANSPOSE",
         body: &[
-            "Hold Shift+Arrows (or Shift+PgUp/PgDn/Home/End) to select a rectangular block; Shift+Left/Right adds whole channels. You can also drag across cells with the mouse (Shift+click extends); selected cells highlight in deep blue.",
+            "Hold Shift+Arrows (or Shift+PgUp/PgDn/Home/End) to select a rectangular block; Shift+Left/Right adds whole channels. You can also drag across cells with the mouse (Shift+click extends; drag past top/bottom edges to auto-scroll), or click a channel header to select its whole track. Selected cells highlight in deep blue.",
             "Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste whole cells. Ctrl+Shift+C/X/V copy/cut/paste the whole current track. Ctrl+A selects the whole pattern; Delete clears the selection.",
             "Ctrl+Shift+F cycles the copy scope: ALL (note/instrument/volume/fx), NOTE+INS (keeps target volume/fx), or NOTE (keeps target instrument/volume/fx). The scope applies to block and track copy/cut/paste.",
             "With a block selected, press Ctrl+P (or click TOOLS in the pattern toolbar) for Pattern Tools: Fill Down, Reverse, Fade In/Out, Echo and Log Interp.",
@@ -99,7 +99,7 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "INSTRUMENTS AND SAMPLES",
         body: &[
-            "F3 edits instruments: up to 16 samples each, mouse-editable volume/panning envelopes (click to add, drag to move), ON/SUS/LOOP flags, fadeout, auto-vibrato and a 96-note sample map.",
+            "F3 edits instruments: up to 16 samples each, mouse-editable volume/panning envelopes (click to add, drag to move), ON/SUS/LOOP flags, fadeout, auto-vibrato and a 96-note sample map. Click the map to cycle a cell, drag to paint the selected sample, or press MAP ALL; New Ins/Dup Ins/Dup Smp/To New Ins handle multi-sample workflow.",
             "F4 edits samples: drag the waveform to select, drag the top lane to create a loop, and use Norm, Reverse, Crop, Silence, FadeIn/FadeOut, Amp +/-, LoopSel and LoopOff. The bottom strip shows RMS/peak/loop stats and a live playhead while previewing. F3's SAMPLE PREVIEW has a shaded loop region, moving playhead and PLAY/Space button.",
             "Click Starter Kit in the Instrument or Sample header to load 28 code-generated sounds (drums, bass, leads, pads/keys, FX); it asks before replacing existing instruments. Sound Lab (Ctrl+Shift+D) opens a sample designer with Synth/Drum/FX presets, live waveform preview, Space audition and Add/Replace. Ctrl+I imports a WAV. Every instrument, sample, envelope and sample-map edit is undoable (Ctrl+Z / Redo).",
         ],
@@ -147,7 +147,7 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "FILES, PROJECTS AND EXPORT",
         body: &[
-            "F9 opens files, F10 saves standard XM. Ctrl+Shift+S saves a native .loomtrak project, which keeps the Song Arranger matrix non-destructively. Ctrl+S quick-saves in the format of the current path.",
+            "F9 opens files, F10 saves standard XM. Ctrl+Shift+S saves a native .loomtrak project, which keeps the Song Arranger matrix non-destructively. Ctrl+S quick-saves in the format of the current path. F11 exports the song to WAV, Ctrl+Shift+W exports just the current pattern, and RESCAN (Ctrl+Shift+R) reconnects MIDI devices plugged in after launch.",
             "Saving XM and exporting MOD flatten active arranger lanes into normal patterns. Ctrl+M exports ProTracker MOD; F11 exports 16-bit stereo WAV on a background thread with a progress bar and a safe Cancel button (Esc).",
             "Press I or click the song name to open Song Info: name, author/tracker, format, source path, size, engine, counts and duration. Rename Name and Edit Author live there. XM stores the 20-char author/tracker field; .loomtrak projects keep it too.",
         ],

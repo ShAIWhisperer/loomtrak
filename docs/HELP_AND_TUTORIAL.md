@@ -98,7 +98,7 @@ dialog.
 Click **`MANUAL`** in the tab bar to open the full-screen static key reference.
 It collects:
 
-- Global keys (playback, files, export, undo, tools, Sound Lab, tutorial);
+- Global keys (playback, files, export, undo, tools, Sound Lab, tutorial, MIDI rescan);
 - Mouse behavior for every screen and sidebar;
 - Pattern editing, block selection, copy/paste scopes, Pattern Tools and chord
   shortcuts;

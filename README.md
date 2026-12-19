@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.4.3](https://img.shields.io/badge/version-0.4.3-informational.svg)](Cargo.toml)
-[![Tests: 115 passing](https://img.shields.io/badge/tests-115%20passing-brightgreen.svg)](#testing)
+[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-informational.svg)](Cargo.toml)
+[![Tests: 125 passing](https://img.shields.io/badge/tests-125%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -42,6 +42,7 @@ Download the latest release from
 **[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**:
 
 - **Linux x64:** `.deb` package, `AppImage`, or portable `.tar.gz`
+- **Linux ARM64 / Raspberry Pi:** `.deb` package or portable `.tar.gz` (64-bit Raspberry Pi OS / Debian arm64; Pi 4/5 recommended)
 - **Arch Linux x64:** `.pkg.tar.zst` package (`sudo pacman -U ...`)
 - **macOS:** universal `.dmg` / `app` zip (Intel + Apple Silicon)
 - **Windows x64:** Inno Setup installer `.exe` or portable `.zip`
@@ -108,8 +109,10 @@ mode.
   volume/panning envelopes with sustain/loop/fade-out, auto-vibrato, and the XM
   effect set (`0`–`F`, `G`, `H`, `K`, `L`, `P`, `R`, `T`, `X`) including
   volume-column commands. The mixer uses 4-point cubic interpolation,
-  constant-power panning and a gentle soft limiter; output defaults to unity
-  gain with 0–200% master and per-channel mixer faders.
+  constant-power panning and a transparent lookahead peak limiter (2 ms
+  lookahead, 0.98 ceiling, 80 ms release, fully linear below the ceiling);
+  output defaults to unity gain with 0–200% master and per-channel mixer
+  faders.
 - **FullHD-ready resizable VGA UI** — a 960×540 logical 16:9 canvas that opens
   at 1920×1080 and scales with aspect-fit letterboxing to any window size. A
   persistent right sidebar keeps a scrollable **INSTRUMENTS** list (all 128
@@ -130,19 +133,22 @@ mode.
 - **Pattern editor** — 7 channels × 35 rows at a time (plus toolbar) with a horizontal channel
   scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
   edit/keyjazz modes (starts in safe JAZZ/audition; EDIT = step entry when stopped,
-  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, global undo/redo, automatic playback follow,
-  block selection with mouse drag or Shift+Arrows and copy/cut/paste, linear interpolation (`Ctrl+E`),
+  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, global undo/redo, automatic playback follow with continuous pixel-smooth grid scrolling,
+  block selection with mouse drag (auto-scrolls at grid edges), clicking a channel
+  header for its whole track, or `Shift+Arrows`, plus copy/cut/paste, linear interpolation (`Ctrl+E`),
   transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
   `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
   and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
-  computer-keyboard notes at the playing row while the song or pattern plays.
+  computer-keyboard notes at the playing row while the song or pattern plays,
+  with a soft red-tinted playhead band across the grid.
   Whole-track copy/cut/paste (`Ctrl+Shift+C`/`X`/`V`) and a copy scope filter
   (`Ctrl+Shift+F`: all fields, note+instrument, or note only) make reusing
   tracks fast. A clickable pattern toolbar exposes TOOLS, edit STEP, WRAP,
   REC, copy scope, CHORD, EDIT and UNDO/REDO controls; **Pattern Tools** (`Ctrl+P`) add Fill
   Down, Reverse, Fade In/Out, Echo and logarithmic interpolation; pattern wrap
   continues step entry into the next order; chord mode (`Ctrl+H`) spreads
-  entered/live notes across channels.
+  entered/live notes across channels. Top-bar **PAT WAV** (or `Ctrl+Shift+W`)
+  exports just the current pattern as WAV.
 - **FX Assist (`Enter`)** — a retro effect picker/editor overlay for all 38 XM
   effect entries. Browse by name and category, use sliders, steppers, quick
   chips, presets, mouse wheel or keyboard, and see the resulting hex byte and
@@ -151,8 +157,12 @@ mode.
   volume and panning envelopes with mouse editing, sustain/loop flags, fade-out,
   auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
   lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
-  storage. Instrument, sample, envelope, order, arranger and song-setting edits
-  all join the global undo/redo history (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`). The built-in **Starter Kit** button loads 28 procedurally synthesized
+  storage. Sample-map cells cycle on click, paint on drag and fill from **MAP ALL**;
+  **New Ins** / **Dup Ins** / **Dup Smp** / **To New Ins** streamline multi-sample
+  instruments, and a first sample added to an empty instrument maps all notes
+  automatically. Instrument, sample, envelope, order, arranger and song-setting edits
+  all join the global undo/redo history (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`) with
+  labeled status messages (e.g. `Undo: reverse sample`). The built-in **Starter Kit** button loads 28 procedurally synthesized
   instruments (drums, bass, leads, pads/keys, FX) into slots 01–28; the same bank
   can be exported with `loomtrak samplepack DIR` as mono WAVs + `starter.xm`.
   **Sound Lab** (`Ctrl+Shift+D` or the header button) is an offline sample
@@ -162,7 +172,8 @@ mode.
   moving playhead and **PLAY/STOP [Space]** (click the waveform too); `F4`
   shows the same live playhead on its waveform editor.
 - **MIDI keyboard input** — USB/MIDI keyboards are detected automatically at
-  startup (all available input ports). Notes preview the selected instrument or
+  startup (all available input ports); top-bar **RESCAN** (or `Ctrl+Shift+R`)
+  reconnects devices plugged in later without restarting. Notes preview the selected instrument or
   sample, apply envelopes/auto-vibrato, and step-record into the pattern when
   EDIT is on in the note column; arm **REC** (`Ctrl+R`) to live-record at the
   playing row (row-quantized) while playback runs. Sustain pedal (CC64) is
@@ -262,6 +273,11 @@ Info, Lane Source picker, file dialogs).
   (`libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora/Arch
   `alsa-lib`) and a working X11 or Wayland session. `cpal` uses ALSA for audio;
   `minifb` loads X11/Wayland libraries dynamically at runtime.
+- **Raspberry Pi / ARM64:** 64-bit Raspberry Pi OS (Pi 4/5 recommended) works
+  with the same prerequisites; install Rust via `rustup` (the distro package may
+  be older than MSRV 1.85). ARM64 defaults to the 960×540 window (`--scale 1`);
+  pass `--scale 2` for FullHD. Release packages include `linux-aarch64` `.deb`
+  and `.tar.gz`.
 - **macOS / Windows:** CPAL and minifb support both platforms, but this project
   has only been built and tested on Linux so far. On Windows the icon is
   provided as [`assets/icons/loomtrak.ico`](assets/icons/loomtrak.ico) for
@@ -272,7 +288,7 @@ Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 115 tests: 62 unit + 53 UI integration
+cargo test                     # 125 tests: 65 unit + 60 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -394,7 +410,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    53 integration tests for editing, mouse block selection, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and buttons, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    60 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -419,7 +435,7 @@ packaging/
   arch/PKGBUILD          Arch Linux package recipe
   windows/loomtrak.iss   Inno Setup installer script (Windows x64)
 .github/workflows/
-  release.yml            Tag-triggered Linux (.deb/AppImage/tar.gz), Arch, macOS and Windows builds
+  release.yml            Tag-triggered Linux x64 + ARM64 (.deb/tar.gz), AppImage, Arch, macOS and Windows builds
   docs.yml               Builds and deploys the MkDocs Material docs site to GitHub Pages on main
 ```
 
@@ -428,7 +444,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 115 tests: 62 library unit tests + 53 UI integration tests
+cargo test          # 125 tests: 65 library unit tests + 60 UI integration tests
 cargo test --release
 cargo build --release
 ```

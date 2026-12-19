@@ -50,7 +50,7 @@ GUI options (mainly for testing and documentation):
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
-                         (default 2; the window is freely resizable)
+                         (default 2; default 1 on Linux ARM64; freely resizable)
 ```
 
 Examples:
@@ -77,7 +77,11 @@ The last 5 ms are faded to avoid end clicks.
 
 GUI WAV export (`F11`, *Orders → Exp WAV*, or the file browser Export button)
 captures the current mixer state (master volume, per-channel faders, mute and
-solo) so the mixdown matches live playback. It runs on a background thread and
+solo) so the mixdown matches live playback. Top-bar **`PAT WAV`** (or
+`Ctrl+Shift+W`) is a separate export mode that renders only the currently
+selected pattern/order slot **once** (suggested filename `<song>_Pxx.wav`),
+ignoring other orders and arranger lane overrides; it uses the same background
+progress dialog, mixer snapshot and safe cancel. It runs on a background thread and
 shows a retro **EXPORTING WAV** dialog with a segmented progress bar, rendered
 seconds vs. estimated song length, an extended-render indicator for looping
 songs, and a **CANCEL EXPORT** button (`Esc` also cancels). The interface stays
@@ -106,6 +110,8 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
 | `I`, or click the song name in the top bar | Open **Song Info**: name, author/tracker, format, source path/size, engine, channels, speed/BPM, patterns/orders, instruments/samples, arranger overrides and estimated length, with **Rename Name** and **Edit Author** buttons |
 | `F9` / `F10` / `F11` | Open module / Save module as XM / Export song to WAV |
+| `Ctrl+Shift+W` or top-bar `PAT WAV` | Export only the current pattern to WAV once |
+| `Ctrl+Shift+R` or top-bar `RESCAN` | Close and reopen all MIDI inputs (re-applies Launchkey DAW setup) |
 | `Ctrl+M` | Export as ProTracker MOD |
 | `Ctrl+O` / `Ctrl+S` / `Ctrl+N` | Open / Quick save / New module |
 | `Ctrl+I` | Import a WAV sample into the current instrument |
@@ -153,6 +159,9 @@ connected port names are printed to stderr and shown in the status bar. Pass
   is treated as note-off).
 - Computer-keyboard piano keys and MIDI notes share the monophonic preview; a
   MIDI note-off/release falls back to the most recent held MIDI key, if any.
+- All MIDI input ports are opened at startup; top-bar **`RESCAN`** (or
+  `Ctrl+Shift+R`) closes and reopens them on demand for devices plugged in
+  later, re-applying Launchkey DAW mode. Use `--no-midi` to disable MIDI.
 
 ### Novation Launchkey Mini
 
@@ -317,7 +326,8 @@ applies to subsequently triggered notes and pattern effects.
 | `Insert` | Insert a blank row at the cursor in the current channel (EDIT mode; shifts down) |
 | `Shift+Delete` | Delete the cursor row in the current channel (EDIT mode; shifts up) |
 | Arrow keys | Move row and cell cursor; Left/Right walks every digit |
-| Mouse drag in grid | Select a rectangular block (press, drag across rows/channels, release; `Shift+click` extends) |
+| Mouse drag in grid | Select a rectangular block (press, drag across rows/channels, release; drag above/below edges to auto-scroll; `Shift+click` extends) |
+| Click channel header (`CHxx`) | Select the whole channel track (all rows); Shift+click still toggles mute |
 | `Shift+Up/Down`, `Shift+PgUp/PgDn`, `Shift+Home/End` | Extend block selection by rows |
 | `Shift+Left/Right` | Extend block selection by channel |
 | `Tab` / `Shift+Tab` | Next / previous channel |
@@ -401,13 +411,29 @@ C-0..B-7 or beyond the last channel are skipped, and live note-offs cover the
 same chord channels.
 
 **Playback follow:** while playing, the pattern view automatically follows the
-playing order/pattern and scrolls so the playhead row (red gutter) stays visible
-with a few rows of lead-in. Starting playback re-enables follow. Scrolling the
-pattern with the mouse wheel or clicking an order while playing pauses follow
-so you can browse freely; press `Ctrl+F` to toggle/re-enable it.
+playing order/pattern and scrolls so the playhead row stays visible with a few
+rows of lead-in. The whole grid scrolls continuously pixel-by-pixel using the
+engine's sub-row progress rather than jumping one full row at a time, and the
+soft translucent red playhead band glides smoothly between rows (staying at the
+lead row while the grid scrolls; musical row events remain row-quantized).
+Rows and notes also illuminate softly as they pass through the playhead band:
+row numbers blend smoothly toward yellow and note/instrument/volume/effect
+glyphs warm strongly toward pale golden-cream light by their overlap with the
+band (including the normally-yellow instrument digits), so every column lights
+up clearly and smoothly without flipping abruptly or bouncing on row switches.
+During playback, text on rows outside the playhead band is dimmed 20% (not
+shown as strongly) so the currently active row stands out more clearly; when
+stopped, editing text returns to full brightness. Pausing snaps the view to the exact paused row; pausing/stopping
+restores the yellow row-number highlight (paused playhead row, or the cursor's
+selected row when stopped) so the line is clear when motion stops.
+Starting playback re-enables follow. Scrolling the pattern with the mouse wheel
+or clicking an order while playing pauses follow so you can browse freely;
+press `Ctrl+F` to toggle/re-enable it.
 
 **Block selection:** drag the mouse across the pattern grid (or use
-`Shift+Arrows` / `Shift+click`) to select a rectangular block; selected cells
+`Shift+Arrows` / `Shift+click`) to select a rectangular block; dragging past
+the top or bottom edge auto-scrolls the pattern while extending the block.
+Clicking a channel header selects that channel's whole track. Selected cells
 are highlighted in deep blue and the edit cursor stays visible inside the block. Copy/paste and clearing operate on whole
 cells (all columns: note, instrument, volume, effect/param). Paste anchors the
 block at the cursor cell/channel and clips to pattern bounds.
@@ -492,8 +518,13 @@ plus a pre-filled `starter.xm`. `DIR` defaults to `starter-kit`.
 
 Open with `Ctrl+Shift+D` or the **`Sound Lab`** button in the Instrument/Sample
 headers. The modal generates a plain mono XM sample from parameters, previews
-it directly through the engine, and can Add (append to selected instrument) or
-Replace (overwrite the selected sample index).
+it directly through the engine, and can **Add** (append to the selected
+instrument) or **Replace** (overwrite the selected sample index). The target
+line spells out both actions (e.g. `Add: S03 I01 "Kick" (2/16)   Repl: S02
+"Pulse Lead"`) and the footer buttons are labeled `ADD TO I01 [Enter]` and
+`REPLACE S02 [Shift+Enter]`, so appending is never confused with overwriting.
+Adding a first sample to an empty instrument auto-maps all notes; adding a
+later sample leaves the map intact and reminds you to map notes.
 
 Controls: `Left` list of 15 presets (colored by model) or click; `Up`/`Down`
 (and `PgUp`/`PgDn`) cycle presets, `Home`/`End` jump to first/last, `Tab` /
@@ -557,12 +588,24 @@ Sample operations and Sound Lab Add/Replace join the global undo stack.
   fields — click and type digits (decimal for envelope indices, hex for fadeout
   and vibrato values). `Enter` or `Esc` finishes editing; `Backspace` deletes
   the last digit. `VIB` cycles sine/square/ramp+/ramp−.
-- Click any cell of the **Sample Map** to cycle that note through the
-  instrument's samples. Rows are octaves 0–7, columns are C, C#, D, … B.
+- **Sample Map:** 96 cells = octaves 0–7 (rows) × C, C#, D, … B (columns). Each
+  cell stores the sample slot in hex; yellow cells are mapped to the selected
+  sample. A single click cycles one cell, pressing and dragging **paints** the
+  selected sample across every visited cell (one undo step per drag), and the
+  **`MAP ALL`** button assigns all 96 notes to the selected sample in one undo
+  step. Adding a first sample to an empty instrument auto-maps all notes to
+  sample `00`; adding a later sample keeps existing mappings and shows a hint to
+  map notes via SAMPLE MAP or MAP ALL. (F3 piano/MIDI keys follow the map; F4
+  previews the selected sample directly.)
 - The sample list selects the active sample; `Import WAV`, `New`, `Delete` and
-  `Name` manage samples. Sample fields (volume, finetune, panning, relative
-  note, loop start/length) are editable below, along with loop type and storage
-  bit depth.
+  `Name` manage samples. The workflow row offers **`New Ins`** (select the
+  first empty instrument slot), **`Dup Ins`** (copy the current instrument to a
+  free slot with a ` Copy` name), **`Dup Smp`** (append a copy of the selected
+  sample) and **`To New Ins`** (move the selected sample into a new instrument
+  mapped to all notes). All are undoable; `To New Ins` removes the sample from
+  the source instrument and remaps its sample map. Sample fields (volume,
+  finetune, panning, relative note, loop start/length) are editable below,
+  along with loop type and storage bit depth.
 
 ### Sample editor
 
@@ -590,7 +633,7 @@ Sample operations and Sound Lab Add/Replace join the global undo stack.
 | `Left`/`Right` | Previous/next pattern assigned to the selected order |
 | `Insert` / `Delete` | Add an order / remove the selected order |
 | `Space` | Play song / stop |
-| Mouse buttons | `+Ord`, `-Ord`, `Up`, `Down`, `New`, `Exp MOD`, `Exp WAV`, pattern/rows steppers, speed/BPM/channels/restart steppers, engine toggle, transport |
+| Mouse buttons | `+Ord`, `-Ord`, `Up`, `Down`, `New`, `Exp MOD`, `Exp WAV` (whole song), pattern/rows steppers, speed/BPM/channels/restart steppers, engine toggle, transport; top-bar `PAT WAV` exports the current pattern |
 
 The left list shows every order with its pattern number, pattern length and
 non-empty event count; the playing order is highlighted red. On every screen
@@ -599,7 +642,8 @@ so the persistent sidebar is free for the **INSTRUMENTS** list, **MIXER** and
 **INSPECTOR**. The sidebar mixer combines per-channel 0–200% volume readouts
 and draggable faders, Mute/Solo buttons, VU meters, and a footer **MSTR** strip
 for 0–200% master output. Default 100% master is unity gain; values above 100%
-boost quiet material while the soft limiter protects the output.
+boost quiet material while the lookahead peak limiter protects the output
+without waveshaping peaks below its 0.98 ceiling.
 
 ### Song Arranger / Pattern Matrix (`MATRIX` / `Ctrl+Shift+M`)
 
@@ -727,9 +771,13 @@ bookkeeping, pattern-delay repeats without re-reading notes, note delay/cut
 tick timing, retrigger counting, key-off handling, envelope sustain/loop
 initialization, and linear vs. Amiga period tables with 96-note × 16-finetune
 resolution. The mixer uses 4-point cubic interpolation, constant-power panning
-and a gentle soft limiter. User master gain (0–200%, default 100% = unity) and
-per-channel faders (0–200%, default 100%) multiply on top of XM sample, volume
-column and global-volume levels without modifying pattern data.
+and a transparent stereo-linked lookahead peak limiter: signals below its 0.98
+ceiling stay fully linear, and over-ceiling peaks are turned down smoothly over
+a 2 ms lookahead with an 80 ms release instead of being waveshaped. This keeps
+busy multi-channel tracker mixes clean while still preventing hard clipping.
+User master gain (0–200%, default 100% = unity) and per-channel faders
+(0–200%, default 100%) multiply on top of XM sample, volume column and
+global-volume levels without modifying pattern data.
 
 ## ProTracker MOD support
 
@@ -801,7 +849,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (115 tests)
+cargo test                 # library unit tests + UI integration tests (125 tests)
 cargo build --release
 ```
 
@@ -809,7 +857,7 @@ The suite covers the XM/MOD/WAV parsers, XM round-trips (16-bit, 8-bit,
 ping-pong loops, envelopes, sample maps), MOD round-trips/conversions, pattern
 machinery (loops, delays, breaks, jumps, out-of-range `Bxx`), envelope
 sustain/loop, panning/volume effects, ping-pong playback, pattern
-editing/global undo/redo/mouse block selection/block copy/paste/transpose/interpolation, playback follow, dual
+editing/global undo/redo labeled actions/mouse block selection/edge auto-scroll/channel-header track selection/block copy/paste/transpose/interpolation, sample-map click/paint/MAP ALL, instrument/sample new-duplicate-move workflow, single-pattern WAV export, MIDI rescan request, transparent lookahead limiter response/ceiling, soft full-width pattern play-row tint, continuous smooth follow scroll/row progress, pause/stop row-line snap and static row-number highlight, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
 Jam clip launch/queue/paging/scale lock, sidebar instrument list/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,
@@ -849,8 +897,9 @@ LoomTrak is a from-scratch tracker that fuses FastTracker II-style XM authoring
 and playback with ProTracker-style MOD handling; it is not a cycle-exact
 reconstruction of either 1990s binary:
 
-- The audio path is floating-point with 4-point cubic interpolation and a soft
-  limiter, so it is not sample-for-sample identical to FT2's integer mixer.
+- The audio path is floating-point with 4-point cubic interpolation and a
+  transparent lookahead limiter, so it is not sample-for-sample identical to
+  FT2's integer mixer.
   Effect timing and behavior follow FT2's tick model; tiny differences in
   vibrato/auto-vibrato rounding or interpolation remain possible.
 - The UI is an original 960×540 logical pixel-art layout (16:9, opened at

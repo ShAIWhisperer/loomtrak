@@ -22,6 +22,7 @@ pub enum HelpTarget {
     FileSave,
     FileSaveProject,
     FileExportWav,
+    FileExportPatternWav,
     FileExportMod,
     FileImport,
     FxAssist,
@@ -60,6 +61,7 @@ impl HelpTarget {
         HelpTarget::FileSave,
         HelpTarget::FileSaveProject,
         HelpTarget::FileExportWav,
+        HelpTarget::FileExportPatternWav,
         HelpTarget::FileExportMod,
         HelpTarget::FileImport,
         HelpTarget::FxAssist,
@@ -93,6 +95,7 @@ impl HelpTarget {
                 FileMode::SaveModule => HelpTarget::FileSave,
                 FileMode::SaveProject => HelpTarget::FileSaveProject,
                 FileMode::ExportWav => HelpTarget::FileExportWav,
+                FileMode::ExportPatternWav => HelpTarget::FileExportPatternWav,
                 FileMode::ExportMod => HelpTarget::FileExportMod,
                 FileMode::ImportSample => HelpTarget::FileImport,
             },
@@ -269,11 +272,11 @@ static PATTERN_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.90, 0.66, 0.10, "STATUS BAR", Tone::Status),
 ];
 static PATTERN_ITEMS: &[HelpItem] = &[
-    i("Top bar / transport", "F5 song, F6 pattern, F7 from cursor, F8 stop, P pause; REC arms live record; ? HELP opens this overlay."),
+    i("Top bar / transport", "F5-F8 transport, P pause, REC; RESCAN reopens MIDI, PAT WAV exports this pattern; ? HELP opens overlay."),
     i("Deck", "Current instrument/sample, waveform and deck order list; pattern, speed, BPM, global volume, engine and scope."),
     i("Tabs", "Switch editors: F2 Pattern, F3 Instrument, F4 Sample, F12 Orders, MATRIX arranger, JAM clip launcher."),
-    i("Pattern grid", "Rows x channels: note, instrument, volume, effect columns. Amber border = EDIT, red = REC. Click/drag cells to select; arrows/Tab move."),
-    i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP, CHORD, EDIT, UNDO/REDO; channel bar scrolls up to 32 channels."),
+    i("Pattern grid", "Rows x channels; smooth follow scroll with a soft red playhead band that gently lights rows/notes as they pass. Amber=EDIT, red=REC. Drag to select (edge auto-scroll); click a channel header for its track."),
+    i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP, CHORD, EDIT, UNDO/REDO; header click selects track; bar scrolls channels."),
     i("Sidebar Instruments", "All 128 slots with names/sample counts; click or wheel selects one (author messages live here)."),
     i("Sidebar Mixer", "Per-channel volume number/fader 0-200% (click number resets 100%), VU, M mute, S solo; MSTR sets master."),
     i("Inspector", "Live state, selection, clipboard, follow and tools, plus always-visible UNDO/REDO buttons with counts."),
@@ -315,8 +318,8 @@ static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Instrument header", "Instrument number/name + Rename; VOL/PAN pick which envelope is edited; ON/SUS/LOOP toggle flags."),
     i("Envelope graph", "Click to add a point (max 12), drag to move it, click to select and Delete to remove. S marks sustain."),
     i("Fields & vibrato", "SUS/LPS/LPE/fadeout numeric fields; VIB waveform, sweep, depth, rate. Click a field to type digits."),
-    i("Sample map", "96-note map: each note points to a sample slot; click a cell to cycle which sample that note plays."),
-    i("Sample list & actions", "Up to 16 samples per instrument: select, Import WAV, New, Delete, Name, Sound Lab and Starter Kit."),
+    i("Sample map", "96-note map: click cycles one cell, drag paints the selected sample, MAP ALL assigns every note. Yellow = selected sample."),
+    i("Sample list & actions", "Up to 16 samples: select, Import WAV/New/Delete/Name; New Ins, Dup Ins, Dup Smp, To New Ins; Sound Lab, Starter Kit."),
     i("Sample properties", "Selected sample volume, finetune, panning, relative note, loop mode, start/length and 8/16-bit storage."),
     i("Sample preview", "Live preview: PLAY/Space starts or stops; moving playhead, shaded loop region; piano keys also preview."),
     i("Sidebar", "Instruments, Mixer faders/MSTR and Inspector with Undo/Redo buttons; help sits above."),
@@ -543,6 +546,7 @@ static HELP_KEYS: &[HelpKey] = &[
     k("Ctrl+Shift+S", "Save .loomtrak project"),
     k("Ctrl+M", "Export ProTracker MOD"),
     k("Esc", "Stop / close / back to Pattern"),
+    k("Ctrl+Shift+W/R", "Pattern WAV / rescan MIDI"),
 ];
 
 static TUTORIAL_BLOCKS: &[HelpBlock] = &[
@@ -730,9 +734,9 @@ static LAB_ITEMS: &[HelpItem] = &[
     i("Header", "Model (SYNTH/DRUM/FX), preset number/name and target instrument/sample; `?` or F1 opens help."),
     i("Preset list", "15 presets across Synth, Drum and FX. Click or Up/Down/PgUp/PgDn/Home/End; selecting loads its parameter defaults."),
     i("Waveform preview", "Generated mono sample waveform, frame count and ONE-SHOT/LOOP badge; updates automatically as parameters change."),
-    i("Target + MIDI preview", "Shows target instrument/sample count. MIDI/Launchkey notes audition the generated sound while open; note-off stops."),
+    i("Target + MIDI preview", "Shows Add sample slot/count and Replace target sample; MIDI/Launchkey notes audition while open; note-off stops."),
     i("Parameters", "Tab picks a control; Left/Right or -/+ adjusts (Shift = 5x); limits depend on model; waveform regenerates live."),
-    i("Footer actions", "Space previews raw sample; Enter adds; Shift+Enter replaces selected; R reseeds noise; Esc closes. Inline errors stay here."),
+    i("Footer actions", "Space previews; Enter adds to target instrument; Shift+Enter overwrites selected sample; R reseeds; Esc closes. Errors inline."),
 ];
 static LAB_KEYS: &[HelpKey] = &[
     k("Up / Down", "Previous / next preset"),
@@ -956,6 +960,7 @@ static FILE_OPEN_SUMMARY: &str = "Pick an XM, MOD or .loomtrak file to load. Fol
 static FILE_SAVE_SUMMARY: &str = "Save the song as standard FastTracker II XM 1.04. Enter a filename; saving over an existing file asks for confirmation.";
 static FILE_PROJECT_SUMMARY: &str = "Save a native .loomtrak project containing the XM data plus the non-destructive Song Arranger matrix.";
 static FILE_WAV_SUMMARY: &str = "Choose the destination filename for a 44.1 kHz 16-bit stereo WAV mixdown. Rendering runs on a background thread with progress.";
+static FILE_PATTERN_WAV_SUMMARY: &str = "Export only the currently selected pattern/order slot as a 44.1 kHz stereo WAV once, using the live master, faders, mute and solo; other orders and arranger lanes are ignored.";
 static FILE_MOD_SUMMARY: &str = "Choose the destination filename for a 4-channel ProTracker MOD export. Conversion limits and warnings are reported afterwards.";
 static FILE_IMPORT_SUMMARY: &str = "Pick a WAV file to import into the selected instrument as a new sample. Supports 8/16/24/32-bit PCM and float, mono or stereo.";
 
@@ -1053,6 +1058,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             title: "EXPORT SONG TO WAV",
             tagline: "Render a stereo mixdown",
             summary: FILE_WAV_SUMMARY,
+            blocks: FILE_BLOCKS,
+            items: FILE_ITEMS,
+            keys: FILE_KEYS,
+        },
+        HelpTarget::FileExportPatternWav => HelpTopic {
+            title: "EXPORT PATTERN TO WAV",
+            tagline: "Render one pattern once",
+            summary: FILE_PATTERN_WAV_SUMMARY,
             blocks: FILE_BLOCKS,
             items: FILE_ITEMS,
             keys: FILE_KEYS,

@@ -46,6 +46,7 @@ Download the latest release from
 | Platform | Packages |
 |---|---|
 | Linux x64 | `.deb`, `AppImage`, portable `.tar.gz` |
+| Linux ARM64 / Raspberry Pi | `.deb`, portable `.tar.gz` (`linux-aarch64`; 64-bit Raspberry Pi OS, Pi 4/5 recommended) |
 | Arch Linux x64 | `.pkg.tar.zst` (`sudo pacman -U ...`) |
 | macOS | universal `.dmg` / app `.zip` (Intel + Apple Silicon) |
 | Windows x64 | Inno Setup installer `.exe`, portable `.zip` |
@@ -94,7 +95,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
 | `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
 | `--no-midi` | Do not connect MIDI input ports |
-| `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2); the window is freely resizable with aspect-fit scaling |
+| `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2; default **1 on Linux ARM64**); the window is freely resizable with aspect-fit scaling |
 | `--help`, `-h` | Print CLI help (depending on argument position; see `loomtrak --help`) |
 
 Examples:
@@ -207,8 +208,14 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
   callback enough slack to avoid underrun clicks under CPU load. If no audio
   device is available it runs in silent clock mode.
 - **MIDI input:** all MIDI input ports are opened at startup unless
-  `--no-midi` is passed; Launchkey ports are configured automatically. See
-  [MIDI & Launchkey](MIDI_AND_LAUNCHKEY.md).
+  `--no-midi` is passed; Launchkey ports are configured automatically.
+  Top-bar **`RESCAN`** / `Ctrl+Shift+R` closes and reopens MIDI ports for
+  devices plugged in after launch. See [MIDI & Launchkey](MIDI_AND_LAUNCHKEY.md).
+- **Raspberry Pi / ARM64 Linux:** build and run on 64-bit Raspberry Pi OS (Pi
+  4/5 recommended) with the same prerequisites; use `rustup` for Rust 1.85+.
+  Release builds include `loomtrak_*_arm64.deb` and
+  `LoomTrak-*-linux-aarch64.tar.gz`; the GUI defaults to `--scale 1` (960×540)
+  on ARM64, pass `--scale 2` for FullHD.
 - **File formats:** XM 1.04 load/save, ProTracker MOD load and 4-channel export,
   native `.loomtrak` projects (XM data + arranger matrix), WAV import and
   render. Details and limits are in the [Reference](REFERENCE.md).
@@ -218,7 +225,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 ## Testing
 
 ```bash
-cargo test               # 115 tests: 62 library unit + 53 UI integration
+cargo test               # 125 tests: 65 library unit + 60 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -231,7 +238,10 @@ Arranger lanes and `.loomtrak` projects, pause/resume, Song Info, guided
 tutorial, contextual help topics/maps/dialog `?`/navigation, interactive
 scrollbars, mixer volume/master scaling and fader drag/reset, Launchkey
 mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
-mapping, every screen/dialog render, and embedded application icon decoding.
+mapping, single-pattern WAV export, sample-map paint/MAP ALL, instrument/sample
+workflow actions, MIDI rescan request/state reset, transparent lookahead
+limiter ceiling/waveform preservation, soft full-width pattern play-row tint,
+continuous follow scroll/row progress, every screen/dialog render, and embedded application icon decoding.
 
 Compatibility cross-checks performed during development (libopenmpt/ffmpeg
 decode checks, ProTracker MOD comparisons against libxmp test modules, live X11
@@ -280,7 +290,8 @@ The expected public URL is **<https://franticnick.github.io/loomtrak/>**
 Pushing a version tag (`v*`) runs `.github/workflows/release.yml`, which builds
 and publishes:
 
-- Linux `.deb`, `AppImage` and portable `.tar.gz`
+- Linux x64 `.deb`, `AppImage` and portable `.tar.gz`
+- Linux ARM64 / Raspberry Pi `.deb` and portable `.tar.gz` (built on an ARM64 runner)
 - Arch Linux `.pkg.tar.zst`
 - macOS universal `.dmg` and app `.zip`
 - Windows Inno Setup installer and portable `.zip`

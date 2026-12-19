@@ -3871,6 +3871,10 @@ fn sound_lab_presets_controls_preview_and_apply() {
         assert!(eng.module.modified);
     }
     assert_eq!(app.selected_sample, 0);
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("mapped to all notes"));
 
     // Reopen, pick Kick, reseed and replace the selected sample via Shift+Enter.
     app.execute_action(Action::OpenSoundLab);
@@ -4622,4 +4626,522 @@ fn pattern_mouse_drag_selects_block_for_copy() {
     app.handle_mouse(x_at(1), y_at(2), true, false, None);
     app.handle_mouse(100, 500, false, false, None);
     assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 2, 0, 1));
+}
+
+#[test]
+fn sample_map_paint_map_all_and_auto_mapping() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.execute_action(Action::SampleNew);
+    assert_eq!(app.lock().module.instruments[0].samples.len(), 2);
+    assert_eq!(app.selected_sample, 1);
+    app.undo.clear();
+    app.redo.clear();
+
+    let map_x =
+        |col: i32| loomtrak::ui::layout::INS_MAP_X + col * loomtrak::ui::layout::INS_MAP_CW + 4;
+    let map_y =
+        |row: i32| loomtrak::ui::layout::INS_MAP_Y + row * loomtrak::ui::layout::INS_MAP_CH + 4;
+
+    // Press on note 0, drag to row 2 col 1 (note 25): both get selected sample 1.
+    app.handle_mouse(map_x(0), map_y(0), true, false, None);
+    app.handle_mouse(map_x(1), map_y(2), true, false, None);
+    app.handle_mouse(map_x(1), map_y(2), false, false, None);
+    {
+        let eng = app.lock();
+        let ins = &eng.module.instruments[0];
+        assert_eq!(ins.sample_map[0], 1);
+        assert_eq!(ins.sample_map[25], 1);
+        assert_eq!(ins.sample_map[1], 0, "unvisited cells stay unchanged");
+    }
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Painted sample 01"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: paint sample map"));
+    assert_eq!(app.lock().module.instruments[0].sample_map[0], 0);
+    assert_eq!(app.lock().module.instruments[0].sample_map[25], 0);
+    app.do_redo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Redo: paint sample map"));
+    assert_eq!(app.lock().module.instruments[0].sample_map[25], 1);
+
+    // MAP ALL assigns every note to the selected sample in one undo step.
+    app.execute_action(Action::SampleMapAll);
+    assert!(app.lock().module.instruments[0]
+        .sample_map
+        .iter()
+        .all(|&v| v == 1));
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Mapped all 96 notes to sample 01"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: map all notes"));
+    // Undo restores the painted state from before MAP ALL; an unpainted cell is 0.
+    {
+        let eng = app.lock();
+        let ins = &eng.module.instruments[0];
+        assert_eq!(ins.sample_map[0], 1);
+        assert_eq!(ins.sample_map[25], 1);
+        assert_eq!(ins.sample_map[2], 0);
+    }
+
+    // A simple click still cycles a single cell and is labeled (note 2 is 0 -> 1).
+    app.handle_mouse(map_x(2), map_y(0), true, false, None);
+    app.handle_mouse(map_x(2), map_y(0), false, false, None);
+    assert_eq!(app.lock().module.instruments[0].sample_map[2], 1);
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Mapped note to sample 01"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: sample map"));
+    assert_eq!(app.lock().module.instruments[0].sample_map[2], 0);
+
+    // Adding a first sample auto-maps all notes; adding a second sample keeps
+    // the map intact and tells the user how to assign notes.
+    let mut fresh = make_app(Module::new(4));
+    fresh.screen = Screen::Instrument;
+    fresh.execute_action(Action::NewInstrument);
+    fresh.execute_action(Action::SampleNew);
+    {
+        let eng = fresh.lock();
+        let ins = &eng.module.instruments[0];
+        assert_eq!(ins.samples.len(), 1);
+        assert!(ins.sample_map.iter().all(|&v| v == 0));
+    }
+    assert!(fresh
+        .status_message()
+        .unwrap_or("")
+        .contains("mapped to all notes"));
+    fresh.execute_action(Action::SampleNew);
+    assert!(fresh
+        .status_message()
+        .unwrap_or("")
+        .contains("SAMPLE MAP or MAP ALL"));
+    assert!(fresh.lock().module.instruments[0]
+        .sample_map
+        .iter()
+        .all(|&v| v == 0));
+}
+
+#[test]
+fn instrument_and_sample_workflow_actions_with_undo_labels() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.undo.clear();
+    app.redo.clear();
+
+    let first_free = |app: &App, skip: Option<usize>| -> usize {
+        let eng = app.lock();
+        (0..MAX_INSTRUMENTS)
+            .find(|&i| {
+                Some(i) != skip
+                    && eng.module.instruments[i].samples.is_empty()
+                    && eng.module.instruments[i].name.is_empty()
+            })
+            .expect("free instrument slot")
+    };
+
+    // New Instrument selects the first unused slot.
+    let free = first_free(&app, Some(0));
+    app.execute_action(Action::NewInstrument);
+    assert_eq!(app.selected_instrument as usize - 1, free);
+    assert!(app.status_message().unwrap_or("").contains("ready"));
+
+    // Duplicate Instrument copies samples, map and envelopes with " Copy" name.
+    app.select_instrument(1);
+    let target = first_free(&app, Some(0));
+    app.execute_action(Action::DuplicateInstrument);
+    assert_eq!(app.selected_instrument as usize - 1, target);
+    {
+        let eng = app.lock();
+        assert_eq!(eng.module.instruments[target].name, "Kick Copy");
+        assert_eq!(
+            eng.module.instruments[target].samples.len(),
+            eng.module.instruments[0].samples.len()
+        );
+        assert_eq!(
+            eng.module.instruments[target].sample_map,
+            eng.module.instruments[0].sample_map
+        );
+    }
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Duplicated instrument"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: duplicate instrument"));
+    assert!(app.lock().module.instruments[target].samples.is_empty());
+    app.do_redo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Redo: duplicate instrument"));
+    assert_eq!(app.lock().module.instruments[target].name, "Kick Copy");
+
+    // Duplicate Sample appends a copy and keeps it selected.
+    app.select_instrument(1);
+    app.execute_action(Action::SampleNew);
+    assert_eq!(app.lock().module.instruments[0].samples.len(), 2);
+    app.undo.clear();
+    app.redo.clear();
+    app.execute_action(Action::SampleDuplicate);
+    assert_eq!(app.lock().module.instruments[0].samples.len(), 3);
+    assert_eq!(app.selected_sample, 2);
+    assert_eq!(
+        app.lock().module.instruments[0].samples[2].name,
+        "New Sample Copy"
+    );
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Duplicated sample"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: duplicate sample"));
+    assert_eq!(app.lock().module.instruments[0].samples.len(), 2);
+
+    // Move the second sample to a new instrument, mapped to all notes.
+    app.selected_sample = 1;
+    let move_target = first_free(&app, Some(0));
+    app.execute_action(Action::MoveSampleNewInstrument);
+    assert_eq!(app.selected_instrument as usize - 1, move_target);
+    assert_eq!(app.selected_sample, 0);
+    {
+        let eng = app.lock();
+        assert_eq!(eng.module.instruments[0].samples.len(), 1);
+        assert_eq!(eng.module.instruments[move_target].samples.len(), 1);
+        assert_eq!(eng.module.instruments[move_target].name, "New Sample");
+        assert!(eng.module.instruments[move_target]
+            .sample_map
+            .iter()
+            .all(|&v| v == 0));
+    }
+    assert!(app.status_message().unwrap_or("").contains("Moved sample"));
+    app.do_undo();
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Undo: move sample to instrument"));
+    {
+        let eng = app.lock();
+        assert_eq!(eng.module.instruments[0].samples.len(), 2);
+        assert!(eng.module.instruments[move_target].samples.is_empty());
+    }
+}
+
+#[test]
+fn pattern_channel_header_selects_track_and_drag_autoscrolls() {
+    let mut m = Module::new(16);
+    m.patterns[0].resize_rows(96, 16);
+    let mut app = make_app(m);
+    app.screen = Screen::Pattern;
+
+    // Clicking CH02 header selects all rows of channel 2.
+    let hx = PAT_GUTTER + 2 * loomtrak::ui::layout::PAT_CELL_W + 20;
+    let hy = loomtrak::ui::layout::PAT_HEADER_Y + 5;
+    app.handle_mouse(hx, hy, true, false, None);
+    app.handle_mouse(hx, hy, false, false, None);
+    assert_eq!(app.cursor_channel, 2);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 95, 2, 2));
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Selected track CH03"));
+
+    // Shift+click header still toggles mute instead of selecting the track.
+    app.pattern_sel = None;
+    app.handle_mouse(hx, hy, true, true, None);
+    app.handle_mouse(hx, hy, false, true, None);
+    assert!(app.lock().mute[2]);
+    assert!(app.pattern_sel.is_none());
+
+    // Dragging just below the grid auto-scrolls down and extends the block.
+    app.scroll_row = 0;
+    app.cursor_row = 0;
+    app.cursor_channel = 0;
+    app.pattern_sel = None;
+    let x = PAT_GUTTER + 10;
+    let y0 = PAT_ROWS_Y + 4;
+    let below = PAT_ROWS_Y + loomtrak::ui::layout::PAT_ROW_H * PAT_VISIBLE_ROWS as i32 + 12;
+    app.handle_mouse(x, y0, true, false, None);
+    for _ in 0..4 {
+        app.handle_mouse(x, below, true, false, None);
+    }
+    assert_eq!(app.scroll_row, 4);
+    let expected_last = 4 + PAT_VISIBLE_ROWS - 1;
+    assert_eq!(app.cursor_row, expected_last);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, expected_last, 0, 0));
+
+    // Dragging above the grid scrolls back up.
+    let above = PAT_ROWS_Y - 4;
+    app.handle_mouse(x, above, true, false, None);
+    app.handle_mouse(x, above, true, false, None);
+    assert_eq!(app.scroll_row, 2);
+    app.handle_mouse(x, above, false, false, None);
+    assert!(app.pattern_sel.is_some());
+}
+
+#[test]
+fn rescan_midi_and_pattern_wav_export_actions() {
+    let mut app = make_app(build_demo_song());
+
+    // Top bar exposes both global actions.
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert!(spots
+        .iter()
+        .any(|h| h.action == Action::RescanMidi && h.y < 16));
+    assert!(spots
+        .iter()
+        .any(|h| h.action == Action::ExportPatternWav && h.y < 16));
+
+    // Action + shortcut set the rescan request and status.
+    app.execute_action(Action::RescanMidi);
+    assert!(app.midi_rescan_requested);
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Rescanning MIDI"));
+    app.launchkey_connected = true;
+    app.launchkey_led_cache = [1; 16];
+    app.midi_keys_down.push(60);
+    app.reset_midi_after_rescan();
+    assert!(!app.launchkey_connected);
+    assert_eq!(app.launchkey_led_cache, [0xFF; 16]);
+    assert!(app.midi_keys_down.is_empty());
+    app.midi_rescan_requested = false;
+    app.handle_keys(&[Key::R], true, true);
+    assert!(app.midi_rescan_requested);
+
+    // Current-pattern export opens the WAV file dialog with a _Pxx.wav name.
+    let pat = {
+        let eng = app.lock();
+        app.current_pattern_index(&eng.module)
+    };
+    app.execute_action(Action::ExportPatternWav);
+    match &app.dialog {
+        Some(Dialog::File(st)) => {
+            assert_eq!(st.mode, FileMode::ExportPatternWav);
+            assert!(
+                st.filename.ends_with(&format!("_P{pat:02X}.wav")),
+                "unexpected name {}",
+                st.filename
+            );
+        }
+        other => panic!("expected pattern export file dialog, got {other:?}"),
+    }
+    app.handle_keys(&[Key::Escape], false, false);
+    assert!(app.dialog.is_none());
+
+    // Ctrl+Shift+W opens the same dialog from any screen.
+    app.handle_keys(&[Key::W], true, true);
+    assert!(matches!(
+        &app.dialog,
+        Some(Dialog::File(st)) if st.mode == FileMode::ExportPatternWav
+    ));
+    app.handle_keys(&[Key::Escape], false, false);
+}
+
+#[test]
+fn pattern_play_row_has_soft_full_width_tint() {
+    use loomtrak::ui::fb::PLAY_ROW_BG;
+    use loomtrak::ui::layout::{PAT_CELL_W, PAT_ROW_H};
+    let mut app = make_app(Module::new(1));
+    app.screen = Screen::Pattern;
+    app.cursor_row = 4;
+    app.execute_action(Action::PlaySong);
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let row_y = PAT_ROWS_Y + app.lock().row as i32 * PAT_ROW_H;
+    // Sample the gaps between cells across the grid (slots 0..5 stay clear of
+    // the right-edge row scrollbar).
+    let xs: Vec<i32> = (0..6)
+        .map(|slot| PAT_GUTTER + slot * PAT_CELL_W + 84)
+        .collect();
+    for &x in &xs {
+        let px = frame.px[((row_y + 5) as usize) * SCREEN_W + x as usize];
+        assert_eq!(px, PLAY_ROW_BG, "play-row tint missing at x={x}");
+    }
+    // The tint stays under the cursor when the cursor sits on the playing row.
+    let playing_row = app.lock().row;
+    app.cursor_row = playing_row;
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    for &x in &xs {
+        let px = frame.px[((row_y + 5) as usize) * SCREEN_W + x as usize];
+        assert_eq!(
+            px, PLAY_ROW_BG,
+            "play-row tint hidden by cursor row at x={x}"
+        );
+    }
+}
+
+#[test]
+fn smooth_playback_follow_scrolls_grid_between_rows() {
+    use loomtrak::ui::fb::PLAY_ROW_BG;
+    use loomtrak::ui::layout::{MAIN_W, PAT_CELL_W, PAT_ROW_H};
+    let mut m = Module::new(2);
+    m.channels = 2;
+    m.speed = 1;
+    m.bpm = 250;
+    m.patterns[0].resize_rows(64, 2);
+    m.patterns[0].set(
+        7,
+        0,
+        2,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    // An unplayed row to verify inactive note text is dimmed 20%.
+    m.patterns[0].set(
+        10,
+        0,
+        2,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m.orders = vec![0];
+    let engine = Arc::new(Mutex::new(Engine::new(m, 50000)));
+    let mut app = App::new(engine, false, "test".into(), None);
+    app.screen = Screen::Pattern;
+    app.execute_action(Action::PlaySong);
+    // Advance one frame at a time to row 7, then half a row (~250 frames).
+    while app.lock().row < 7 {
+        let mut b = [0.0f32; 2];
+        app.lock().render(&mut b);
+    }
+    let mut b = vec![0.0f32; 2 * 250];
+    app.lock().render(&mut b);
+    app.update_playback_follow();
+    assert_eq!(app.lock().row, 7);
+    let progress = app.lock().row_progress();
+    assert!((0.4..0.7).contains(&progress), "progress={progress}");
+    assert_eq!(app.scroll_row, 1);
+    assert_eq!(app.pattern_scroll_offset_px, 5);
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    // The playhead tint stays at the lead slot across the whole row while the
+    // grid is shifted by 5 px, so a cell gap shows the tint mid-band.
+    let band_mid = PAT_ROWS_Y + 6 * PAT_ROW_H + 5;
+    let x = PAT_GUTTER + PAT_CELL_W + 84;
+    assert_eq!(
+        frame.px[band_mid as usize * SCREEN_W + x as usize],
+        PLAY_ROW_BG
+    );
+    // Smooth illumination: at half overlap the row number blends from dark
+    // gray toward yellow, the white note and yellow instrument digits light
+    // up, while an unplayed row's note/instrument text is dimmed 20%.
+    assert!(frame.px.iter().any(|&p| p == 0xCDCD55));
+    assert!(frame.px.iter().any(|&p| p == 0xF8EFCB));
+    assert!(frame.px.iter().any(|&p| p == 0xF8EF92));
+    assert!(frame.px.iter().any(|&p| p == 0xCCCCCC));
+    assert!(frame.px.iter().any(|&p| p == 0xCCCC44));
+    assert!(0 < MAIN_W);
+    // Advancing another 100 frames increases the smooth pixel offset smoothly.
+    let mut b = vec![0.0f32; 2 * 100];
+    app.lock().render(&mut b);
+    app.update_playback_follow();
+    assert!(app.pattern_scroll_offset_px > 5);
+}
+
+#[test]
+fn pause_and_stop_snap_follow_to_row_line_and_highlight_selected_row_number() {
+    use loomtrak::ui::fb::{PLAY_ROW_BG, YELLOW};
+    use loomtrak::ui::layout::{PAT_CELL_W, PAT_ROW_H};
+    let mut m = Module::new(2);
+    m.channels = 2;
+    m.speed = 1;
+    m.bpm = 250;
+    m.patterns[0].resize_rows(64, 2);
+    m.orders = vec![0];
+    let engine = Arc::new(Mutex::new(Engine::new(m, 50000)));
+    let mut app = App::new(engine, false, "test".into(), None);
+    app.screen = Screen::Pattern;
+    app.execute_action(Action::PlaySong);
+    while app.lock().row < 7 {
+        let mut b = [0.0f32; 2];
+        app.lock().render(&mut b);
+    }
+    let mut b = vec![0.0f32; 2 * 250];
+    app.lock().render(&mut b);
+    app.update_playback_follow();
+    assert!(app.pattern_scroll_offset_px > 0);
+
+    // Pause: snap to row 7's grid line, keep the playhead band on that row,
+    // and highlight its row number in the first column.
+    app.execute_action(Action::PauseResume);
+    app.update_playback_follow();
+    assert!(app.lock().paused);
+    assert_eq!(app.pattern_scroll_offset_px, 0);
+    assert_eq!(app.scroll_row, 1);
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let row7_y = PAT_ROWS_Y + (7 - app.scroll_row as i32) * PAT_ROW_H;
+    let gap_x = PAT_GUTTER + PAT_CELL_W + 84;
+    assert_eq!(
+        frame.px[((row7_y + 5) as usize) * SCREEN_W + gap_x as usize],
+        PLAY_ROW_BG
+    );
+    // Row 6 just above should not be tinted while paused.
+    let row6_y = row7_y - PAT_ROW_H;
+    assert_ne!(
+        frame.px[((row6_y + 5) as usize) * SCREEN_W + gap_x as usize],
+        PLAY_ROW_BG
+    );
+    assert!((0..24).any(|x| {
+        (row7_y..row7_y + PAT_ROW_H).any(|y| frame.px[y as usize * SCREEN_W + x as usize] == YELLOW)
+    }));
+
+    // Stop: grid stays aligned on rows; the cursor's row number is highlighted
+    // in the first column so the selected editing line stays clear.
+    app.execute_action(Action::Stop);
+    app.update_playback_follow();
+    app.cursor_row = 5;
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert_eq!(app.pattern_scroll_offset_px, 0);
+    let row5_y = PAT_ROWS_Y + (5 - app.scroll_row as i32) * PAT_ROW_H;
+    assert!((0..24).any(|x| {
+        (row5_y..row5_y + PAT_ROW_H).any(|y| frame.px[y as usize * SCREEN_W + x as usize] == YELLOW)
+    }));
 }

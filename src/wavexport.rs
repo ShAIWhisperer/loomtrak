@@ -114,6 +114,33 @@ pub fn spawn_wav_export_mix(
     max_seconds: f64,
     mix: MixSnapshot,
 ) -> WavExportHandle {
+    spawn_wav_export_configured(module, path, sample_rate, max_seconds, mix)
+}
+
+/// Export a single pattern once as WAV, ignoring the rest of the order list
+/// and any arranger lane overrides on other slots.
+pub fn spawn_wav_export_pattern_mix(
+    mut module: Module,
+    path: PathBuf,
+    sample_rate: u32,
+    max_seconds: f64,
+    mix: MixSnapshot,
+    pattern_idx: usize,
+) -> WavExportHandle {
+    let pattern_idx = pattern_idx.min(module.patterns.len().saturating_sub(1));
+    module.orders = vec![pattern_idx as u16];
+    module.restart_pos = 0;
+    module.arranger = None;
+    spawn_wav_export_configured(module, path, sample_rate, max_seconds, mix)
+}
+
+fn spawn_wav_export_configured(
+    module: Module,
+    path: PathBuf,
+    sample_rate: u32,
+    max_seconds: f64,
+    mix: MixSnapshot,
+) -> WavExportHandle {
     let est_seconds = module.rough_duration_secs().max(0.05);
     let progress = Arc::new(Mutex::new(WavExportProgress {
         path: path.clone(),
@@ -417,6 +444,70 @@ mod tests {
         assert!(
             silent.iter().all(|v| v.abs() < 1e-4),
             "0% master should render silence"
+        );
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn pattern_export_renders_only_the_selected_pattern() {
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0, 1];
+        m.patterns = vec![Pattern::new(1, 1), Pattern::new(1, 1)];
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: vec![0.25; 400],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 400,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let dir =
+            std::env::temp_dir().join(format!("loomtrak_export_pattern_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let export = |name: &str, pat: usize| -> Vec<f32> {
+            let path = dir.join(name);
+            let mut job = spawn_wav_export_pattern_mix(
+                m.clone(),
+                path.clone(),
+                44100,
+                5.0,
+                MixSnapshot::default(),
+                pat,
+            );
+            match wait(&mut job) {
+                WavExportOutcome::Completed(_) => {}
+                other => panic!("pattern export failed: {other:?}"),
+            }
+            let wav = crate::wav::load_wav_file(&path).unwrap();
+            let _ = fs::remove_file(&path);
+            wav.samples
+        };
+        let p0 = export("p0.wav", 0);
+        let peak0 = p0.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(peak0 > 0.01, "pattern 0 should contain audio: {peak0}");
+        let p1 = export("p1.wav", 1);
+        let peak1 = p1.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(
+            peak1 < 1e-4,
+            "empty pattern 1 should export silence: {peak1}"
         );
         let _ = fs::remove_dir(&dir);
     }

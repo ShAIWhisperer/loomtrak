@@ -187,6 +187,24 @@ impl NumField {
             _ => 2,
         }
     }
+    pub fn label(self) -> &'static str {
+        match self {
+            NumField::VolSustain => "sustain point",
+            NumField::VolLoopStart | NumField::PanLoopStart => "loop start",
+            NumField::VolLoopEnd | NumField::PanLoopEnd => "loop end",
+            NumField::PanSustain => "sustain point",
+            NumField::Fadeout => "fadeout",
+            NumField::VibType | NumField::VibSweep | NumField::VibDepth | NumField::VibRate => {
+                "vibrato"
+            }
+            NumField::SmpVolume => "sample volume",
+            NumField::SmpFinetune => "sample finetune",
+            NumField::SmpPanning => "sample panning",
+            NumField::SmpRelNote => "sample relative note",
+            NumField::SmpLoopStart => "sample loop start",
+            NumField::SmpLoopLength => "sample loop length",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -273,6 +291,11 @@ pub enum Action {
     SampleImport,
     SampleNew,
     SampleDelete,
+    SampleDuplicate,
+    SampleMapAll,
+    NewInstrument,
+    DuplicateInstrument,
+    MoveSampleNewInstrument,
     SampleLoopCycle,
     SampleBitsCycle,
     SampleNormalize,
@@ -288,6 +311,8 @@ pub enum Action {
     SampleClearSel,
     ExportMod,
     ExportWav,
+    ExportPatternWav,
+    RescanMidi,
     JamClip(usize),
     JamLaunch(usize),
     JamPlaySelected,
@@ -355,6 +380,7 @@ pub enum FileMode {
     SaveModule,
     SaveProject,
     ExportWav,
+    ExportPatternWav,
     ExportMod,
     ImportSample,
 }
@@ -519,19 +545,25 @@ impl ModuleSnapshot {
 /// One undo/redo history entry. Pattern edits keep a cheap per-pattern
 /// snapshot; every other module edit stores a full module snapshot so undo
 /// works uniformly across all editors.
-pub enum UndoEntry {
+pub enum UndoKind {
     Pattern(PatternSnapshot),
     Module(ModuleSnapshot),
 }
 
+/// One history entry with a short user-facing label ("Undo: reverse sample").
+pub struct UndoEntry {
+    pub label: &'static str,
+    pub kind: UndoKind,
+}
+
 impl UndoEntry {
     fn memory_cost(&self) -> usize {
-        match self {
-            UndoEntry::Pattern(snap) => {
+        match &self.kind {
+            UndoKind::Pattern(snap) => {
                 std::mem::size_of::<PatternSnapshot>()
                     + snap.pattern.cells.len() * std::mem::size_of::<Cell>()
             }
-            UndoEntry::Module(snap) => snap.bytes,
+            UndoKind::Module(snap) => snap.bytes,
         }
     }
 }
@@ -685,6 +717,8 @@ pub struct App {
     /// 0=note, 1..2=instrument, 3..5=volume, 6..8=effect command/param hi/lo.
     pub cursor_pos: usize,
     pub scroll_row: usize,
+    /// Sub-row pixel offset (0..PAT_ROW_H-1) for smooth follow scrolling.
+    pub pattern_scroll_offset_px: i32,
     pub scroll_channel: usize,
     pub edit_mode: bool,
     /// Rows to advance after step-entering a note or note-off (0 = stay).
@@ -764,6 +798,15 @@ pub struct App {
     /// Active left-button drag selecting a rectangular pattern block.
     pub pattern_drag_active: bool,
     pub pattern_drag_moved: bool,
+    /// SAMPLE MAP mouse gesture (click cycles one cell; drag paints selected sample).
+    pub map_drag_active: bool,
+    pub map_drag_start: usize,
+    pub map_drag_last: usize,
+    pub map_drag_moved: bool,
+    pub map_drag_changed: bool,
+    pub map_drag_before: Option<Module>,
+    /// Set by Action::RescanMidi; the UI loop owns the MIDI handles.
+    pub midi_rescan_requested: bool,
     pub preview_active: bool,
     pub sample_preview_active: bool,
     pub preview_note: Option<u8>,
@@ -823,6 +866,7 @@ impl App {
             cursor_channel: 0,
             cursor_pos: 0,
             scroll_row: 0,
+            pattern_scroll_offset_px: 0,
             scroll_channel: 0,
             edit_mode: false,
             edit_step: 1,
@@ -871,6 +915,13 @@ impl App {
             mouse_prev_down: false,
             pattern_drag_active: false,
             pattern_drag_moved: false,
+            map_drag_active: false,
+            map_drag_start: 0,
+            map_drag_last: 0,
+            map_drag_moved: false,
+            map_drag_changed: false,
+            map_drag_before: None,
+            midi_rescan_requested: false,
             preview_active: false,
             sample_preview_active: false,
             preview_note: None,
@@ -1099,7 +1150,7 @@ impl App {
             self.set_status("Selection is already empty");
             return false;
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "clear selection");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for r in r0..=r1 {
                 for c in c0..=c1 {
@@ -1174,7 +1225,7 @@ impl App {
             scope,
         });
         if cut && non_empty > 0 {
-            self.push_undo(pat_idx, &pat);
+            self.push_undo_labeled(pat_idx, &pat, "cut block");
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 for r in r0..=r1 {
                     for c in c0..=c1 {
@@ -1223,7 +1274,7 @@ impl App {
             scope,
         });
         if cut && non_empty > 0 {
-            self.push_undo(pat_idx, &pat);
+            self.push_undo_labeled(pat_idx, &pat, "cut track");
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 for r in 0..rows {
                     if let Some(cell) = p.get_mut(r, ch, channels) {
@@ -1263,7 +1314,7 @@ impl App {
         let channels = eng.module.channels.max(1);
         let top = self.cursor_row.min(pat.rows.saturating_sub(1));
         let left = self.cursor_channel.min(channels - 1);
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "paste block");
         let mut pasted = 0usize;
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for r in 0..clip.rows {
@@ -1319,7 +1370,7 @@ impl App {
         };
         let channels = eng.module.channels.max(1);
         let left = self.cursor_channel.min(channels - 1);
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "paste track");
         let mut pasted = 0usize;
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for r in 0..clip.rows {
@@ -1425,7 +1476,7 @@ impl App {
             }
         }
         if !updates.is_empty() {
-            self.push_undo(pat_idx, &pat);
+            self.push_undo_labeled(pat_idx, &pat, "transpose");
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 for (r, c, note) in &updates {
                     if let Some(cell) = p.get_mut(*r, *c, channels) {
@@ -1536,7 +1587,7 @@ impl App {
                 "Nothing to interpolate (need matching set-volumes or effect endpoints)".into(),
             );
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "interpolate");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for (r, ch, volume) in &vol_updates {
                 if let Some(cell) = p.get_mut(*r, *ch, channels) {
@@ -1679,8 +1730,13 @@ impl App {
                         }
                     } else if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                         added_idx = ins.add_sample(sample);
-                        if added_idx.is_some() && ins.name.is_empty() {
-                            ins.name = preset_name.chars().take(22).collect();
+                        if let Some(idx) = added_idx {
+                            if idx == 0 {
+                                ins.sample_map = [0; 96];
+                            }
+                            if ins.name.is_empty() {
+                                ins.name = preset_name.chars().take(22).collect();
+                            }
                         }
                     }
                     if added_idx.is_some() || replace {
@@ -1699,18 +1755,35 @@ impl App {
             return;
         }
         if let Some(before) = before {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(
+                before,
+                if replace {
+                    "Sound Lab replace"
+                } else {
+                    "Sound Lab add"
+                },
+            );
         }
         self.dialog = None;
         if let Some(idx) = added_idx {
             self.selected_sample = idx;
         }
         self.wave_sel = None;
-        self.set_status(format!(
-            "{} sample '{}'",
-            if replace { "Replaced" } else { "Added" },
-            preset_name
-        ));
+        if let Some(idx) = added_idx {
+            if idx > 0 {
+                self.set_status(format!(
+                    "Added '{}' as sample {:02X} - use SAMPLE MAP or MAP ALL to assign notes",
+                    preset_name, idx
+                ));
+            } else {
+                self.set_status(format!(
+                    "Added sample '{}' (mapped to all notes)",
+                    preset_name
+                ));
+            }
+        } else {
+            self.set_status(format!("Replaced sample '{}'", preset_name));
+        }
     }
 
     // ---- Pattern Tools (selection batch operations) ------------------------
@@ -1837,7 +1910,7 @@ impl App {
                         updates.push((dest, c, pat.get(src_row, c, channels)));
                     }
                 }
-                self.push_undo(pat_idx, &pat);
+                self.push_undo_labeled(pat_idx, &pat, "pattern tool");
                 if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                     for (r, c, cell) in &updates {
                         p.set(*r, *c, channels, *cell);
@@ -1869,7 +1942,7 @@ impl App {
                         updates.push((b, c, ca));
                     }
                 }
-                self.push_undo(pat_idx, &pat);
+                self.push_undo_labeled(pat_idx, &pat, "pattern tool");
                 if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                     for (r, c, cell) in &updates {
                         p.set(*r, *c, channels, *cell);
@@ -1913,7 +1986,7 @@ impl App {
                         updates.push((r, c, cell));
                     }
                 }
-                self.push_undo(pat_idx, &pat);
+                self.push_undo_labeled(pat_idx, &pat, "pattern tool");
                 if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                     for (r, c, cell) in &updates {
                         p.set(*r, *c, channels, *cell);
@@ -1966,7 +2039,7 @@ impl App {
                         "No cells echoed (selection empty or offset past pattern end)".into(),
                     );
                 }
-                self.push_undo(pat_idx, &pat);
+                self.push_undo_labeled(pat_idx, &pat, "pattern tool");
                 if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                     for (r, c, cell) in &updates {
                         p.set(*r, *c, channels, *cell);
@@ -2054,7 +2127,7 @@ impl App {
                 return Some((row, ch));
             }
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "FX Assist");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             if let Some(cell) = p.get_mut(row, ch, channels) {
                 cell.effect = effect;
@@ -2219,6 +2292,7 @@ impl App {
     /// currently playing position. Called once per UI frame while playing.
     pub fn update_playback_follow(&mut self) {
         if !self.follow_playback || self.dialog.is_some() {
+            self.pattern_scroll_offset_px = 0;
             return;
         }
         if self.screen == Screen::Jam {
@@ -2238,6 +2312,7 @@ impl App {
             return;
         }
         if self.screen != Screen::Pattern {
+            self.pattern_scroll_offset_px = 0;
             return;
         }
         let info = {
@@ -2248,17 +2323,23 @@ impl App {
             } else {
                 let pat_idx = eng.pattern_index;
                 let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
+                // While paused, snap the visual follow position to the exact
+                // paused row instead of freezing between two rows.
+                let progress = if eng.paused { 0.0 } else { eng.row_progress() };
                 Some((
                     eng.mode,
                     eng.song_pos,
                     pat_idx,
                     eng.row,
+                    progress,
                     rows,
                     eng.module.orders.clone(),
                 ))
             }
         };
-        let Some((mode, song_pos, played_pat, played_row, played_rows, orders)) = info else {
+        let Some((mode, song_pos, played_pat, played_row, progress, played_rows, orders)) = info
+        else {
+            self.pattern_scroll_offset_px = 0;
             return;
         };
         if orders.is_empty() {
@@ -2287,20 +2368,49 @@ impl App {
         if target_order != self.selected_order {
             self.select_order(target_order);
         }
-        // Keep the playhead visible with a few rows of lead-in, scrolling one
-        // row at a time once it reaches the lead margin.
+        // Keep the playhead visible with a few rows of lead-in. The viewport
+        // position includes the engine's sub-row progress so the whole grid
+        // scrolls continuously instead of jumping a full row at a time.
         let rows = played_rows.max(1);
         if rows <= PAT_VISIBLE_ROWS {
             self.scroll_row = 0;
+            self.pattern_scroll_offset_px = 0;
         } else {
-            let lead = 6usize;
-            let target = played_row.min(rows - 1).saturating_sub(lead);
-            self.scroll_row = target.min(rows - PAT_VISIBLE_ROWS);
+            let lead = 6.0f32;
+            let max_scroll = (rows - PAT_VISIBLE_ROWS) as f32;
+            let play_pos = played_row as f32 + progress;
+            let scroll_f = (play_pos - lead).clamp(0.0, max_scroll);
+            let mut row = scroll_f.floor() as usize;
+            let mut offset =
+                ((scroll_f - row as f32) * crate::ui::layout::PAT_ROW_H as f32).round() as i32;
+            if offset >= crate::ui::layout::PAT_ROW_H {
+                row += 1;
+                offset = 0;
+            }
+            if row >= rows {
+                row = rows - 1;
+                offset = 0;
+            }
+            self.scroll_row = row;
+            self.pattern_scroll_offset_px = offset.clamp(0, crate::ui::layout::PAT_ROW_H - 1);
+        }
+    }
+
+    /// Active sub-row pixel offset for the pattern grid (zero when follow is
+    /// off or the pattern screen is not showing).
+    pub fn pattern_scroll_offset(&self) -> i32 {
+        if self.follow_playback && self.screen == Screen::Pattern {
+            self.pattern_scroll_offset_px
+        } else {
+            0
         }
     }
 
     pub fn toggle_follow_playback(&mut self) {
         self.follow_playback = !self.follow_playback;
+        if !self.follow_playback {
+            self.pattern_scroll_offset_px = 0;
+        }
         let msg = if self.follow_playback {
             "Playback follow ON"
         } else {
@@ -2544,8 +2654,8 @@ impl App {
     /// Approximate memory budget for stored module snapshots (64 MiB).
     pub const UNDO_MAX_BYTES: usize = 64 * 1024 * 1024;
 
-    fn push_undo_entry(&mut self, entry: UndoEntry) {
-        self.undo.push(entry);
+    fn push_undo_entry(&mut self, label: &'static str, kind: UndoKind) {
+        self.undo.push(UndoEntry { label, kind });
         self.redo.clear();
         self.trim_undo_history();
     }
@@ -2562,21 +2672,37 @@ impl App {
     }
 
     pub fn push_undo(&mut self, pattern_idx: usize, pattern: &Pattern) {
-        self.push_undo_entry(UndoEntry::Pattern(PatternSnapshot {
-            pattern_idx,
-            pattern: pattern.clone(),
-        }));
+        self.push_undo_labeled(pattern_idx, pattern, "pattern edit");
+    }
+
+    pub fn push_undo_labeled(
+        &mut self,
+        pattern_idx: usize,
+        pattern: &Pattern,
+        label: &'static str,
+    ) {
+        self.push_undo_entry(
+            label,
+            UndoKind::Pattern(PatternSnapshot {
+                pattern_idx,
+                pattern: pattern.clone(),
+            }),
+        );
     }
 
     /// Record a previously captured module snapshot as one undo step.
     pub fn record_module_undo(&mut self, module: Module) {
-        self.push_undo_entry(UndoEntry::Module(ModuleSnapshot::new(module)));
+        self.record_module_undo_labeled(module, "edit");
+    }
+
+    pub fn record_module_undo_labeled(&mut self, module: Module, label: &'static str) {
+        self.push_undo_entry(label, UndoKind::Module(ModuleSnapshot::new(module)));
     }
 
     /// Capture the current module as a module-level undo step.
-    pub fn push_module_undo(&mut self) {
+    pub fn push_module_undo(&mut self, label: &'static str) {
         let module = { self.lock().module.clone() };
-        self.record_module_undo(module);
+        self.record_module_undo_labeled(module, label);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -2587,7 +2713,7 @@ impl App {
         !self.redo.is_empty()
     }
 
-    fn restore_module_snapshot(&mut self, snap: ModuleSnapshot) -> UndoEntry {
+    fn restore_module_snapshot(&mut self, snap: ModuleSnapshot) -> UndoKind {
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         // Keep the current file path (saving is not an undoable edit), and mark
@@ -2605,31 +2731,37 @@ impl App {
             eng.stop();
         }
         drop(eng);
-        UndoEntry::Module(current)
+        UndoKind::Module(current)
     }
 
     pub fn do_undo(&mut self) {
-        let Some(entry) = self.undo.pop() else {
+        let Some(UndoEntry { label, kind }) = self.undo.pop() else {
             self.set_status("Nothing to undo");
             return;
         };
-        match entry {
-            UndoEntry::Pattern(snap) => {
+        match kind {
+            UndoKind::Pattern(snap) => {
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
-                    self.redo.push(UndoEntry::Pattern(PatternSnapshot {
-                        pattern_idx: snap.pattern_idx,
-                        pattern: current,
-                    }));
+                    self.redo.push(UndoEntry {
+                        label,
+                        kind: UndoKind::Pattern(PatternSnapshot {
+                            pattern_idx: snap.pattern_idx,
+                            pattern: current,
+                        }),
+                    });
                     eng.module.patterns[snap.pattern_idx] = snap.pattern;
                     eng.module.modified = true;
                 }
                 drop(eng);
             }
-            UndoEntry::Module(snap) => {
-                let redo = self.restore_module_snapshot(snap);
-                self.redo.push(redo);
+            UndoKind::Module(snap) => {
+                let redo_kind = self.restore_module_snapshot(snap);
+                self.redo.push(UndoEntry {
+                    label,
+                    kind: redo_kind,
+                });
                 self.env_point_sel = None;
                 self.wave_sel = None;
                 self.num_edit = None;
@@ -2638,33 +2770,39 @@ impl App {
                 self.drag = DragState::None;
             }
         }
-        self.set_status("Undo");
+        self.set_status(format!("Undo: {label}"));
         self.clamp_all();
     }
 
     pub fn do_redo(&mut self) {
-        let Some(entry) = self.redo.pop() else {
+        let Some(UndoEntry { label, kind }) = self.redo.pop() else {
             self.set_status("Nothing to redo");
             return;
         };
-        match entry {
-            UndoEntry::Pattern(snap) => {
+        match kind {
+            UndoKind::Pattern(snap) => {
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                 if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
-                    self.undo.push(UndoEntry::Pattern(PatternSnapshot {
-                        pattern_idx: snap.pattern_idx,
-                        pattern: current,
-                    }));
+                    self.undo.push(UndoEntry {
+                        label,
+                        kind: UndoKind::Pattern(PatternSnapshot {
+                            pattern_idx: snap.pattern_idx,
+                            pattern: current,
+                        }),
+                    });
                     self.trim_undo_history();
                     eng.module.patterns[snap.pattern_idx] = snap.pattern;
                     eng.module.modified = true;
                 }
                 drop(eng);
             }
-            UndoEntry::Module(snap) => {
-                let undo = self.restore_module_snapshot(snap);
-                self.undo.push(undo);
+            UndoKind::Module(snap) => {
+                let undo_kind = self.restore_module_snapshot(snap);
+                self.undo.push(UndoEntry {
+                    label,
+                    kind: undo_kind,
+                });
                 self.trim_undo_history();
                 self.env_point_sel = None;
                 self.wave_sel = None;
@@ -2674,7 +2812,7 @@ impl App {
                 self.drag = DragState::None;
             }
         }
-        self.set_status("Redo");
+        self.set_status(format!("Redo: {label}"));
         self.clamp_all();
     }
 
@@ -2910,7 +3048,7 @@ impl App {
             existing.note != n || existing.instrument != ins
         });
         if changed {
-            self.push_undo(pat_idx, &pat);
+            self.push_undo_labeled(pat_idx, &pat, "live record");
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 for &(ch, n) in &writes {
                     if let Some(cell) = p.get_mut(row, ch, channels) {
@@ -3014,7 +3152,7 @@ impl App {
         if targets.is_empty() {
             return;
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "live note-off");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for ch in targets {
                 if let Some(c) = p.get_mut(row, ch, channels) {
@@ -3189,7 +3327,7 @@ impl App {
         if ch >= channels || row >= pat.rows {
             return;
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "insert row");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for r in (row + 1..p.rows).rev() {
                 let prev = p.get(r - 1, ch, channels);
@@ -3221,7 +3359,7 @@ impl App {
         if ch >= channels || row >= pat.rows {
             return;
         }
-        self.push_undo(pat_idx, &pat);
+        self.push_undo_labeled(pat_idx, &pat, "delete row");
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
             for r in row..p.rows.saturating_sub(1) {
                 let next = p.get(r + 1, ch, channels);
@@ -3427,7 +3565,7 @@ impl App {
         if changed {
             self.num_edit_undo_pushed = true;
             if let Some(before) = before {
-                self.record_module_undo(before);
+                self.record_module_undo_labeled(before, field.label());
             }
         }
         true
@@ -3471,7 +3609,7 @@ impl App {
                     if changed {
                         self.num_edit_undo_pushed = true;
                         if let Some(before) = before {
-                            self.record_module_undo(before);
+                            self.record_module_undo_labeled(before, field.label());
                         }
                     }
                 }
@@ -3522,7 +3660,7 @@ impl App {
         }
         drop(eng);
         if changed {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, "envelope flag");
         }
         self.env_point_sel = None;
     }
@@ -3559,6 +3697,17 @@ impl App {
         let smp_idx = self.selected_sample;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let undo_label = match op {
+            SampleOp::Normalize => "normalize sample",
+            SampleOp::Reverse => "reverse sample",
+            SampleOp::Crop => "crop sample",
+            SampleOp::Silence => "silence sample",
+            SampleOp::FadeIn | SampleOp::FadeOut => "fade sample",
+            SampleOp::AmpUp | SampleOp::AmpDown => "amplify sample",
+            SampleOp::LoopSel => "set sample loop",
+            SampleOp::LoopOff => "clear sample loop",
+            SampleOp::ClearSel => "sample edit",
+        };
         let before = if matches!(op, SampleOp::ClearSel) {
             None
         } else {
@@ -3716,7 +3865,7 @@ impl App {
         drop(eng);
         if changed {
             if let Some(before) = before {
-                self.record_module_undo(before);
+                self.record_module_undo_labeled(before, undo_label);
             }
         }
         if !msg.is_empty() {
@@ -3724,7 +3873,7 @@ impl App {
         }
     }
 
-    // ---- Undo helpers for sample delete etc. (not tracked) -----------------
+    // ---- File workflows ----------------------------------------------------
 
     // ---- File workflows ----------------------------------------------------
 
@@ -3774,6 +3923,17 @@ impl App {
         Self::sanitize_filename(&name, "song", ".wav")
     }
 
+    pub fn default_export_pattern_name(&self) -> String {
+        let name = self.module_display_name();
+        let full = Self::sanitize_filename(&name, "song", ".wav");
+        let stem = full.strip_suffix(".wav").unwrap_or("song");
+        let pat = {
+            let eng = self.lock();
+            self.current_pattern_index(&eng.module)
+        };
+        format!("{stem}_P{pat:02X}.wav")
+    }
+
     pub fn default_export_mod_name(&self) -> String {
         let name = self.module_display_name();
         Self::sanitize_filename(&name, "song", ".mod")
@@ -3789,6 +3949,7 @@ impl App {
             FileMode::SaveModule => self.default_save_name(),
             FileMode::SaveProject => self.default_save_project_name(),
             FileMode::ExportWav => self.default_export_name(),
+            FileMode::ExportPatternWav => self.default_export_pattern_name(),
             FileMode::ExportMod => self.default_export_mod_name(),
             _ => String::new(),
         };
@@ -3804,6 +3965,7 @@ impl App {
                 FileMode::SaveModule
                     | FileMode::SaveProject
                     | FileMode::ExportWav
+                    | FileMode::ExportPatternWav
                     | FileMode::ExportMod
             ),
             error: None,
@@ -3820,7 +3982,9 @@ impl App {
             }
             FileMode::SaveModule => lower.ends_with(".xm"),
             FileMode::SaveProject => lower.ends_with(".loomtrak"),
-            FileMode::ExportWav | FileMode::ImportSample => lower.ends_with(".wav"),
+            FileMode::ExportWav | FileMode::ExportPatternWav | FileMode::ImportSample => {
+                lower.ends_with(".wav")
+            }
             FileMode::ExportMod => lower.ends_with(".mod"),
         }
     }
@@ -3892,6 +4056,7 @@ impl App {
             FileMode::SaveModule
             | FileMode::SaveProject
             | FileMode::ExportWav
+            | FileMode::ExportPatternWav
             | FileMode::ExportMod => {
                 let fname = state.filename.trim().to_string();
                 if fname.is_empty() {
@@ -3989,6 +4154,7 @@ impl App {
             FileMode::SaveModule
             | FileMode::SaveProject
             | FileMode::ExportWav
+            | FileMode::ExportPatternWav
             | FileMode::ExportMod => {
                 if entry.is_dir {
                     self.file_enter_dir(entry.path);
@@ -4134,6 +4300,7 @@ impl App {
                 }
             }
             FileMode::ExportWav => self.start_wav_export(path),
+            FileMode::ExportPatternWav => self.start_pattern_wav_export(path),
             FileMode::ExportMod => {
                 let module = { self.lock().module.clone() };
                 match crate::modfile::save_mod(&path, &module) {
@@ -4218,6 +4385,26 @@ impl App {
         self.wav_export = Some(job);
         self.dialog = Some(Dialog::WavExport);
         self.set_status("Rendering WAV...");
+    }
+
+    /// Render only the currently selected pattern/order slot to WAV.
+    pub fn start_pattern_wav_export(&mut self, path: PathBuf) {
+        let (module, mix, pat_idx) = {
+            let eng = self.lock();
+            let pat_idx = self.current_pattern_index(&eng.module);
+            (eng.module.clone(), eng.mix_snapshot(), pat_idx)
+        };
+        let job = wavexport::spawn_wav_export_pattern_mix(
+            module,
+            path,
+            wavexport::EXPORT_SAMPLE_RATE,
+            wavexport::EXPORT_MAX_SECONDS,
+            mix,
+            pat_idx,
+        );
+        self.wav_export = Some(job);
+        self.dialog = Some(Dialog::WavExport);
+        self.set_status(format!("Rendering pattern P{pat_idx:02X} WAV..."));
     }
 
     pub fn cancel_wav_export(&mut self) {
@@ -4362,7 +4549,7 @@ impl App {
             return;
         }
         if let Some(before) = before {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, "arranger lane");
         }
         let desc = match lane {
             LaneRef::Primary => format!("Primary (P{:02X})", primary),
@@ -4458,7 +4645,7 @@ impl App {
         eng.module.sanitize_arranger();
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "materialize slot");
         self.set_status(format!(
             "Slot {:02X} materialized as new pattern P{:02X}",
             slot, new_idx
@@ -4536,6 +4723,9 @@ impl App {
                 if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                     if let Some(idx) = ins.add_sample(new_sample) {
                         idx_out = idx;
+                        if idx == 0 {
+                            ins.sample_map = [0; 96];
+                        }
                         if ins.name.is_empty() {
                             ins.name = stem.chars().take(22).collect();
                         }
@@ -4559,19 +4749,26 @@ impl App {
             return;
         }
         if let Some(before) = before {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, "import sample");
         }
         if let Some(parent) = path.parent() {
             self.last_dir = parent.to_path_buf();
         }
         self.selected_sample = idx_out;
         self.wave_sel = None;
-        self.set_status(format!(
-            "Imported '{}' ({} frames) into sample {}",
-            stem,
-            frames,
-            idx_out + 1
-        ));
+        if idx_out > 0 {
+            self.set_status(format!(
+                "Imported '{}' ({} frames) as sample {:02X} - use SAMPLE MAP or MAP ALL to assign notes",
+                stem,
+                frames,
+                idx_out
+            ));
+        } else {
+            self.set_status(format!(
+                "Imported '{}' ({} frames) as sample 00 (mapped to all notes)",
+                stem, frames
+            ));
+        }
     }
 
     /// Ask before replacing a non-empty instrument bank; load immediately on
@@ -4618,7 +4815,7 @@ impl App {
             eng.stop_preview();
             before
         };
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "Starter Kit");
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
@@ -4665,6 +4862,9 @@ impl App {
                 before = Some(eng.module.clone());
                 if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                     if let Some(idx) = ins.add_sample(sample) {
+                        if idx == 0 {
+                            ins.sample_map = [0; 96];
+                        }
                         if ins.name.is_empty() {
                             ins.name = "Instrument".into();
                         }
@@ -4676,10 +4876,17 @@ impl App {
         }
         if let Some(idx) = added {
             if let Some(before) = before {
-                self.record_module_undo(before);
+                self.record_module_undo_labeled(before, "new sample");
             }
             self.selected_sample = idx;
-            self.set_status("Added blank sample (256 frames)");
+            if idx > 0 {
+                self.set_status(format!(
+                    "Added blank sample as {:02X} - use SAMPLE MAP or MAP ALL to assign notes",
+                    idx
+                ));
+            } else {
+                self.set_status("Added blank sample (256 frames, mapped to all notes)");
+            }
         } else {
             self.set_status("Instrument already has 16 samples");
         }
@@ -4710,12 +4917,250 @@ impl App {
         }
         if changed {
             if let Some(before) = before {
-                self.record_module_undo(before);
+                self.record_module_undo_labeled(before, "delete sample");
             }
         }
         self.wave_sel = None;
         self.clamp_selection();
         self.set_status("Deleted sample");
+    }
+
+    /// True when an instrument slot has no user content.
+    fn instrument_is_empty(ins: &Instrument) -> bool {
+        ins.samples.is_empty()
+            && ins.name.is_empty()
+            && ins.sample_map.iter().all(|&v| v == 0)
+            && ins.vol_env.points.is_empty()
+            && ins.pan_env.points.is_empty()
+            && ins.vol_env.flags == 0
+            && ins.pan_env.flags == 0
+            && ins.fadeout == 0
+            && ins.vibrato.kind == 0
+            && ins.vibrato.sweep == 0
+            && ins.vibrato.depth == 0
+            && ins.vibrato.rate == 0
+    }
+
+    fn copy_name(base: &str, fallback: &str) -> String {
+        let mut base = if base.trim().is_empty() {
+            fallback.to_string()
+        } else {
+            base.trim().to_string()
+        };
+        if base.chars().count() > 17 {
+            base = base.chars().take(17).collect();
+        }
+        format!("{base} Copy").chars().take(22).collect()
+    }
+
+    fn first_empty_instrument_except(module: &Module, skip: Option<usize>) -> Option<usize> {
+        (0..module.instruments.len())
+            .find(|&i| Some(i) != skip && Self::instrument_is_empty(&module.instruments[i]))
+    }
+
+    /// Select an unused instrument slot (or the current one if already empty).
+    pub fn new_instrument(&mut self) {
+        let cur = (self.current_instrument_number() - 1) as usize;
+        let target = {
+            let eng = self.lock();
+            if Self::instrument_is_empty(&eng.module.instruments[cur]) {
+                Some(cur)
+            } else {
+                Self::first_empty_instrument_except(&eng.module, Some(cur))
+            }
+        };
+        match target {
+            Some(idx) => {
+                self.selected_instrument = (idx + 1) as u8;
+                self.selected_sample = 0;
+                self.env_point_sel = None;
+                self.selected_field = None;
+                self.num_edit = None;
+                if let Some(parent) = self.selected_instrument.checked_sub(1) {
+                    self.inst_list_scroll = visible_scroll_offset(
+                        self.inst_list_scroll,
+                        parent as usize,
+                        MAX_INSTRUMENTS,
+                        SIDEBAR_INSTRUMENTS_VISIBLE,
+                    );
+                }
+                self.set_status(format!(
+                    "Instrument {:02X} ready - add or import a sample",
+                    idx + 1
+                ));
+            }
+            None => self.set_status("All 128 instruments are in use"),
+        }
+    }
+
+    pub fn duplicate_instrument(&mut self) {
+        let cur = (self.current_instrument_number() - 1) as usize;
+        let mut eng = self.lock();
+        let Some(target) = Self::first_empty_instrument_except(&eng.module, Some(cur)) else {
+            drop(eng);
+            self.set_status("All 128 instruments are in use");
+            return;
+        };
+        let before = eng.module.clone();
+        let mut copy = eng.module.instruments[cur].clone();
+        copy.name = Self::copy_name(&copy.name, "Instrument");
+        let name = copy.name.clone();
+        eng.module.instruments[target] = copy;
+        eng.module.modified = true;
+        drop(eng);
+        self.record_module_undo_labeled(before, "duplicate instrument");
+        self.selected_instrument = (target + 1) as u8;
+        self.selected_sample = 0;
+        self.env_point_sel = None;
+        self.inst_list_scroll = visible_scroll_offset(
+            self.inst_list_scroll,
+            target,
+            MAX_INSTRUMENTS,
+            SIDEBAR_INSTRUMENTS_VISIBLE,
+        );
+        self.set_status(format!(
+            "Duplicated instrument {:02X} to {:02X} '{}'",
+            cur + 1,
+            target + 1,
+            name
+        ));
+    }
+
+    pub fn duplicate_sample(&mut self) {
+        let ins_idx = (self.current_instrument_number() - 1) as usize;
+        let smp_idx = self.selected_sample;
+        let mut eng = self.lock();
+        let Some(ins) = eng.module.instruments.get(ins_idx) else {
+            drop(eng);
+            self.set_status("No instrument selected");
+            return;
+        };
+        if smp_idx >= ins.samples.len() {
+            drop(eng);
+            self.set_status("No sample selected");
+            return;
+        }
+        if ins.samples.len() >= MAX_SAMPLES_PER_INSTRUMENT {
+            drop(eng);
+            self.set_status("Instrument already has 16 samples");
+            return;
+        }
+        let before = eng.module.clone();
+        let mut copy = ins.samples[smp_idx].clone();
+        let source_name = copy.name.clone();
+        copy.name = Self::copy_name(&copy.name, "Sample");
+        let name = copy.name.clone();
+        let new_idx = {
+            let ins = eng.module.instruments.get_mut(ins_idx).unwrap();
+            ins.samples.push(copy);
+            ins.samples.len() - 1
+        };
+        eng.module.modified = true;
+        drop(eng);
+        self.record_module_undo_labeled(before, "duplicate sample");
+        self.selected_sample = new_idx;
+        self.wave_sel = None;
+        self.set_status(format!(
+            "Duplicated sample {:02X} '{}' to {:02X} '{}'",
+            smp_idx, source_name, new_idx, name
+        ));
+    }
+
+    pub fn move_sample_to_new_instrument(&mut self) {
+        let ins_idx = (self.current_instrument_number() - 1) as usize;
+        let smp_idx = self.selected_sample;
+        let mut eng = self.lock();
+        let Some(sample_len) = eng.module.instruments.get(ins_idx).map(|i| i.samples.len()) else {
+            drop(eng);
+            self.set_status("No instrument selected");
+            return;
+        };
+        if smp_idx >= sample_len {
+            drop(eng);
+            self.set_status("No sample selected");
+            return;
+        }
+        let Some(target) = Self::first_empty_instrument_except(&eng.module, Some(ins_idx)) else {
+            drop(eng);
+            self.set_status("All 128 instruments are in use");
+            return;
+        };
+        let before = eng.module.clone();
+        let moved = {
+            let ins = eng.module.instruments.get_mut(ins_idx).unwrap();
+            let sample = ins.samples[smp_idx].clone();
+            let moved_name = sample.name.clone();
+            ins.remove_sample(smp_idx);
+            if ins.samples.is_empty() && ins.name == moved_name {
+                ins.name.clear();
+            }
+            let mut new_ins = Instrument::default();
+            new_ins.name = moved_name.chars().take(22).collect();
+            new_ins.samples.push(sample);
+            new_ins.sample_map = [0; 96];
+            eng.module.instruments[target] = new_ins;
+            moved_name
+        };
+        eng.module.modified = true;
+        drop(eng);
+        self.record_module_undo_labeled(before, "move sample to instrument");
+        self.selected_instrument = (target + 1) as u8;
+        self.selected_sample = 0;
+        self.wave_sel = None;
+        self.env_point_sel = None;
+        self.selected_field = None;
+        self.num_edit = None;
+        self.inst_list_scroll = visible_scroll_offset(
+            self.inst_list_scroll,
+            target,
+            MAX_INSTRUMENTS,
+            SIDEBAR_INSTRUMENTS_VISIBLE,
+        );
+        self.set_status(format!(
+            "Moved sample '{}' to new instrument {:02X}",
+            moved,
+            target + 1
+        ));
+    }
+
+    pub fn sample_map_assign_all(&mut self) {
+        let ins_idx = (self.current_instrument_number() - 1) as usize;
+        let smp_idx = self.selected_sample;
+        let mut eng = self.lock();
+        let Some(ins) = eng.module.instruments.get(ins_idx) else {
+            drop(eng);
+            self.set_status("No instrument selected");
+            return;
+        };
+        if smp_idx >= ins.samples.len() {
+            drop(eng);
+            self.set_status("No sample selected to map");
+            return;
+        }
+        let before = eng.module.clone();
+        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+            ins.sample_map = [smp_idx as u8; 96];
+        }
+        eng.module.modified = true;
+        drop(eng);
+        self.record_module_undo_labeled(before, "map all notes");
+        self.set_status(format!("Mapped all 96 notes to sample {:02X}", smp_idx));
+    }
+
+    /// Clear transient MIDI/key preview state before reconnecting devices.
+    pub fn reset_midi_after_rescan(&mut self) {
+        self.launchkey_connected = false;
+        self.launchkey_shift = false;
+        self.launchkey_led_cache = [0xFF; 16];
+        self.launchkey_led_mode = 0xFF;
+        self.midi_keys_down.clear();
+        self.midi_sustained.clear();
+        self.midi_sustain = false;
+        self.midi_active_note = None;
+        self.preview_active = false;
+        self.sample_preview_active = false;
+        self.preview_note = None;
+        self.lock().stop_preview();
     }
 
     pub fn module_modified(&self) -> bool {
@@ -4742,7 +5187,7 @@ impl App {
         eng.module.sanitize_arranger();
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "add order");
         self.selected_order = insert_at;
         self.set_status("Added order");
     }
@@ -4765,7 +5210,7 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "remove order");
         let new_len = {
             let __engine_arc = Arc::clone(&self.engine);
             let g = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -4796,7 +5241,7 @@ impl App {
         eng.module.arranger_swap_slots(idx as usize, ni as usize);
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "move order");
         self.selected_order = ni as usize;
     }
 
@@ -4820,7 +5265,7 @@ impl App {
         eng.module.sanitize_arranger();
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "change order pattern");
     }
 
     pub fn add_new_pattern(&mut self) {
@@ -4849,12 +5294,20 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "new pattern");
         self.set_status(format!("Created pattern {:02X}", idx));
         self.clamp_all();
     }
 
     pub fn adjust_song_param(&mut self, what: &str, delta: i32) {
+        let undo_label = match what {
+            "speed" => "song speed",
+            "bpm" => "song BPM",
+            "restart" => "restart order",
+            "channels" => "channel count",
+            "rows" => "pattern rows",
+            _ => "song setting",
+        };
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let before = eng.module.clone();
@@ -4918,7 +5371,7 @@ impl App {
         let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
         drop(eng);
         if changed {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, undo_label);
         }
         if self.cursor_channel >= ch {
             self.cursor_channel = ch - 1;
@@ -4950,7 +5403,7 @@ impl App {
         eng.module.set_linear(new);
         eng.module.modified = true;
         drop(eng);
-        self.record_module_undo(before);
+        self.record_module_undo_labeled(before, "engine toggle");
         self.set_status(if new {
             "Engine: XM linear periods"
         } else {
@@ -5059,6 +5512,12 @@ impl App {
             return;
         };
         let trimmed = value.trim().to_string();
+        let undo_label = match &action {
+            PromptAction::RenameModule => "rename module",
+            PromptAction::RenameTracker => "rename author",
+            PromptAction::RenameInstrument(_) => "rename instrument",
+            PromptAction::RenameSample(..) => "rename sample",
+        };
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let before = eng.module.clone();
@@ -5108,7 +5567,7 @@ impl App {
         }
         drop(eng);
         if changed {
-            self.record_module_undo(before);
+            self.record_module_undo_labeled(before, undo_label);
         }
         self.set_status("Renamed");
     }
@@ -5224,6 +5683,10 @@ impl App {
                 self.pattern_sel = None;
                 self.pattern_drag_active = false;
                 self.pattern_drag_moved = false;
+                self.map_drag_active = false;
+                self.map_drag_moved = false;
+                self.map_drag_changed = false;
+                self.map_drag_before = None;
                 if s == Screen::Jam {
                     self.sync_jam_page_to_focus();
                 }
@@ -5568,7 +6031,7 @@ impl App {
                 }
                 drop(eng);
                 if changed {
-                    self.record_module_undo(before);
+                    self.record_module_undo_labeled(before, "vibrato type");
                 }
             }
             Action::SampleSelect(i) => self.select_sample(i),
@@ -5577,6 +6040,11 @@ impl App {
                 self.open_file_browser(FileMode::ImportSample);
             }
             Action::SampleNew => self.new_blank_sample(),
+            Action::SampleDuplicate => self.duplicate_sample(),
+            Action::SampleMapAll => self.sample_map_assign_all(),
+            Action::NewInstrument => self.new_instrument(),
+            Action::DuplicateInstrument => self.duplicate_instrument(),
+            Action::MoveSampleNewInstrument => self.move_sample_to_new_instrument(),
             Action::LoadStarterKit => self.request_load_starter_kit(),
             Action::SampleDelete => {
                 let has_sample = {
@@ -5644,7 +6112,7 @@ impl App {
                 }
                 drop(eng);
                 if changed {
-                    self.record_module_undo(before);
+                    self.record_module_undo_labeled(before, "sample loop type");
                 }
             }
             Action::SampleBitsCycle => {
@@ -5663,7 +6131,7 @@ impl App {
                 }
                 drop(eng);
                 if changed {
-                    self.record_module_undo(before);
+                    self.record_module_undo_labeled(before, "sample bit depth");
                 }
             }
             Action::SampleNormalize => self.sample_op(SampleOp::Normalize),
@@ -5679,6 +6147,11 @@ impl App {
             Action::SampleClearSel => self.sample_op(SampleOp::ClearSel),
             Action::ExportMod => self.open_file_browser(FileMode::ExportMod),
             Action::ExportWav => self.open_file_browser(FileMode::ExportWav),
+            Action::ExportPatternWav => self.open_file_browser(FileMode::ExportPatternWav),
+            Action::RescanMidi => {
+                self.midi_rescan_requested = true;
+                self.set_status("Rescanning MIDI inputs...");
+            }
             Action::JamClip(order) => self.jam_clip(order, false),
             Action::JamLaunch(order) => self.jam_clip(order, true),
             Action::JamPlaySelected => {

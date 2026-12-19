@@ -52,6 +52,8 @@ pub const CURSOR_BG: u32 = 0x0044AA;
 pub const CURSOR_BG2: u32 = 0x003388;
 pub const PLAY_BG: u32 = 0x770000;
 pub const PLAY_BG2: u32 = 0x550000;
+/// Soft translucent-looking tint for the whole pattern play row.
+pub const PLAY_ROW_BG: u32 = 0x351414;
 pub const SELECT_BG: u32 = 0x0000AA;
 pub const DIM_BG: u32 = 0x111122;
 pub const GRID: u32 = 0x333344;
@@ -61,12 +63,15 @@ pub const SCOPE_BG: u32 = 0x000010;
 
 pub struct Frame {
     pub px: Vec<u32>,
+    /// Active clip rectangle as `(x0, y0, x1, y1)` with exclusive maxima.
+    clip: (i32, i32, i32, i32),
 }
 
 impl Frame {
     pub fn new() -> Self {
         Frame {
             px: vec![BLACK; SCREEN_W * SCREEN_H],
+            clip: (0, 0, SCREEN_W as i32, SCREEN_H as i32),
         }
     }
 
@@ -74,15 +79,28 @@ impl Frame {
         self.px.fill(c);
     }
 
+    /// Restrict subsequent drawing to a rectangle (intersected with the screen).
+    pub fn set_clip(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        let x0 = x.max(0).min(SCREEN_W as i32);
+        let y0 = y.max(0).min(SCREEN_H as i32);
+        let x1 = (x + w).max(0).min(SCREEN_W as i32);
+        let y1 = (y + h).max(0).min(SCREEN_H as i32);
+        self.clip = (x0, y0, x1, y1);
+    }
+
+    pub fn reset_clip(&mut self) {
+        self.clip = (0, 0, SCREEN_W as i32, SCREEN_H as i32);
+    }
+
     #[inline]
     pub fn pixel(&mut self, x: i32, y: i32, c: u32) {
-        if x >= 0 && y >= 0 && (x as usize) < SCREEN_W && (y as usize) < SCREEN_H {
+        if x >= self.clip.0 && y >= self.clip.1 && x < self.clip.2 && y < self.clip.3 {
             self.px[y as usize * SCREEN_W + x as usize] = c;
         }
     }
 
     pub fn blend_pixel(&mut self, x: i32, y: i32, c: u32, alpha: f32) {
-        if x < 0 || y < 0 || x as usize >= SCREEN_W || y as usize >= SCREEN_H {
+        if x < self.clip.0 || y < self.clip.1 || x >= self.clip.2 || y >= self.clip.3 {
             return;
         }
         let idx = y as usize * SCREEN_W + x as usize;
@@ -95,10 +113,10 @@ impl Frame {
     }
 
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
-        let x0 = x.max(0).min(SCREEN_W as i32);
-        let y0 = y.max(0).min(SCREEN_H as i32);
-        let x1 = (x + w).max(0).min(SCREEN_W as i32);
-        let y1 = (y + h).max(0).min(SCREEN_H as i32);
+        let x0 = x.max(self.clip.0).min(self.clip.2);
+        let y0 = y.max(self.clip.1).min(self.clip.3);
+        let x1 = (x + w).max(self.clip.0).min(self.clip.2);
+        let y1 = (y + h).max(self.clip.1).min(self.clip.3);
         if x1 <= x0 || y1 <= y0 {
             return;
         }

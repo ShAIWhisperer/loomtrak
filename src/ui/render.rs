@@ -52,6 +52,22 @@ fn hex(v: u32, digits: usize) -> String {
     format!("{:0width$X}", v, width = digits)
 }
 
+/// Warm golden light used to illuminate notes and their instrument/effect
+/// columns as a row passes through the playhead band. It is brighter/warmer
+/// than the normal instrument yellow, so those digits visibly light up too.
+const PLAY_GLOW_COLOR: u32 = 0xFFF0B8;
+
+/// Linear RGB interpolation for the soft playhead illumination.
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |shift: u32| -> u32 {
+        let ca = ((a >> shift) & 0xff) as f32;
+        let cb = ((b >> shift) & 0xff) as f32;
+        (ca + (cb - ca) * t).round() as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
 fn spot(spots: &mut Vec<Hotspot>, x: i32, y: i32, w: i32, h: i32, action: Action) {
     spots.push(Hotspot { x, y, w, h, action });
 }
@@ -163,9 +179,12 @@ fn draw_top_bar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         ("STOPPED", LGRAY)
     };
     f.text(682, 4, state, col);
-    f.text(748, 4, "DUAL-ENGINE", 0x5577AA);
-    f.button(856, 2, 98, 12, "? HELP  F1", LGRAY, 0x000044, false);
-    spot(spots, 856, 2, 98, 12, Action::OpenContextHelp);
+    f.button(740, 2, 54, 12, "RESCAN", LGRAY, 0x000044, false);
+    spot(spots, 740, 2, 54, 12, Action::RescanMidi);
+    f.button(798, 2, 60, 12, "PAT WAV", LGRAY, 0x000044, false);
+    spot(spots, 798, 2, 60, 12, Action::ExportPatternWav);
+    f.button(862, 2, 90, 12, "? HELP  F1", LGRAY, 0x000044, false);
+    spot(spots, 862, 2, 90, 12, Action::OpenContextHelp);
 }
 
 fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
@@ -1078,44 +1097,64 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     let playing_here = eng.playing && eng.pattern_index == pat_idx;
     let sel_bounds = app.pattern_sel.map(|s| s.bounds());
 
-    for vis in 0..PAT_VISIBLE_ROWS {
+    // Continuous playhead position in screen pixels. It glides smoothly
+    // between rows (and stays fixed at the lead row while the grid scrolls).
+    let active_playback = eng.playing && !eng.paused;
+    let row_px = if active_playback {
+        app.pattern_scroll_offset().clamp(0, PAT_ROW_H - 1)
+    } else {
+        0
+    };
+    let play_band_y = if playing_here {
+        let progress = if eng.paused { 0.0 } else { eng.row_progress() };
+        let play_pos = eng.row as f32 + progress;
+        let scroll_f = app.scroll_row as f32 + row_px as f32 / PAT_ROW_H as f32;
+        Some(PAT_ROWS_Y + ((play_pos - scroll_f) * PAT_ROW_H as f32).round() as i32)
+    } else {
+        None
+    };
+    let band_active = play_band_y.is_some();
+    let draw_rows = PAT_VISIBLE_ROWS + usize::from(row_px > 0);
+    f.set_clip(0, PAT_ROWS_Y, MAIN_W, PAT_VISIBLE_ROWS as i32 * PAT_ROW_H);
+
+    for vis in 0..draw_rows {
         let row = app.scroll_row + vis;
         if row >= rows {
             break;
         }
-        let y = PAT_ROWS_Y + vis as i32 * PAT_ROW_H;
+        let y = PAT_ROWS_Y + vis as i32 * PAT_ROW_H - row_px;
         let is_cursor_row = row == app.cursor_row;
-        let is_play_row = playing_here && row == eng.row;
         if is_cursor_row {
             f.fill(0, y, MAIN_W, PAT_ROW_H, 0x001030);
+            f.fill(0, y, PAT_GUTTER, PAT_ROW_H, BLACK);
         }
-        f.fill(
-            0,
-            y,
-            PAT_GUTTER,
-            PAT_ROW_H,
-            if is_play_row { PLAY_BG } else { BLACK },
-        );
-        f.fill(
-            24,
-            y,
-            616,
-            PAT_ROW_H,
-            if is_cursor_row { 0x001030 } else { BLACK },
-        );
-        let row_col = if is_play_row {
-            YELLOW
-        } else if row == 0 || row % 16 == 0 {
+        let mut row_glow = 0.0f32;
+        if let Some(band_y) = play_band_y {
+            let oy0 = y.max(band_y);
+            let oy1 = (y + PAT_ROW_H).min(band_y + PAT_ROW_H);
+            if oy1 > oy0 {
+                f.fill(0, oy0, MAIN_W, oy1 - oy0, PLAY_ROW_BG);
+                // Smooth illumination: as a row passes through the playhead
+                // band it brightens gradually instead of switching abruptly.
+                row_glow = (oy1 - oy0) as f32 / PAT_ROW_H as f32;
+            }
+        }
+        let base_col = if row == 0 || row % 16 == 0 {
             YELLOW
         } else if row % 4 == 0 {
             LGRAY
         } else {
             DGRAY
         };
+        let stopped_selected = !eng.playing && row == app.cursor_row;
+        let row_col = if stopped_selected {
+            YELLOW
+        } else if row_glow > 0.0 {
+            mix_rgb(base_col, YELLOW, row_glow.sqrt())
+        } else {
+            base_col
+        };
         f.text(0, y + 1, &format!("{:03X}", row), row_col);
-        if is_play_row {
-            f.fill(0, y, 2, PAT_ROW_H, LRED);
-        }
 
         for slot in 0..PAT_VISIBLE_CHANNELS {
             let ch = app.scroll_channel + slot;
@@ -1199,7 +1238,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                     Some(cc) => c == cc,
                     None => false,
                 };
-                let fg = if highlighted {
+                let mut fg = if highlighted {
                     if chars[c] == '.' {
                         LGRAY
                     } else {
@@ -1208,11 +1247,28 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 } else {
                     colors[c]
                 };
+                // During playback, unplayed row text is dimmed 20% so the
+                // playhead-lit rows stand out more. As a row passes through
+                // the band it transitions smoothly from dimmed to warm-lit.
+                if band_active && chars[c] != ' ' && fg != DGRAY {
+                    let lit = if row_glow > 0.0 {
+                        row_glow.sqrt() * 0.9
+                    } else {
+                        0.0
+                    };
+                    if !highlighted {
+                        fg = mix_rgb(fg, BLACK, 0.2 * (1.0 - lit));
+                    }
+                    if lit > 0.0 {
+                        fg = mix_rgb(fg, PLAY_GLOW_COLOR, lit);
+                    }
+                }
                 let bg = if highlighted { Some(CURSOR_BG) } else { None };
                 f.glyph(x0 + c as i32 * 8, y + 1, chars[c], fg, bg, 1);
             }
         }
     }
+    f.reset_clip();
 
     let border_col = if app.live_record {
         Some(LRED)
@@ -1741,21 +1797,10 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
     );
 
     // Sample map.
-    f.text(8, 305, "SAMPLE MAP  (click=cycle)", LBLUE);
-    f.text(
-        212,
-        305,
-        &format!(
-            "SMP {}/{}",
-            if ins.samples.is_empty() {
-                0
-            } else {
-                app.selected_sample + 1
-            },
-            ins.samples.len()
-        ),
-        DGRAY,
-    );
+    f.text(8, 305, "SAMPLE MAP", LBLUE);
+    f.text(92, 305, "click=cyc drag=paint", DGRAY);
+    f.button(256, 302, 60, 12, "MAP ALL", LGRAY, 0x000066, false);
+    spot(spots, 256, 302, 60, 12, Action::SampleMapAll);
     for row in 0..INS_MAP_ROWS {
         for col in 0..INS_MAP_COLS {
             let note_idx = (row * 12 + col) as usize;
@@ -1983,16 +2028,17 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
     spot(spots, 364, 348, 44, 14, Action::SampleBitsCycle);
     if let Some(s) = smp {
         f.text(418, 352, &format!("FRAMES {}", s.data.len()), LGRAY);
-        let end = s.loop_start.saturating_add(s.loop_length);
-        f.text(418, 364, &format!("LOOP END {}", end), DGRAY);
     }
-    f.text_lim(
-        326,
-        374,
-        "8/16-bit samples; loops save to XM.",
-        0x557799,
-        36,
-    );
+    // Instrument/sample workflow actions.
+    let wy = 365;
+    f.button(326, wy, 60, 14, "New Ins", LGRAY, 0x000066, false);
+    spot(spots, 326, wy, 60, 14, Action::NewInstrument);
+    f.button(390, wy, 60, 14, "Dup Ins", LGRAY, 0x000066, false);
+    spot(spots, 390, wy, 60, 14, Action::DuplicateInstrument);
+    f.button(454, wy, 60, 14, "Dup Smp", LGRAY, 0x000066, false);
+    spot(spots, 454, wy, 60, 14, Action::SampleDuplicate);
+    f.button(518, wy, 86, 14, "To New Ins", LGRAY, 0x000066, false);
+    spot(spots, 518, wy, 86, 14, Action::MoveSampleNewInstrument);
 }
 
 // ---------------------------------------------------------------------------
@@ -5113,18 +5159,29 @@ fn draw_sound_lab_modal(
         0x6688AA,
     );
     let sample_count = ins.map(|i| i.samples.len()).unwrap_or(0);
+    let ins_display = ins
+        .map(|i| i.name.as_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("unnamed");
+    let selected_name = ins
+        .and_then(|i| i.samples.get(app.selected_sample))
+        .map(|s| s.name.as_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("unnamed");
+    let replace_txt = if app.selected_sample < sample_count {
+        format!("Repl: S{:02X} \"{}\"", app.selected_sample, selected_name)
+    } else {
+        format!("Repl: none (S{:02X} missing)", app.selected_sample)
+    };
     f.text_lim(
         rx + 10,
         ry + 94,
         &format!(
-            "{} frames   {}   target I{:02X} has {}/16 samples",
-            preview.data.len(),
-            loop_txt,
-            ins_num,
-            sample_count
+            "Add: S{:02X} I{:02X} \"{}\" ({}/16)   {}",
+            sample_count, ins_num, ins_display, sample_count, replace_txt
         ),
         LGRAY,
-        64,
+        66,
     );
 
     // Parameter controls.
@@ -5196,30 +5253,18 @@ fn draw_sound_lab_modal(
         false,
     );
     spot(spots, x + 12, by, 124, 18, Action::SoundLabPreview);
-    f.button(
-        x + 140,
-        by,
-        154,
-        18,
-        "ADD SAMPLE [Enter]",
-        WHITE,
-        0x000066,
-        true,
-    );
+    let add_label = format!("ADD TO I{:02X} [Enter]", ins_num);
+    f.button(x + 140, by, 154, 18, &add_label, WHITE, 0x000066, true);
     spot(spots, x + 140, by, 154, 18, Action::SoundLabAdd);
-    f.button(
-        x + 298,
-        by,
-        170,
-        18,
-        "REPLACE [Shift+Enter]",
-        WHITE,
-        0x000066,
-        false,
-    );
-    spot(spots, x + 298, by, 170, 18, Action::SoundLabReplace);
-    f.button(x + 472, by, 86, 18, "RESEED [R]", WHITE, 0x000066, false);
-    spot(spots, x + 472, by, 86, 18, Action::SoundLabReseed);
+    let replace_label = if app.selected_sample < sample_count {
+        format!("REPLACE S{:02X} [Shift+Enter]", app.selected_sample)
+    } else {
+        "REPLACE [Shift+Enter]".to_string()
+    };
+    f.button(x + 298, by, 204, 18, &replace_label, WHITE, 0x000066, false);
+    spot(spots, x + 298, by, 204, 18, Action::SoundLabReplace);
+    f.button(x + 506, by, 86, 18, "RESEED [R]", WHITE, 0x000066, false);
+    spot(spots, x + 506, by, 86, 18, Action::SoundLabReseed);
     f.button(
         x + w - 104,
         by,
@@ -5234,7 +5279,7 @@ fn draw_sound_lab_modal(
     f.text(
         x + 12,
         y + h - 12,
-        "Up/Dn preset  Tab field  L/R adjust  Enter add  Shift+Enter replace  Space preview  R reseed",
+        "Up/Dn preset Tab field L/R adjust Enter=ADD Shift+Enter=REPLACE Space=preview R=reseed",
         0x88AACC,
     );
 }
@@ -5629,6 +5674,7 @@ fn file_mode_title(mode: FileMode) -> &'static str {
         FileMode::SaveModule => "SAVE MODULE AS XM",
         FileMode::SaveProject => "SAVE LOOMTRAK PROJECT",
         FileMode::ExportWav => "EXPORT SONG TO WAV",
+        FileMode::ExportPatternWav => "EXPORT CURRENT PATTERN TO WAV",
         FileMode::ExportMod => "EXPORT AS PROTRAKER MOD",
         FileMode::ImportSample => "IMPORT WAV SAMPLE",
     }
@@ -5647,7 +5693,11 @@ fn draw_file_modal(
     let h = 400;
     let filename_mode = matches!(
         state.mode,
-        FileMode::SaveModule | FileMode::SaveProject | FileMode::ExportWav | FileMode::ExportMod
+        FileMode::SaveModule
+            | FileMode::SaveProject
+            | FileMode::ExportWav
+            | FileMode::ExportPatternWav
+            | FileMode::ExportMod
     );
     modal_frame(f, spots, x, y, w, h, file_mode_title(state.mode));
 
@@ -5783,7 +5833,7 @@ fn draw_file_modal(
         FileMode::OpenModule => "Open",
         FileMode::ImportSample => "Import",
         FileMode::SaveModule | FileMode::SaveProject => "Save",
-        FileMode::ExportWav | FileMode::ExportMod => "Export",
+        FileMode::ExportWav | FileMode::ExportPatternWav | FileMode::ExportMod => "Export",
     };
     f.button(lx, by, 56, 17, "Up", WHITE, 0x000066, false);
     spot(spots, lx, by, 56, 17, Action::FileUp);

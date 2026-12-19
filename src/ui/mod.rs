@@ -34,7 +34,13 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut mute_midi = false;
     let mut module_path: Option<PathBuf> = None;
     let mut dialog_override: Option<String> = None;
-    let mut initial_scale = Scale::X2;
+    // ARM64 Linux (e.g. Raspberry Pi OS) defaults to the 960x540 window to
+    // reduce software-scaling load; pass --scale 2 on a FullHD display.
+    let mut initial_scale = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Scale::X1
+    } else {
+        Scale::X2
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -257,7 +263,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut midi_handle = if mute_midi {
         None
     } else {
-        match midi::start_midi_input(midi_tx) {
+        match midi::start_midi_input(midi_tx.clone()) {
             Ok(handle) => {
                 if !handle.ports.is_empty() {
                     let names = handle.ports.join(", ");
@@ -304,6 +310,41 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         app.handle_mouse(mx, my, down, shift, scroll);
         app.update_playback_follow();
         app.poll_wav_export();
+        if app.midi_rescan_requested {
+            app.midi_rescan_requested = false;
+            if mute_midi {
+                app.set_status("MIDI is disabled (--no-midi)");
+            } else {
+                // Close old ports first (this also sends Launchkey DAW-off),
+                // then connect all currently available MIDI inputs.
+                midi_handle = None;
+                while midi_rx.try_recv().is_ok() {}
+                app.reset_midi_after_rescan();
+                match midi::start_midi_input(midi_tx.clone()) {
+                    Ok(handle) => {
+                        if handle.ports.is_empty() {
+                            eprintln!("loomtrak: MIDI rescan: no input devices found");
+                            app.set_status("MIDI rescan: no input devices found");
+                        } else {
+                            let names = handle.ports.join(", ");
+                            eprintln!("loomtrak: MIDI input: {names}");
+                            let mut msg = format!("MIDI rescan: {names}");
+                            if !handle.launchkey_ports.is_empty() {
+                                app.launchkey_connected = true;
+                                msg.push_str(" | Launchkey ready");
+                                eprintln!("loomtrak: Launchkey controls mapped");
+                            }
+                            app.set_status(msg);
+                        }
+                        midi_handle = Some(handle);
+                    }
+                    Err(e) => {
+                        eprintln!("loomtrak: MIDI rescan failed ({e})");
+                        app.set_status(format!("MIDI rescan failed: {e}"));
+                    }
+                }
+            }
+        }
         if let Some(handle) = midi_handle.as_mut() {
             if handle.has_launchkey_output() {
                 for message in app.launchkey_led_updates() {

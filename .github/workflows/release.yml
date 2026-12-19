@@ -101,6 +101,65 @@ jobs:
             dist/*.AppImage
           if-no-files-found: error
 
+  build-linux-arm64:
+    name: Linux ARM64 / Raspberry Pi (.deb, tarball)
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        continue-on-error: true
+
+      - name: Retry checkout if needed
+        if: hashFiles('Cargo.toml') == ''
+        uses: actions/checkout@v6
+
+      - name: Verify checkout
+        shell: bash
+        run: test -f Cargo.toml
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --locked --version 3.8.0
+
+      - name: Build Debian package (arm64)
+        run: cargo deb --no-build
+
+      - name: Build portable tarball (aarch64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="dist/loomtrak-${VERSION}-linux-aarch64"
+          mkdir -p "$STAGE/docs" "$STAGE/assets"
+          cp target/release/loomtrak "$STAGE/"
+          cp LICENSE README.md TERMS_OF_USE.md THIRD_PARTY.md THIRD_PARTY_LICENSES.md "$STAGE/"
+          cp docs/USER_GUIDE.md docs/REFERENCE.md "$STAGE/docs/"
+          cp assets/loomtrak.desktop "$STAGE/assets/"
+          cp -r assets/icons "$STAGE/assets/icons"
+          tar -C dist -czf "dist/LoomTrak-${VERSION}-linux-aarch64.tar.gz" "loomtrak-${VERSION}-linux-aarch64"
+
+      - name: Upload ARM64 packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-arm64-packages
+          path: |
+            target/debian/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
+
   build-arch:
     name: Arch Linux (.pkg.tar.zst)
     runs-on: ubuntu-22.04
@@ -303,8 +362,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-arch, build-windows]
-    if: needs.build-linux.result == 'success' && needs.build-arch.result == 'success' && needs.build-windows.result == 'success'
+    needs: [build-linux, build-linux-arm64, build-arch, build-windows]
+    if: needs.build-linux.result == 'success' && needs.build-linux-arm64.result == 'success' && needs.build-arch.result == 'success' && needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -343,6 +402,9 @@ jobs:
             \`sudo apt install ./loomtrak_*_amd64.deb\` (requires \`libasound2\`).
           - **Linux (AppImage, x86_64):** \`chmod +x LoomTrak-*.AppImage && ./LoomTrak-*.AppImage\`.
           - **Linux (portable .tar.gz):** extract and run \`./loomtrak\`.
+          - **Linux ARM64 / Raspberry Pi (64-bit Raspberry Pi OS / Debian arm64):** install with
+            \`sudo apt install ./loomtrak_*_arm64.deb\`, or extract the \`linux-aarch64\` tar.gz
+            (Pi 4/5 recommended; the window defaults to 960×540 on ARM64 — pass \`--scale 2\` for FullHD).
           - **Arch Linux (x86_64):** install with \`sudo pacman -U ./loomtrak-*-x86_64.pkg.tar.zst\`.
           - **macOS (universal Intel + Apple Silicon):** open the \`.dmg\` and drag
             LoomTrak to Applications, or unzip the \`.zip\`. The app is ad-hoc signed
@@ -353,6 +415,16 @@ jobs:
 
           ## What's new
 
+          - **Clean, transparent audio output:** replaced the old waveshaping soft limiter (which coloured multi-channel songs above 0.8) with a stereo-linked lookahead peak limiter — 2 ms lookahead, 0.98 ceiling, 80 ms release, fully linear below the ceiling — for clean live playback, WAV/pattern exports and CLI renders
+          - **Smooth continuous playback follow:** the whole pattern grid now scrolls continuously in pixel steps using sub-row playback progress; a soft translucent red playhead band glides smoothly instead of jumping rows
+          - **Playhead illumination:** rows, row numbers and every cell column (note, instrument, volume and effect) brighten smoothly toward warm golden-cream light as they pass through the band; unplayed rows are dimmed 20% during playback for contrast; pausing/stopping snaps the view to the exact row line and restores the yellow selected-row highlight
+          - **Pause/stop polish:** pausing snaps the grid/playhead to the exact row line instead of freezing between rows; stopping restores full-brightness editing text and highlights the cursor row number
+          - **Sample Map workflow:** click cycles a cell, drag paints the selected sample across notes, and **MAP ALL** assigns all 96 notes in one action; first samples added to an empty instrument auto-map, later samples show a mapping hint
+          - **Instrument/sample workflow buttons:** **New Ins**, **Dup Ins**, **Dup Smp** and **To New Ins** (move selected sample into a new mapped instrument), plus clearer Sound Lab target text and `ADD TO Ixx` / `REPLACE Sxx` buttons
+          - **Pattern mouse polish:** channel-header click selects a whole track, dragging a block past the top/bottom edge auto-scrolls, and selections now show clear block/track status
+          - **MIDI RESCAN** top-bar button + `Ctrl+Shift+R` reconnects keyboards plugged in after launch; **PAT WAV** top-bar button + `Ctrl+Shift+W` exports the current pattern once
+          - **Linux ARM64 / Raspberry Pi** release packages (`.deb` and `linux-aarch64.tar.gz`) with `--scale 1` default on ARM64 Linux
+          - Undo/Redo history entries now carry action labels in the status bar (e.g. `Undo: reverse sample`, `Redo: paint sample map`)
           - Global **Undo/Redo** history (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`) covering pattern edits, instrument envelopes and sample map, numeric fields, sample operations/add/delete/import, Sound Lab Add/Replace, Starter Kit, orders, arranger lanes/To Pat, song settings and renames, with visible UNDO/REDO buttons in the sidebar Inspector and Pattern toolbar
           - **Mouse-drag block selection** in the Pattern editor: drag across rows/channels to select a copy/cut/Pattern Tools block, with Shift+click extension; single clicks still just move the cursor
           - Live **SAMPLE PREVIEW** redesign: moving playhead, shaded loop regions, two-tone waveform and grid, live frame/percentage/loop readout, clickable **PLAY/STOP [Space]** button, and matching live playhead in the F4 sample editor
