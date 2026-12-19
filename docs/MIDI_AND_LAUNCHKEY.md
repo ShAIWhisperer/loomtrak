@@ -81,7 +81,7 @@ This guide explains every supported message, mode, mapping and LED color.
 |---|---|---|
 | Note On, velocity 1–127 | `0x9n` | Preview, step entry and/or live recording (see below). |
 | Note On, velocity 0 | `0x9n` | Treated exactly like **Note Off** for that note. |
-| Note Off | `0x8n` | Releases the key; ends preview or schedules/records note-off behavior. |
+| Note Off | `0x8n` | Releases the key; stops the preview (sound and sample-preview playhead) or schedules/records note-off behavior. Releasing the last held key always clears the preview voice. |
 | Control Change 64 | `0xBn` | **Sustain pedal**: value ≥ 64 = down, < 64 = up. |
 | Control Change 120 / 123 | `0xBn` | All Sound Off / All Notes Off: clears held and sustained notes and stops previews. |
 | Program Change | `0xCn` | Parsed but not interpreted (no sound change). |

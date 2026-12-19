@@ -2310,6 +2310,18 @@ impl Engine {
                 pv.vol_env_tick = st.tick;
                 pv.vol_env_pos = st.pos;
                 pv.env_vol = val as f32 / 64.0;
+                // A non-sustaining/non-looping volume envelope that has run
+                // to zero means the preview is silent; end it so the sample
+                // playhead stops together with the sound.
+                let last = ins.vol_env.points.last().copied();
+                let done = !ins.vol_env.sustain_enabled()
+                    && !ins.vol_env.loop_enabled()
+                    && last.map(|(tick, value)| value == 0 && pv.vol_env_tick >= tick as i32)
+                        == Some(true);
+                if done {
+                    self.preview = None;
+                    return;
+                }
             } else {
                 pv.env_vol = 1.0;
             }
@@ -2871,6 +2883,38 @@ mod tests {
         assert!(
             max_ratio / min_ratio < 1.02,
             "limiter should not waveshape the waveform: ratio {min_ratio}..{max_ratio}"
+        );
+    }
+
+    #[test]
+    fn preview_stops_playhead_when_volume_envelope_reaches_silence() {
+        let mut m = Module::new(1);
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: vec![0.5; 4],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 4,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            vol_env: Envelope {
+                points: vec![(0, 64), (1, 0)],
+                flags: 0x01, // On, no sustain/loop
+                ..Envelope::default()
+            },
+            ..Instrument::default()
+        };
+        let mut e = Engine::new(m, 8000);
+        e.preview_note_on(1, 49);
+        assert!(e.preview_sample_pos(1, 0).is_some());
+        let mut buf = vec![0.0f32; 2 * 500];
+        e.render(&mut buf);
+        assert!(
+            e.preview_sample_pos(1, 0).is_none(),
+            "silent looped preview must stop once its envelope ends"
         );
     }
 

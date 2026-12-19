@@ -5145,3 +5145,89 @@ fn pause_and_stop_snap_follow_to_row_line_and_highlight_selected_row_number() {
         (row5_y..row5_y + PAT_ROW_H).any(|y| frame.px[y as usize * SCREEN_W + x as usize] == YELLOW)
     }));
 }
+
+#[test]
+fn midi_release_clears_preview_playhead_and_stale_key_state() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+
+    // Normal MIDI note-on starts a long (low-pitched) one-shot preview; release
+    // must stop both the sound and sample preview playhead.
+    app.handle_midi_event(MidiEvent::NoteOn {
+        channel: 0,
+        note: 12,
+        velocity: 100,
+    });
+    let mut buf = vec![0.0f32; 2 * 1000];
+    app.lock().render(&mut buf);
+    assert!(app.lock().preview_sample_pos(1, 0).is_some());
+    app.handle_midi_event(MidiEvent::NoteOff {
+        channel: 0,
+        note: 12,
+    });
+    assert!(
+        app.lock().preview_sample_pos(1, 0).is_none(),
+        "MIDI release must clear the preview playhead"
+    );
+    assert!(!app.preview_active);
+    assert!(!app.midi_preview_owned);
+
+    // Even if the UI preview flag got out of sync, releasing the last MIDI key
+    // still clears the engine preview voice via the MIDI-owned marker.
+    app.handle_midi_event(MidiEvent::NoteOn {
+        channel: 0,
+        note: 12,
+        velocity: 100,
+    });
+    app.preview_active = false;
+    app.handle_midi_event(MidiEvent::NoteOff {
+        channel: 0,
+        note: 12,
+    });
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+
+    // A release whose note no longer matches the active note still stops the
+    // preview once no keys remain held (stale active-note desync).
+    app.handle_midi_event(MidiEvent::NoteOn {
+        channel: 0,
+        note: 12,
+        velocity: 100,
+    });
+    app.midi_active_note = Some(64);
+    app.handle_midi_event(MidiEvent::NoteOff {
+        channel: 0,
+        note: 12,
+    });
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+
+    // Keys released while contextual help is open are not left as ghosts.
+    app.handle_midi_event(MidiEvent::NoteOn {
+        channel: 0,
+        note: 60,
+        velocity: 100,
+    });
+    assert!(app.preview_active);
+    app.open_context_help();
+    assert!(!app.preview_active);
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+    app.close_context_help();
+    app.handle_midi_event(MidiEvent::NoteOff {
+        channel: 0,
+        note: 60,
+    });
+    assert!(app.midi_keys_down.is_empty());
+    // A subsequent note preview plays and releases normally.
+    app.handle_midi_event(MidiEvent::NoteOn {
+        channel: 0,
+        note: 62,
+        velocity: 100,
+    });
+    assert!(app.preview_active);
+    app.handle_midi_event(MidiEvent::NoteOff {
+        channel: 0,
+        note: 62,
+    });
+    assert!(!app.preview_active);
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+}

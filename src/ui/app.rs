@@ -810,6 +810,9 @@ pub struct App {
     pub preview_active: bool,
     pub sample_preview_active: bool,
     pub preview_note: Option<u8>,
+    /// True when the active engine preview was started by a MIDI note-on, so
+    /// release always clears it even if another UI flag changed meanwhile.
+    pub midi_preview_owned: bool,
 
     // MIDI keyboard input state
     pub midi_keys_down: Vec<u8>,
@@ -925,6 +928,7 @@ impl App {
             preview_active: false,
             sample_preview_active: false,
             preview_note: None,
+            midi_preview_owned: false,
             midi_keys_down: Vec::new(),
             midi_sustained: Vec::new(),
             midi_sustain: false,
@@ -975,7 +979,11 @@ impl App {
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
+        self.midi_preview_owned = false;
         self.midi_active_note = None;
+        self.midi_keys_down.clear();
+        self.midi_sustained.clear();
+        self.midi_sustain = false;
         self.mixer_drag = None;
         self.fx_drag = None;
         self.context_help = Some(ContextHelpState::new(target));
@@ -1006,6 +1014,8 @@ impl App {
             self.sample_preview_active = false;
             self.preview_active = false;
             self.preview_note = None;
+            self.midi_preview_owned = false;
+            self.midi_active_note = None;
             self.set_status("Sample preview stopped");
             return;
         }
@@ -1030,7 +1040,10 @@ impl App {
             self.sample_preview_active = true;
             self.preview_active = false;
             self.preview_note = None;
+            self.midi_preview_owned = false;
             self.midi_active_note = None;
+            self.midi_keys_down.clear();
+            self.midi_sustained.clear();
             self.set_status("Sample preview playing - PLAY/Space stops");
         }
     }
@@ -1620,6 +1633,7 @@ impl App {
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
+        self.midi_preview_owned = false;
         self.midi_keys_down.clear();
         self.midi_sustained.clear();
         self.midi_sustain = false;
@@ -4819,6 +4833,10 @@ impl App {
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
+        self.midi_preview_owned = false;
+        self.midi_active_note = None;
+        self.midi_keys_down.clear();
+        self.midi_sustained.clear();
         self.selected_instrument = 1;
         self.selected_sample = 0;
         self.inst_list_scroll = 0;
@@ -5160,6 +5178,7 @@ impl App {
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
+        self.midi_preview_owned = false;
         self.lock().stop_preview();
     }
 
@@ -5664,6 +5683,7 @@ impl App {
         self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
+        self.midi_preview_owned = false;
     }
 
     // ---- Action dispatch ----------------------------------------------------
@@ -5671,11 +5691,12 @@ impl App {
     pub fn execute_action(&mut self, action: Action) {
         match action {
             Action::Tab(s) => {
-                if self.sample_preview_active && s != self.screen {
+                if s != self.screen && (self.sample_preview_active || self.preview_active) {
                     self.lock().stop_preview();
                     self.sample_preview_active = false;
                     self.preview_active = false;
                     self.preview_note = None;
+                    self.midi_preview_owned = false;
                 }
                 self.screen = s;
                 self.num_edit = None;
@@ -5777,6 +5798,7 @@ impl App {
                 self.preview_active = false;
                 self.sample_preview_active = false;
                 self.preview_note = None;
+                self.midi_preview_owned = false;
                 self.set_status("Stopped");
             }
             Action::InstrPrev => {

@@ -849,7 +849,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (125 tests)
+cargo test                 # library unit tests + UI integration tests (127 tests)
 cargo build --release
 ```
 

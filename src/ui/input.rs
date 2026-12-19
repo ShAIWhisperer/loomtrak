@@ -227,20 +227,25 @@ impl App {
                 self.lock().stop_preview();
                 self.sample_preview_active = false;
             }
-        } else if self.preview_active && self.midi_active_note.is_none() && !still_keyboard {
+        } else if (self.preview_active || self.midi_preview_owned)
+            && self.midi_active_note.is_none()
+            && !still_keyboard
+        {
             self.lock().stop_preview();
             self.preview_active = false;
             self.preview_note = None;
+            self.midi_preview_owned = false;
         }
     }
 
     fn stop_preview_if_active(&mut self) {
-        if self.preview_active || self.sample_preview_active {
+        if self.preview_active || self.sample_preview_active || self.midi_preview_owned {
             self.lock().stop_preview();
             self.preview_active = false;
             self.sample_preview_active = false;
             self.preview_note = None;
         }
+        self.midi_preview_owned = false;
         self.midi_active_note = None;
     }
 
@@ -254,6 +259,7 @@ impl App {
     /// Apply a real MIDI input event with its source port classification.
     pub fn handle_midi_input_event(&mut self, input: MidiInputEvent) {
         if self.context_help.is_some() {
+            self.drop_midi_key_if_released(input.event);
             return;
         }
         if matches!(self.dialog, Some(Dialog::SoundLab(_))) {
@@ -261,12 +267,37 @@ impl App {
             return;
         }
         if self.dialog.is_some() {
+            self.drop_midi_key_if_released(input.event);
             return;
         }
         if input.port != MidiPortKind::Generic && self.handle_launchkey_event(input.event) {
             return;
         }
         self.handle_midi_event(input.event);
+    }
+
+    /// Keep held-key bookkeeping correct when a dialog/help swallows MIDI
+    /// input: a release received while the dialog is open still removes the
+    /// key so it cannot become a ghost that restarts later.
+    fn drop_midi_key_if_released(&mut self, event: MidiEvent) {
+        match event {
+            MidiEvent::NoteOff { note, .. }
+            | MidiEvent::NoteOn {
+                note, velocity: 0, ..
+            } => {
+                self.midi_keys_down.retain(|&n| n != note);
+                self.midi_sustained.retain(|&n| n != note);
+            }
+            MidiEvent::ControlChange {
+                controller: 120 | 123,
+                value,
+                ..
+            } if value > 0 => {
+                self.midi_keys_down.clear();
+                self.midi_sustained.clear();
+            }
+            _ => {}
+        }
     }
 
     /// Apply one MIDI input event (note preview, pattern entry, sustain pedal).
@@ -742,7 +773,9 @@ impl App {
         }
         self.midi_sustained.retain(|&n| n != midi_note);
         self.release_live_recorded(LiveNoteSource::Midi(midi_note));
-        if self.midi_active_note == Some(midi_note) {
+        if self.midi_active_note == Some(midi_note)
+            || (self.midi_keys_down.is_empty() && self.midi_sustained.is_empty())
+        {
             self.midi_retrigger_from_held();
         }
     }
@@ -814,11 +847,14 @@ impl App {
         self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
+        self.midi_preview_owned = true;
     }
 
     fn stop_midi_preview(&mut self) {
         self.midi_active_note = None;
-        if self.preview_active {
+        let owned = self.midi_preview_owned;
+        self.midi_preview_owned = false;
+        if self.preview_active || owned {
             self.lock().stop_preview();
             self.preview_active = false;
             self.preview_note = None;
@@ -856,6 +892,7 @@ impl App {
         self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
+        self.midi_preview_owned = false;
         true
     }
 
@@ -1181,6 +1218,7 @@ impl App {
                 self.sample_preview_active = false;
                 self.preview_active = true;
                 self.preview_note = Some(note);
+                self.midi_preview_owned = false;
                 self.record_live_note(note, LiveNoteSource::Keyboard);
                 return;
             }
@@ -1388,6 +1426,7 @@ impl App {
                 self.sample_preview_active = false;
                 self.preview_active = true;
                 self.preview_note = Some(note);
+                self.midi_preview_owned = false;
                 if self.edit_mode {
                     if self.step_entry_allowed() {
                         self.write_note_at_cursor(note);
