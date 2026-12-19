@@ -10,8 +10,36 @@ use std::sync::OnceLock;
 use crate::model::*;
 
 pub const SCOPE_LEN: usize = 512;
-const MASTER_GAIN: f32 = 0.55;
 const INTERNAL_CHANNELS: usize = MAX_CHANNELS;
+/// Default master output gain (percent). 100 = unity gain.
+pub const DEFAULT_MASTER_VOLUME: u8 = 100;
+/// Highest master output gain (percent).
+pub const MAX_MASTER_VOLUME: u8 = 200;
+/// Default per-channel mixer fader gain (percent). 100 = unity gain.
+pub const DEFAULT_CHANNEL_VOLUME: u8 = 100;
+/// Highest per-channel mixer fader gain (percent).
+pub const MAX_CHANNEL_VOLUME: u8 = 200;
+
+/// Snapshot of the user mixer state, used to make background WAV exports
+/// match the live mix (fader levels, master volume, mute and solo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MixSnapshot {
+    pub master_volume: u8,
+    pub channel_volume: [u8; MAX_CHANNELS],
+    pub mute: [bool; MAX_CHANNELS],
+    pub solo: [bool; MAX_CHANNELS],
+}
+
+impl Default for MixSnapshot {
+    fn default() -> Self {
+        Self {
+            master_volume: DEFAULT_MASTER_VOLUME,
+            channel_volume: [DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
+            mute: [false; MAX_CHANNELS],
+            solo: [false; MAX_CHANNELS],
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayMode {
@@ -326,6 +354,15 @@ struct PreviewState {
     pan: f32,
 }
 
+#[derive(Clone)]
+struct RawPreview {
+    sample: Sample,
+    pos: f64,
+    step: f64,
+    volume: f32,
+    pan: f32,
+}
+
 pub struct Engine {
     pub module: Module,
     pub mix_rate: u32,
@@ -346,6 +383,13 @@ pub struct Engine {
     pub speed: u32,
     pub bpm: u32,
     pub global_volume: u8,
+    /// Row-pair swing percentage (20..80; 50 = straight). Even rows are
+    /// stretched to 2*s and odd rows shortened to 2*(1-s) of the base tick.
+    pub swing: u8,
+    /// User master output gain in percent (0..=200; 100 = unity).
+    pub master_volume: u8,
+    /// User per-channel mixer fader gains in percent (0..=200; 100 = unity).
+    pub channel_volume: [u8; MAX_CHANNELS],
     channels: [Channel; INTERNAL_CHANNELS],
     pub mute: [bool; MAX_CHANNELS],
     pub solo: [bool; MAX_CHANNELS],
@@ -359,6 +403,8 @@ pub struct Engine {
     pub elapsed_seconds: f64,
     pub total_ticks: u64,
     preview: Option<PreviewState>,
+    /// Direct preview of an in-memory sample (Sound Lab before committing).
+    raw_preview: Option<RawPreview>,
     // Metering / UI data
     pub vu_l: [f32; MAX_CHANNELS],
     pub vu_r: [f32; MAX_CHANNELS],
@@ -388,6 +434,9 @@ impl Engine {
             speed,
             bpm,
             global_volume: 64,
+            swing: 50,
+            master_volume: DEFAULT_MASTER_VOLUME,
+            channel_volume: [DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
             channels: [Channel::silent(); INTERNAL_CHANNELS],
             mute: [false; MAX_CHANNELS],
             solo: [false; MAX_CHANNELS],
@@ -401,6 +450,7 @@ impl Engine {
             elapsed_seconds: 0.0,
             total_ticks: 0,
             preview: None,
+            raw_preview: None,
             vu_l: [0.0; MAX_CHANNELS],
             vu_r: [0.0; MAX_CHANNELS],
             peak_l: [0.0; MAX_CHANNELS],
@@ -417,13 +467,15 @@ impl Engine {
         }
     }
 
-    /// Replace the module and stop playback. Mute/solo states are preserved.
+    /// Replace the module and stop playback. User mixer state (mute/solo,
+    /// master and channel volumes) is preserved.
     pub fn set_module(&mut self, module: Module) {
         self.stop();
         self.module = module;
         self.speed = self.module.speed.max(1) as u32;
         self.bpm = self.module.bpm.clamp(MIN_BPM, MAX_BPM) as u32;
         self.global_volume = 64;
+        self.swing = 50;
         self.song_pos = 0;
         self.pattern_index = self.module.pattern_for_order(0);
         self.row = 0;
@@ -483,6 +535,7 @@ impl Engine {
         self.playing = true;
         self.tick = 0;
         self.preview = None;
+        self.raw_preview = None;
         self.run_tick_zero(true);
         self.frames_left = self.tick_duration_frames();
     }
@@ -497,6 +550,7 @@ impl Engine {
         self.playing = true;
         self.tick = 0;
         self.preview = None;
+        self.raw_preview = None;
         self.run_tick_zero(true);
         self.frames_left = self.tick_duration_frames();
     }
@@ -544,6 +598,7 @@ impl Engine {
         self.paused = false;
         self.queued_jam_order = None;
         self.preview = None;
+        self.raw_preview = None;
         for ch in self.channels.iter_mut() {
             ch.active = false;
             ch.final_vol = 0.0;
@@ -556,6 +611,37 @@ impl Engine {
     /// Stop or pause? This clone stops cleanly; kept as a separate name for UI.
     pub fn stop_preview(&mut self) {
         self.preview = None;
+        self.raw_preview = None;
+    }
+
+    /// Preview an in-memory sample directly (Sound Lab preview) without
+    /// modifying the module instrument/sample list.
+    pub fn preview_raw_sample(&mut self, sample: Sample, note: u8) {
+        self.preview = None;
+        if sample.data.is_empty() || note == 0 || note >= NOTE_OFF {
+            self.raw_preview = None;
+            return;
+        }
+        let actual = note as i32 + sample.rel_note as i32;
+        if !(1..=121).contains(&actual) {
+            self.raw_preview = None;
+            return;
+        }
+        let period = note_period(self.module.linear(), actual, sample.finetune);
+        let step = period_to_step(period, self.module.linear(), self.mix_rate);
+        let volume = 0.62 * (sample.volume as f32 / 64.0).clamp(0.25, 1.0);
+        let pan = sample.panning as f32;
+        self.raw_preview = Some(RawPreview {
+            sample,
+            pos: 0.0,
+            step,
+            volume,
+            pan,
+        });
+    }
+
+    pub fn stop_raw_preview(&mut self) {
+        self.raw_preview = None;
     }
 
     pub fn is_muted_by_user(&self, ch: usize) -> bool {
@@ -565,7 +651,45 @@ impl Engine {
     }
 
     pub fn channel_final_volume(&self, ch: usize) -> f32 {
-        self.channels.get(ch).map(|c| c.final_vol).unwrap_or(0.0)
+        self.channels.get(ch).map(|c| c.final_vol).unwrap_or(0.0) * self.channel_gain(ch)
+    }
+
+    /// Master output gain as a linear multiplier (100% = 1.0).
+    pub fn master_gain(&self) -> f32 {
+        self.master_volume as f32 / 100.0
+    }
+
+    /// Per-channel mixer fader gain as a linear multiplier (100% = 1.0).
+    pub fn channel_gain(&self, ch: usize) -> f32 {
+        self.channel_volume
+            .get(ch)
+            .copied()
+            .unwrap_or(DEFAULT_CHANNEL_VOLUME) as f32
+            / 100.0
+    }
+
+    /// Capture the current user mixer state for offline mixdown.
+    pub fn mix_snapshot(&self) -> MixSnapshot {
+        MixSnapshot {
+            master_volume: self.master_volume,
+            channel_volume: self.channel_volume,
+            mute: self.mute,
+            solo: self.solo,
+        }
+    }
+
+    /// Apply a mixer snapshot (used by background WAV export).
+    pub fn apply_mix_snapshot(&mut self, mix: &MixSnapshot) {
+        self.master_volume = mix.master_volume.min(MAX_MASTER_VOLUME);
+        for (dst, &src) in self
+            .channel_volume
+            .iter_mut()
+            .zip(mix.channel_volume.iter())
+        {
+            *dst = src.min(MAX_CHANNEL_VOLUME);
+        }
+        self.mute = mix.mute;
+        self.solo = mix.solo;
     }
 
     pub fn channel_is_active(&self, ch: usize) -> bool {
@@ -581,7 +705,77 @@ impl Engine {
     }
 
     fn tick_duration_frames(&self) -> f64 {
-        self.mix_rate as f64 * 2.5 / self.bpm.max(1) as f64
+        let base = self.mix_rate as f64 * 2.5 / self.bpm.max(1) as f64;
+        let s = self.swing.clamp(20, 80) as f64 / 100.0;
+        let factor = if (s - 0.5).abs() < 0.005 {
+            1.0
+        } else if self.row % 2 == 0 {
+            2.0 * s
+        } else {
+            2.0 * (1.0 - s)
+        };
+        base * factor
+    }
+
+    /// Update the live tempo and keep the song header in sync.
+    pub fn set_bpm(&mut self, bpm: u32) {
+        let bpm = bpm.clamp(MIN_BPM as u32, MAX_BPM as u32);
+        self.bpm = bpm;
+        self.module.bpm = bpm as u16;
+    }
+
+    /// Update the live ticks/row speed and keep the song header in sync.
+    pub fn set_speed(&mut self, speed: u32) {
+        let speed = speed.clamp(1, MAX_SPEED as u32);
+        self.speed = speed;
+        self.module.speed = speed as u16;
+    }
+
+    pub fn set_swing(&mut self, swing: u8) {
+        self.swing = swing.clamp(20, 80);
+    }
+
+    /// Set the user master output gain in percent (0..=200).
+    pub fn set_master_volume(&mut self, volume: u8) {
+        self.master_volume = volume.min(MAX_MASTER_VOLUME);
+    }
+
+    /// Adjust the master output gain by a signed percentage delta.
+    pub fn adjust_master_volume(&mut self, delta: i32) {
+        let next = (self.master_volume as i32 + delta).clamp(0, MAX_MASTER_VOLUME as i32) as u8;
+        self.set_master_volume(next);
+    }
+
+    /// Set one channel's mixer fader gain in percent (0..=200).
+    pub fn set_channel_volume(&mut self, ch: usize, volume: u8) {
+        if let Some(slot) = self.channel_volume.get_mut(ch) {
+            *slot = volume.min(MAX_CHANNEL_VOLUME);
+        }
+    }
+
+    /// Adjust one channel's mixer fader gain by a signed percentage delta.
+    pub fn adjust_channel_volume(&mut self, ch: usize, delta: i32) {
+        if let Some(slot) = self.channel_volume.get_mut(ch) {
+            *slot = (*slot as i32 + delta).clamp(0, MAX_CHANNEL_VOLUME as i32) as u8;
+        }
+    }
+
+    /// Update the live global volume and refresh active channel gains.
+    pub fn set_global_volume(&mut self, volume: u8) {
+        self.global_volume = volume.min(64);
+        let n = self.module.channels.min(INTERNAL_CHANNELS);
+        for ch in 0..n {
+            self.update_channel(ch);
+        }
+    }
+
+    /// Immediately silence one mixer channel (Launchkey Stop pad).
+    pub fn stop_channel(&mut self, ch: usize) {
+        if let Some(c) = self.channels.get_mut(ch) {
+            c.active = false;
+            c.final_vol = 0.0;
+            c.final_period = 0;
+        }
     }
 
     // ---- Instrument helpers ------------------------------------------------
@@ -1706,6 +1900,7 @@ impl Engine {
     // ---- Preview (keyjazz) -------------------------------------------------
 
     pub fn preview_note_on(&mut self, instrument: u8, note: u8) {
+        self.raw_preview = None;
         if note == 0 || note >= NOTE_OFF {
             self.preview = None;
             return;
@@ -1723,6 +1918,7 @@ impl Engine {
 
     /// Preview one specific sample of an instrument (used by the sample editor).
     pub fn preview_sample_on(&mut self, instrument: u8, sample_idx: usize, note: u8) {
+        self.raw_preview = None;
         if note == 0 || note >= NOTE_OFF {
             self.preview = None;
             return;
@@ -1844,11 +2040,12 @@ impl Engine {
             let v = read_sample_cubic(smp, ch.pos).clamp(-4.0, 4.0);
             let pan = ch.final_pan.clamp(0, 255) as f32 / 255.0;
             let ang = pan * FRAC_PI_2;
-            let l = v * ch.final_vol * ang.cos();
-            let r = v * ch.final_vol * ang.sin();
+            let gain = ch.final_vol * self.channel_volume[i].min(MAX_CHANNEL_VOLUME) as f32 / 100.0;
+            let l = v * gain * ang.cos();
+            let r = v * gain * ang.sin();
             out_l += l;
             out_r += r;
-            let peak = (v * ch.final_vol).abs() * FRAC_1_SQRT_2;
+            let peak = (v * gain).abs() * FRAC_1_SQRT_2;
             if peak > self.peak_l[i] {
                 self.peak_l[i] = peak;
             }
@@ -1859,10 +2056,42 @@ impl Engine {
             self.channels[i] = ch;
         }
         self.mix_preview(&mut out_l, &mut out_r);
-        let master = MASTER_GAIN;
+        self.mix_raw_preview(&mut out_l, &mut out_r);
+        let master = self.master_gain();
         let l = soft_limit(out_l * master);
         let r = soft_limit(out_r * master);
         (l, r, (l + r) * 0.5)
+    }
+
+    fn mix_raw_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
+        let Some(mut rp) = self.raw_preview.take() else {
+            return;
+        };
+        let len = rp.sample.data.len() as f64;
+        if len <= 0.0 {
+            return;
+        }
+        if rp.pos >= len && rp.sample.loop_type == LoopType::None {
+            return;
+        }
+        let v = read_sample_cubic(&rp.sample, rp.pos).clamp(-4.0, 4.0);
+        let pan = (rp.pan / 255.0).clamp(0.0, 1.0);
+        let ang = pan * FRAC_PI_2;
+        *out_l += v * rp.volume * ang.cos();
+        *out_r += v * rp.volume * ang.sin();
+        rp.pos += rp.step;
+        if rp.sample.has_valid_loop() {
+            let ls = rp.sample.loop_start as f64;
+            let ll = rp.sample.loop_length as f64;
+            if rp.sample.loop_type == LoopType::Forward && rp.pos >= ls + ll {
+                rp.pos = ls + (rp.pos - ls).rem_euclid(ll);
+            } else if rp.sample.loop_type == LoopType::PingPong && rp.pos >= ls + 2.0 * ll {
+                rp.pos = ls + (rp.pos - ls).rem_euclid(2.0 * ll);
+            }
+            self.raw_preview = Some(rp);
+        } else if rp.pos < len {
+            self.raw_preview = Some(rp);
+        }
     }
 
     fn mix_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
@@ -1968,7 +2197,7 @@ impl Engine {
         if frames == 0 {
             return;
         }
-        if !self.playing && self.preview.is_none() {
+        if !self.playing && self.preview.is_none() && self.raw_preview.is_none() {
             for s in out.iter_mut().take(frames * 2) {
                 *s = 0.0;
             }
@@ -1982,7 +2211,8 @@ impl Engine {
                 let mut l = 0.0f32;
                 let mut r = 0.0f32;
                 self.mix_preview(&mut l, &mut r);
-                let master = MASTER_GAIN;
+                self.mix_raw_preview(&mut l, &mut r);
+                let master = self.master_gain();
                 out[f * 2] = soft_limit(l * master);
                 out[f * 2 + 1] = soft_limit(r * master);
             }
@@ -2012,7 +2242,8 @@ impl Engine {
             let mut l = 0.0f32;
             let mut r = 0.0f32;
             self.mix_preview(&mut l, &mut r);
-            let master = MASTER_GAIN;
+            self.mix_raw_preview(&mut l, &mut r);
+            let master = self.master_gain();
             let l = soft_limit(l * master);
             let r = soft_limit(r * master);
             out[f * 2] = l;
@@ -2256,6 +2487,104 @@ mod tests {
             right > left * 4.0,
             "panning envelope should shift preview right: L={left} R={right}"
         );
+    }
+
+    fn dc_module() -> Module {
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0];
+        m.patterns[0] = Pattern::new(1, 1);
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: vec![0.2; 64],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 64,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        m
+    }
+
+    #[test]
+    fn master_and_channel_volume_scale_output() {
+        let m = dc_module();
+        let sample = |master: u8, ch: u8| -> f32 {
+            let mut e = Engine::new(m.clone(), 44100);
+            e.set_master_volume(master);
+            e.set_channel_volume(0, ch);
+            e.play_song(0, 0);
+            let mut buf = vec![0.0f32; 2 * 128];
+            e.render(&mut buf);
+            buf[buf.len() - 2].abs()
+        };
+        let base = sample(100, 100);
+        assert!(base > 0.05, "base level too low: {base}");
+        // Values stay below the soft limiter knee, so scaling is linear.
+        assert!((sample(200, 100) - base * 2.0).abs() < 1e-4);
+        assert!((sample(50, 100) - base * 0.5).abs() < 1e-4);
+        assert!(sample(0, 100) < 1e-6);
+        assert!(sample(100, 0) < 1e-6);
+        assert!((sample(100, 50) - base * 0.5).abs() < 1e-4);
+        assert!((sample(100, 200) - base * 2.0).abs() < 1e-4);
+        assert!((sample(50, 50) - base * 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn mixer_volume_setters_snapshot_and_preservation() {
+        let mut e = Engine::new(Module::new(2), 44100);
+        assert_eq!(e.master_volume, DEFAULT_MASTER_VOLUME);
+        assert!(e
+            .channel_volume
+            .iter()
+            .all(|&v| v == DEFAULT_CHANNEL_VOLUME));
+        e.set_master_volume(250);
+        assert_eq!(e.master_volume, MAX_MASTER_VOLUME);
+        e.adjust_master_volume(-50);
+        assert_eq!(e.master_volume, 150);
+        e.adjust_master_volume(-999);
+        assert_eq!(e.master_volume, 0);
+        e.set_master_volume(125);
+        e.set_channel_volume(1, 255);
+        assert_eq!(e.channel_volume[1], MAX_CHANNEL_VOLUME);
+        e.adjust_channel_volume(1, -75);
+        assert_eq!(e.channel_volume[1], 125);
+        e.set_channel_volume(3, 80);
+        e.mute[0] = true;
+        e.solo[2] = true;
+
+        let snap = e.mix_snapshot();
+        let mut loaded = Engine::new(Module::new(4), 44100);
+        loaded.apply_mix_snapshot(&snap);
+        assert_eq!(loaded.master_volume, 125);
+        assert_eq!(loaded.channel_volume[1], 125);
+        assert_eq!(loaded.channel_volume[3], 80);
+        assert!(loaded.mute[0]);
+        assert!(loaded.solo[2]);
+
+        // Loading another module preserves the user's mixer settings.
+        e.set_module(build_demo_song());
+        assert_eq!(e.master_volume, 125);
+        assert_eq!(e.channel_volume[1], 125);
+        assert_eq!(e.channel_volume[3], 80);
+        assert!(e.mute[0]);
+        assert!(e.solo[2]);
     }
 
     #[test]
@@ -2700,5 +3029,33 @@ mod tests {
             &[(0, 0), (0, 1), (0, 0), (0, 1), (0, 2), (1, 3), (1, 4)],
             "visited: {visited:?}"
         );
+    }
+    #[test]
+    fn swing_stretches_even_rows_and_shortens_odd_rows() {
+        let mut m = Module::new(2);
+        m.speed = 1;
+        m.bpm = 125;
+        let mut e = Engine::new(m, 44100);
+        e.play_pattern(0, 0);
+        let straight = e.tick_duration_frames();
+        e.set_swing(66);
+        e.row = 0;
+        let even = e.tick_duration_frames();
+        e.row = 1;
+        let odd = e.tick_duration_frames();
+        assert!(even > straight);
+        assert!(odd < straight);
+        assert!(((even + odd) * 0.5 - straight).abs() < 0.001);
+        e.set_swing(20);
+        e.row = 0;
+        assert!(e.tick_duration_frames() < straight);
+        e.row = 1;
+        assert!(e.tick_duration_frames() > straight);
+        e.set_swing(10);
+        assert_eq!(e.swing, 20);
+        e.set_swing(200);
+        assert_eq!(e.swing, 80);
+        e.set_swing(50);
+        assert!((e.tick_duration_frames() - straight).abs() < 0.001);
     }
 }

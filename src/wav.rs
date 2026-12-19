@@ -168,7 +168,10 @@ pub fn wav_to_sample(wav: &WavData, name: &str) -> Sample {
 }
 
 fn wav_header(sample_rate: u32, data_len: u32) -> Vec<u8> {
-    let channels: u16 = 2;
+    wav_header_channels(sample_rate, 2, data_len)
+}
+
+fn wav_header_channels(sample_rate: u32, channels: u16, data_len: u32) -> Vec<u8> {
     let bits: u16 = 16;
     let mut out = Vec::with_capacity(44);
     out.extend_from_slice(b"RIFF");
@@ -257,6 +260,21 @@ impl WavStreamWriter {
 
 pub fn write_wav(path: &Path, sample_rate: u32, interleaved_stereo: &[f32]) -> Result<()> {
     let bytes = encode_wav(sample_rate, interleaved_stereo);
+    let file = File::create(path)?;
+    let mut w = BufWriter::new(file);
+    w.write_all(&bytes)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// Write a mono 16-bit PCM WAV. Used for exporting Starter Kit samples, which
+/// are mono XM sample data.
+pub fn write_wav_mono(path: &Path, sample_rate: u32, samples: &[f32]) -> Result<()> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut bytes = wav_header_channels(sample_rate, 1, data_len);
+    let mut pcm = Vec::new();
+    pcm16_bytes(samples, &mut pcm);
+    bytes.extend_from_slice(&pcm);
     let file = File::create(path)?;
     let mut w = BufWriter::new(file);
     w.write_all(&bytes)?;

@@ -28,6 +28,30 @@ pub const SIDEBAR_MIXER_H: i32 = 188;
 pub const SIDEBAR_MIX_CHANNELS: usize = 10;
 pub const SIDEBAR_MIX_ROW_H: i32 = 16;
 pub const SIDEBAR_MIX_Y: i32 = 202;
+/// Sidebar mixer inner x origin (matches the 2px panel inset).
+pub const SIDEBAR_MIX_OX: i32 = 642;
+pub const SIDEBAR_MIX_CH_X: i32 = SIDEBAR_MIX_OX + 4;
+pub const SIDEBAR_MIX_NOTE_X: i32 = SIDEBAR_MIX_OX + 22;
+pub const SIDEBAR_MIX_INS_X: i32 = SIDEBAR_MIX_OX + 48;
+pub const SIDEBAR_MIX_VOL_TEXT_X: i32 = SIDEBAR_MIX_OX + 76;
+pub const SIDEBAR_MIX_VOL_TEXT_W: i32 = 24;
+pub const SIDEBAR_MIX_VOL_BAR_X: i32 = SIDEBAR_MIX_OX + 104;
+pub const SIDEBAR_MIX_VOL_BAR_W: i32 = 60;
+pub const SIDEBAR_MIX_VU_X: i32 = SIDEBAR_MIX_OX + 168;
+pub const SIDEBAR_MIX_VU_W: i32 = 56;
+pub const SIDEBAR_MIX_MUTE_X: i32 = SIDEBAR_MIX_OX + 228;
+pub const SIDEBAR_MIX_SOLO_X: i32 = SIDEBAR_MIX_OX + 272;
+pub const SIDEBAR_MIX_BTN_W: i32 = 42;
+/// Master volume strip in the mixer panel footer.
+pub const SIDEBAR_MASTER_Y: i32 = SIDEBAR_MIXER_Y + SIDEBAR_MIXER_H - 14;
+pub const SIDEBAR_MASTER_H: i32 = 12;
+pub const SIDEBAR_MASTER_DEC_X: i32 = SIDEBAR_MIX_OX + 38;
+pub const SIDEBAR_MASTER_VAL_X: i32 = SIDEBAR_MIX_OX + 56;
+pub const SIDEBAR_MASTER_VAL_W: i32 = 32;
+pub const SIDEBAR_MASTER_INC_X: i32 = SIDEBAR_MIX_OX + 90;
+pub const SIDEBAR_MASTER_STEP_W: i32 = 14;
+pub const SIDEBAR_MASTER_BAR_X: i32 = SIDEBAR_MIX_OX + 108;
+pub const SIDEBAR_MASTER_BAR_W: i32 = 198;
 pub const SIDEBAR_INSPECTOR_Y: i32 = 380;
 pub const SIDEBAR_INSPECTOR_H: i32 = 142;
 
@@ -44,9 +68,12 @@ pub const PAT_HEADER_Y: i32 = 144;
 pub const PAT_HEADER_H: i32 = 10;
 pub const PAT_ROWS_Y: i32 = 154;
 pub const PAT_ROW_H: i32 = 10;
-pub const PAT_VISIBLE_ROWS: usize = 36;
-/// Horizontal channel scrollbar strip directly under the pattern rows.
-pub const PAT_SCROLL_Y: i32 = PAT_ROWS_Y + PAT_VISIBLE_ROWS as i32 * PAT_ROW_H;
+pub const PAT_VISIBLE_ROWS: usize = 35;
+/// Clickable Pattern toolbar (tools, edit step, wrap, record, copy scope, chord).
+pub const PAT_TOOLBAR_Y: i32 = PAT_ROWS_Y + PAT_VISIBLE_ROWS as i32 * PAT_ROW_H;
+pub const PAT_TOOLBAR_H: i32 = 10;
+/// Horizontal channel scrollbar strip directly under the pattern toolbar.
+pub const PAT_SCROLL_Y: i32 = PAT_TOOLBAR_Y + PAT_TOOLBAR_H;
 pub const PAT_SCROLL_H: i32 = 10;
 pub const PAT_CH_ARROW_L_X: i32 = 2;
 pub const PAT_CH_ARROW_W: i32 = 14;

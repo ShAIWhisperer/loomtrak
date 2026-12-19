@@ -8,6 +8,8 @@ pub mod midi;
 pub mod model;
 pub mod modfile;
 pub mod project;
+pub mod starter;
+pub mod synth;
 pub mod ui;
 pub mod wav;
 pub mod wavexport;

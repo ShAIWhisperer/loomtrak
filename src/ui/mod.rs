@@ -1,12 +1,15 @@
 //! GUI entry point, argument parsing and the main event loop.
 
 pub mod app;
+pub mod context_help;
 pub mod fb;
 pub mod fx_assist;
 pub mod icon;
 pub mod input;
 pub mod layout;
+pub mod pattern_tools;
 pub mod render;
+pub mod sound_lab;
 pub mod tutorial;
 
 use std::io::Write;
@@ -72,7 +75,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|lanepicker|info)"
+                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help)"
                             .into(),
                     );
                 }
@@ -189,6 +192,14 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             }
             "prompt" => app.open_rename_module(),
             "info" | "songinfo" => app.open_song_info(),
+            "tools" | "patterntools" => {
+                app.screen = Screen::Pattern;
+                app.open_pattern_tools();
+            }
+            "soundlab" | "sound-lab" | "sound" => {
+                app.screen = Screen::Instrument;
+                app.open_sound_lab();
+            }
             "fxassist" | "fx" => {
                 app.screen = Screen::Pattern;
                 app.open_fx_assist();
@@ -202,6 +213,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 app.screen = Screen::Arranger;
                 app.open_lane_picker();
             }
+            "help" | "contexthelp" | "context-help" => app.open_context_help(),
             other => return Err(format!("unknown --dialog value '{other}'")),
         }
     }
@@ -242,7 +254,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     // MIDI keyboard input: connect all available input ports automatically.
     let startup_status = app.status_message().map(str::to_string);
     let (midi_tx, midi_rx) = std::sync::mpsc::channel();
-    let _midi = if mute_midi {
+    let mut midi_handle = if mute_midi {
         None
     } else {
         match midi::start_midi_input(midi_tx) {
@@ -250,10 +262,15 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 if !handle.ports.is_empty() {
                     let names = handle.ports.join(", ");
                     eprintln!("loomtrak: MIDI input: {names}");
-                    let msg = match startup_status {
+                    let mut msg = match startup_status {
                         Some(base) => format!("{base} | MIDI: {names}"),
                         None => format!("MIDI input: {names}"),
                     };
+                    if !handle.launchkey_ports.is_empty() {
+                        app.launchkey_connected = true;
+                        msg.push_str(" | Launchkey ready");
+                        eprintln!("loomtrak: Launchkey controls mapped");
+                    }
                     app.set_status(msg);
                 }
                 Some(handle)
@@ -287,6 +304,13 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         app.handle_mouse(mx, my, down, shift, scroll);
         app.update_playback_follow();
         app.poll_wav_export();
+        if let Some(handle) = midi_handle.as_mut() {
+            if handle.has_launchkey_output() {
+                for message in app.launchkey_led_updates() {
+                    handle.send_launchkey(&message);
+                }
+            }
+        }
 
         // If no audio device is available, advance the engine with a wall-clock
         // driven silent render so playback, VU meters and scopes still work.

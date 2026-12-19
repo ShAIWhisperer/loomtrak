@@ -1,13 +1,16 @@
 //! Screen rendering for the tracker UI, written into a 960x540 logical framebuffer.
 
-use crate::engine::{Engine, PlayMode, SCOPE_LEN};
+use crate::engine::{Engine, PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME, SCOPE_LEN};
 use crate::model::*;
+use crate::synth;
 
 use super::app::*;
+use super::context_help;
 use super::fb::*;
 use super::fx_assist;
 use super::input::FILE_VISIBLE_ROWS;
 use super::layout::*;
+use super::pattern_tools;
 use super::tutorial;
 
 pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
@@ -17,7 +20,7 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
     draw_deck(&mut f, app, eng, &mut spots);
     draw_tabs(&mut f, app, eng, &mut spots);
     match app.screen {
-        Screen::Pattern => draw_pattern(&mut f, app, eng),
+        Screen::Pattern => draw_pattern(&mut f, app, eng, &mut spots),
         Screen::Instrument => {
             draw_instrument(&mut f, app, eng, &mut spots);
             draw_instrument_bottom(&mut f, app, eng);
@@ -37,6 +40,10 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
     if let Some(dialog) = &app.dialog {
         spots.clear();
         draw_modal(&mut f, app, eng, dialog, &mut spots);
+    }
+    if let Some(help) = &app.context_help {
+        spots.clear();
+        context_help::draw(&mut f, app, help, &mut spots);
     }
     (f, spots)
 }
@@ -61,7 +68,7 @@ fn draw_parts_owned(f: &mut Frame, x: i32, y: i32, parts: &[(String, u32)]) -> i
 // Top bar, deck, tabs, status
 // ---------------------------------------------------------------------------
 
-fn draw_top_bar(f: &mut Frame, _app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+fn draw_top_bar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     f.fill(0, 0, SCREEN_W as i32, TOP_H, PANEL_HEAD);
     f.hline(0, TOP_H - 1, SCREEN_W as i32, BLACK);
     f.text(6, 4, "Loom", LCYAN);
@@ -136,6 +143,12 @@ fn draw_top_bar(f: &mut Frame, _app: &App, eng: &Engine, spots: &mut Vec<Hotspot
         paused,
     );
     spot(spots, 570, 2, 56, 12, Action::PauseResume);
+    // Record arm (live note recording while playing).
+    let rec_on = app.live_record;
+    f.fill(632, 2, 44, 12, if rec_on { 0x660000 } else { 0x000044 });
+    f.rect(632, 2, 44, 12, if rec_on { LRED } else { PANEL_LINE_DIM });
+    f.text(642, 4, "REC", if rec_on { LRED } else { LGRAY });
+    spot(spots, 632, 2, 44, 12, Action::ToggleRecord);
     let (state, col) = if eng.playing {
         if eng.paused {
             ("PAUSED", YELLOW)
@@ -149,9 +162,10 @@ fn draw_top_bar(f: &mut Frame, _app: &App, eng: &Engine, spots: &mut Vec<Hotspot
     } else {
         ("STOPPED", LGRAY)
     };
-    f.text(634, 4, state, col);
-    f.text(696, 4, "DUAL-ENGINE TRACKER", 0x5577AA);
-    f.text(878, 4, "F1 HELP", 0x446688);
+    f.text(682, 4, state, col);
+    f.text(748, 4, "DUAL-ENGINE", 0x5577AA);
+    f.button(856, 2, 98, 12, "? HELP  F1", LGRAY, 0x000044, false);
+    spot(spots, 856, 2, 98, 12, Action::OpenContextHelp);
 }
 
 fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
@@ -585,7 +599,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         (Screen::Orders, "F12 ORDERS", 88),
         (Screen::Arranger, "MATRIX", 52),
         (Screen::Jam, "JAM", 40),
-        (Screen::Help, "F1 HELP", 64),
+        (Screen::Help, "MANUAL", 64),
     ];
     let mut x = 2;
     for (scr, label, w) in tabs {
@@ -695,8 +709,8 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
     f.fill(0, STATUS_Y, SCREEN_W as i32, STATUS_H, 0x000044);
     f.hline(0, STATUS_Y, SCREEN_W as i32, PANEL_LINE);
     let default_hint = match app.screen {
-        Screen::Pattern => "Enter FX Assist  Space Edit  [ ] Octave  Ctrl+Z Undo  F5/F6 Play",
-        Screen::Instrument => "Piano keys Z-M/Q-U preview. Click graph/fields to edit.",
+        Screen::Pattern => "Enter FX  Space Edit  Ctrl+1-9 Step  Ctrl+R Rec  Ins=Line",
+        Screen::Instrument => "Piano keys preview. Starter Kit / Sound Lab buttons.",
         Screen::Sample => "Piano keys preview. Drag wave=select; top lane=loop.",
         Screen::Orders => "Up/Dn order  Left/Right pattern  Ins/Del add/remove",
         Screen::Arranger => "Enter pick  Del prim  O off  Ins +slot  U new pat  Ctrl+Del -slot",
@@ -712,13 +726,22 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
     f.text(6, STATUS_Y + 4, &msg, msg_col);
 
     let right = match app.screen {
-        Screen::Pattern => format!(
-            "OCT{} CH{:02} INS{:02X} {}",
-            app.octave,
-            app.cursor_channel + 1,
-            app.selected_instrument,
-            if app.edit_mode { "EDIT" } else { "JAZZ" }
-        ),
+        Screen::Pattern => {
+            let scope = match app.copy_scope {
+                CopyScope::All => String::new(),
+                s => format!(" CP:{}", s.label()),
+            };
+            format!(
+                "OCT{} CH{:02} INS{:02X} STEP{} {}{}{}",
+                app.octave,
+                app.cursor_channel + 1,
+                app.selected_instrument,
+                app.edit_step,
+                if app.edit_mode { "EDIT" } else { "JAZZ" },
+                if app.live_record { " REC" } else { "" },
+                scope
+            )
+        }
         Screen::Instrument | Screen::Sample => {
             let n = eng
                 .module
@@ -766,7 +789,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
             )
         }
     };
-    let right = take_chars(&right, 20);
+    let right = take_chars(&right, 48);
     let rx = SCREEN_W as i32 - 6 - right.chars().count() as i32 * 8;
     f.text(rx, STATUS_Y + 4, &right, LCYAN);
 }
@@ -983,7 +1006,7 @@ fn draw_edit_field(
 // Pattern editor
 // ---------------------------------------------------------------------------
 
-fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine) {
+fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     let module = &eng.module;
     // Header strip.
     f.fill(0, PAT_HEADER_Y, MAIN_W, PAT_HEADER_H, 0x00002A);
@@ -1047,6 +1070,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine) {
     let pat_idx = app.current_pattern_index(module);
     let Some(pat) = module.pattern_at(pat_idx) else {
         f.text_center(MAIN_W / 2, 240, "Empty pattern", DGRAY);
+        draw_pattern_toolbar(f, app, spots);
         draw_pattern_channel_bar(f, app, module);
         return;
     };
@@ -1190,6 +1214,23 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine) {
         }
     }
 
+    let border_col = if app.live_record {
+        Some(LRED)
+    } else if app.edit_mode {
+        Some(0xCC8800)
+    } else {
+        None
+    };
+    if let Some(col) = border_col {
+        f.rect(
+            0,
+            PAT_ROWS_Y - 1,
+            MAIN_W,
+            PAT_VISIBLE_ROWS as i32 * PAT_ROW_H + 2,
+            col,
+        );
+    }
+
     // Row scrollbar on the right edge; click/drag is handled by input.
     f.scrollbar_v(
         PATTERN_ROWS_SCROLL_X,
@@ -1200,7 +1241,133 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine) {
         PAT_VISIBLE_ROWS,
         app.scroll_row,
     );
+    draw_pattern_toolbar(f, app, spots);
     draw_pattern_channel_bar(f, app, module);
+}
+
+fn pat_toolbar_button(
+    f: &mut Frame,
+    spots: &mut Vec<Hotspot>,
+    x: i32,
+    w: i32,
+    label: &str,
+    active: bool,
+    tint: u8,
+    action: Action,
+) {
+    let (bg, border, fg) = if active {
+        match tint {
+            1 => (0x660000, LRED, LRED),
+            2 => (0x553300, 0xCC8800, YELLOW),
+            _ => (CURSOR_BG, YELLOW, WHITE),
+        }
+    } else {
+        (0x000044, PANEL_LINE_DIM, LGRAY)
+    };
+    let y = PAT_TOOLBAR_Y;
+    f.fill(x, y, w, PAT_TOOLBAR_H, bg);
+    f.rect(x, y, w, PAT_TOOLBAR_H, border);
+    let tw = label.chars().count() as i32 * 8;
+    if tw <= w - 2 {
+        f.text(x + (w - tw) / 2, y + 1, label, fg);
+    }
+    spot(spots, x, y, w, PAT_TOOLBAR_H, action);
+}
+
+fn draw_pattern_toolbar(f: &mut Frame, app: &App, spots: &mut Vec<Hotspot>) {
+    let y = PAT_TOOLBAR_Y;
+    f.fill(0, y, MAIN_W, PAT_TOOLBAR_H, 0x000014);
+    f.hline(0, y, MAIN_W, PANEL_LINE_DIM);
+    let mut x = 2;
+    pat_toolbar_button(f, spots, x, 46, "TOOLS", false, 0, Action::OpenPatternTools);
+    x += 48;
+    f.text(x, y + 1, "STEP", LBLUE);
+    x += 34;
+    pat_toolbar_button(f, spots, x, 12, "-", false, 0, Action::EditStepDec);
+    x += 13;
+    f.fill(x, y + 1, 18, PAT_TOOLBAR_H - 2, BLACK);
+    f.rect(x, y + 1, 18, PAT_TOOLBAR_H - 2, PANEL_LINE_DIM);
+    let step_txt = format!("{:>2}", app.edit_step);
+    f.text(x + 1, y + 1, &step_txt, YELLOW);
+    x += 19;
+    pat_toolbar_button(f, spots, x, 12, "+", false, 0, Action::EditStepInc);
+    x += 14;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        42,
+        "WRAP",
+        app.pattern_wrap_next,
+        0,
+        Action::TogglePatternWrap,
+    );
+    x += 44;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        36,
+        "REC",
+        app.live_record,
+        1,
+        Action::ToggleRecord,
+    );
+    x += 38;
+    let cp_label = format!("CP:{}", app.copy_scope.short_label());
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        62,
+        &cp_label,
+        app.copy_scope != CopyScope::All,
+        0,
+        Action::CycleCopyScope,
+    );
+    x += 64;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        44,
+        "CHORD",
+        app.chord_mode,
+        0,
+        Action::ToggleChordMode,
+    );
+    x += 46;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        62,
+        app.chord_name(),
+        app.chord_mode,
+        0,
+        Action::CycleChordType,
+    );
+    x += 66;
+    let edit_label = if app.edit_mode { "EDIT ON" } else { "EDIT OFF" };
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        68,
+        edit_label,
+        app.edit_mode,
+        2,
+        Action::ToggleEditMode,
+    );
+    x += 70;
+    let sel_txt = match app.pattern_sel {
+        Some(sel) => {
+            let (r0, r1, c0, c1) = sel.bounds();
+            format!("SEL {}x{}", r1 - r0 + 1, c1 - c0 + 1)
+        }
+        None => "SEL --".to_string(),
+    };
+    f.text(x + 4, y + 1, &sel_txt, DGRAY);
 }
 
 /// Horizontal channel scrollbar under the pattern rows: `< CH 01-07/16 [thumb] >`.
@@ -1609,6 +1776,10 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
         &format!("SAMPLES ({}/16)", ins.samples.len()),
         LBLUE,
     );
+    f.button(438, 146, 76, 14, "Sound Lab", LGRAY, 0x000066, false);
+    spot(spots, 438, 146, 76, 14, Action::OpenSoundLab);
+    f.button(518, 146, 112, 14, "Starter Kit", LGRAY, 0x000066, false);
+    spot(spots, 518, 146, 112, 14, Action::LoadStarterKit);
 
     if ins.samples.is_empty() {
         f.text(328, 168, "No samples in this instrument yet.", DGRAY);
@@ -1829,6 +2000,10 @@ fn draw_sample(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
         LBLUE,
         32,
     );
+    f.button(438, 145, 76, 14, "Sound Lab", LGRAY, 0x000066, false);
+    spot(spots, 438, 145, 76, 14, Action::OpenSoundLab);
+    f.button(520, 145, 112, 14, "Starter Kit", LGRAY, 0x000066, false);
+    spot(spots, 520, 145, 112, 14, Action::LoadStarterKit);
     let name = smp
         .map(|s| s.name.as_str())
         .filter(|n| !n.is_empty())
@@ -2843,6 +3018,27 @@ fn draw_jam(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     }
 }
 
+/// Horizontal mixer fader (0..=max), with a tick marking unity (100%).
+fn draw_mixer_fader(f: &mut Frame, x: i32, y: i32, w: i32, value: u8, max: u8) {
+    let h = 7;
+    f.fill(x, y, w, h, BLACK);
+    let ratio = (value.min(max) as f32 / max.max(1) as f32).clamp(0.0, 1.0);
+    let filled = ((ratio * w as f32).round() as i32).clamp(0, w);
+    if filled > 0 {
+        let col = if value > 100 {
+            YELLOW
+        } else if value == 0 {
+            DGRAY
+        } else {
+            LCYAN
+        };
+        f.fill(x, y, filled, h, col);
+    }
+    f.rect(x, y, w, h, PANEL_LINE_DIM);
+    let unity = x + ((100.0 / max.max(1) as f32) * w as f32).round() as i32;
+    f.vline(unity, y - 1, h + 2, 0x7799BB);
+}
+
 // ---------------------------------------------------------------------------
 // Persistent right sidebar (orders, mixer, inspector)
 // ---------------------------------------------------------------------------
@@ -2980,7 +3176,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         } else {
             LCYAN
         };
-        f.text(ox + 6, ry + 4, &format!("{:02}", ch + 1), num_col);
+        f.text(SIDEBAR_MIX_CH_X, ry + 4, &format!("{:02}", ch + 1), num_col);
         let (ntxt, ncol) = if eng.playing && eng.channel_is_active(ch) {
             let n = eng.channel_note(ch);
             if n > 0 && n < NOTE_OFF {
@@ -2991,31 +3187,176 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         } else {
             ("...".into(), DGRAY)
         };
-        f.text(ox + 26, ry + 4, &ntxt, ncol);
+        f.text(SIDEBAR_MIX_NOTE_X, ry + 4, &ntxt, ncol);
         let ins = eng.channel_instrument(ch);
         f.text(
-            ox + 52,
+            SIDEBAR_MIX_INS_X,
             ry + 4,
             &format!("I{:02X}", ins),
             if ins > 0 { LGRAY } else { DGRAY },
+        );
+        let vol = eng.channel_volume.get(ch).copied().unwrap_or(100);
+        let vcol = if vol == 0 {
+            DGRAY
+        } else if muted {
+            RED
+        } else if vol > 100 {
+            YELLOW
+        } else if vol < 100 {
+            LBLUE
+        } else {
+            LGRAY
+        };
+        f.text(SIDEBAR_MIX_VOL_TEXT_X, ry + 4, &format!("{:3}", vol), vcol);
+        spot(
+            spots,
+            SIDEBAR_MIX_VOL_TEXT_X,
+            ry,
+            SIDEBAR_MIX_VOL_TEXT_W,
+            SIDEBAR_MIX_ROW_H,
+            Action::MixerVolumeReset(ch),
+        );
+        draw_mixer_fader(
+            f,
+            SIDEBAR_MIX_VOL_BAR_X,
+            ry + 4,
+            SIDEBAR_MIX_VOL_BAR_W,
+            vol,
+            MAX_CHANNEL_VOLUME,
         );
         let level = if eng.playing && !eng.is_muted_by_user(ch) {
             eng.vu_l[ch].max(eng.vu_r[ch])
         } else {
             0.0
         };
-        f.vu_bar(ox + 82, ry + 5, ox + 210, level, true);
-        f.button(ox + 214, ry + 1, 44, 14, "M", WHITE, 0x000066, muted);
-        spot(spots, ox + 214, ry + 1, 44, 14, Action::MixerMute(ch));
-        f.button(ox + 262, ry + 1, 44, 14, "S", WHITE, 0x000066, soloed);
-        spot(spots, ox + 262, ry + 1, 44, 14, Action::MixerSolo(ch));
+        f.vu_bar(
+            SIDEBAR_MIX_VU_X,
+            ry + 5,
+            SIDEBAR_MIX_VU_X + SIDEBAR_MIX_VU_W,
+            level,
+            true,
+        );
+        f.button(
+            SIDEBAR_MIX_MUTE_X,
+            ry + 1,
+            SIDEBAR_MIX_BTN_W,
+            14,
+            "M",
+            WHITE,
+            0x000066,
+            muted,
+        );
+        spot(
+            spots,
+            SIDEBAR_MIX_MUTE_X,
+            ry + 1,
+            SIDEBAR_MIX_BTN_W,
+            14,
+            Action::MixerMute(ch),
+        );
+        f.button(
+            SIDEBAR_MIX_SOLO_X,
+            ry + 1,
+            SIDEBAR_MIX_BTN_W,
+            14,
+            "S",
+            WHITE,
+            0x000066,
+            soloed,
+        );
+        spot(
+            spots,
+            SIDEBAR_MIX_SOLO_X,
+            ry + 1,
+            SIDEBAR_MIX_BTN_W,
+            14,
+            Action::MixerSolo(ch),
+        );
     }
-    f.text_lim(
-        ox + 6,
-        my + mh - 14,
-        "wheel: page  M: mute  S: solo",
-        0x446688,
-        36,
+    // Master output strip in the panel footer.
+    let master = eng.master_volume;
+    f.hline(ox + 2, SIDEBAR_MASTER_Y - 1, ow - 4, PANEL_LINE_DIM);
+    f.text(SIDEBAR_MIX_CH_X, SIDEBAR_MASTER_Y + 2, "MSTR", YELLOW);
+    f.button(
+        SIDEBAR_MASTER_DEC_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_STEP_W,
+        SIDEBAR_MASTER_H,
+        "-",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(
+        spots,
+        SIDEBAR_MASTER_DEC_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_STEP_W,
+        SIDEBAR_MASTER_H,
+        Action::MixerMasterStep(-5),
+    );
+    let mcol = if master == 0 {
+        DGRAY
+    } else if master > 100 {
+        YELLOW
+    } else if master < 100 {
+        LBLUE
+    } else {
+        LGRAY
+    };
+    f.fill(
+        SIDEBAR_MASTER_VAL_X,
+        SIDEBAR_MASTER_Y + 1,
+        SIDEBAR_MASTER_VAL_W,
+        SIDEBAR_MASTER_H - 2,
+        BLACK,
+    );
+    f.rect(
+        SIDEBAR_MASTER_VAL_X,
+        SIDEBAR_MASTER_Y + 1,
+        SIDEBAR_MASTER_VAL_W,
+        SIDEBAR_MASTER_H - 2,
+        PANEL_LINE_DIM,
+    );
+    f.text(
+        SIDEBAR_MASTER_VAL_X + 1,
+        SIDEBAR_MASTER_Y + 2,
+        &format!("{:3}%", master),
+        mcol,
+    );
+    spot(
+        spots,
+        SIDEBAR_MASTER_VAL_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_VAL_W,
+        SIDEBAR_MASTER_H,
+        Action::MixerMasterReset,
+    );
+    f.button(
+        SIDEBAR_MASTER_INC_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_STEP_W,
+        SIDEBAR_MASTER_H,
+        "+",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(
+        spots,
+        SIDEBAR_MASTER_INC_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_STEP_W,
+        SIDEBAR_MASTER_H,
+        Action::MixerMasterStep(5),
+    );
+    draw_mixer_fader(
+        f,
+        SIDEBAR_MASTER_BAR_X,
+        SIDEBAR_MASTER_Y + 2,
+        SIDEBAR_MASTER_BAR_W,
+        master,
+        MAX_MASTER_VOLUME,
     );
 
     // ---- Inspector ------------------------------------------------------
@@ -3091,6 +3432,9 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 None => "--".into(),
             };
             let clip_txt = match &app.pattern_clip {
+                Some(clip) if clip.scope != CopyScope::All => {
+                    format!("{}x{} {}", clip.rows, clip.cols, clip.scope.label())
+                }
                 Some(clip) => format!("{}x{}", clip.rows, clip.cols),
                 None => "--".into(),
             };
@@ -3101,16 +3445,17 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 app.undo.len()
             ));
             info.push(format!(
-                "FOLLOW {}  PAT {}",
+                "FOLLOW {}  PAT {}  CP {}",
                 if app.follow_playback { "ON" } else { "OFF" },
-                rows
+                rows,
+                app.copy_scope.label()
             ));
             &[
                 "Shift+Arrows select block",
-                "Ctrl+C/X/V copy/cut/paste",
-                "Ctrl+E interpolate  Ctrl+A all",
-                "Ctrl+Shift+Up/Dn transpose",
-                "Enter opens FX Assist picker",
+                "Ctrl+C/X/V block  +Shift track",
+                "Ctrl+Shift+F scope  Ctrl+E interp",
+                "Ctrl+P Tools  Enter FX Assist",
+                "Ctrl+H chord  Ctrl+W wrap",
             ]
         }
         Screen::Instrument => {
@@ -3332,7 +3677,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 "Enter next  Esc exit",
                 "Open button jumps to editor",
                 "Ctrl+T returns to tour",
-                "F1 full key reference",
+                "F1 opens contextual help",
             ]
         }
     };
@@ -3534,14 +3879,14 @@ fn draw_sample_stats(f: &mut Frame, app: &App, eng: &Engine) {
 fn draw_help(f: &mut Frame) {
     let left: [(&str, u32); 26] = [
         ("GLOBAL KEYS", YELLOW),
-        ("F1   Help / key reference", LGRAY),
+        ("F1   Context help for this screen", LGRAY),
         ("F2 Pattern  F3 Instr  F4 Sample", LGRAY),
         ("F5 Play song  F6 Pattern  F7 Cursor", LGRAY),
         ("F8 Stop  F12 Orders  Ctrl+J Live Jam", LGRAY),
         ("F9 Open F10 Save F11 WAV Ctrl+T Tour", LGRAY),
         ("Ctrl+M Export ProTracker MOD", LGRAY),
         ("Ctrl+O Open  Ctrl+S Save  Ctrl+N New", LGRAY),
-        ("Ctrl+I Import WAV sample", LGRAY),
+        ("Ctrl+Shift+D Sound Lab  Ctrl+I WAV", LGRAY),
         ("Ctrl+Z/Y Undo/Redo  Ctrl+F Follow", LGRAY),
         ("Ctrl+Up/Down Prev/next instrument", LGRAY),
         ("I Info  P Pause/Resume  Esc Stop", LGRAY),
@@ -3560,15 +3905,23 @@ fn draw_help(f: &mut Frame) {
         ("switch XM linear / ProTracker periods.", LGRAY),
         ("Ctrl+M exports 4-ch 31-sample MOD.", LGRAY),
     ];
-    let right: [(&str, u32); 28] = [
+    let right: [(&str, u32); 30] = [
         ("PATTERN EDITOR", YELLOW),
-        ("Space      Toggle edit mode", LGRAY),
+        ("Space      EDIT / JAZZ (starts OFF)", LGRAY),
         ("Arrows  Row/cursor; Shift=select block", LGRAY),
         ("Tab        Next channel", LGRAY),
         ("PgUp/Dn    16 rows; Home/End first/last", LGRAY),
         ("[ / ]      Octave down/up (or - /=)", LGRAY),
+        ("Ctrl+1-9/0 Edit step  Ctrl+-/= step", LGRAY),
+        ("Ctrl+R     Live record on/off", LGRAY),
+        ("Ins insert row  Shift+Del delete row", LGRAY),
         ("Delete     Clear cell or selection", LGRAY),
-        ("Ctrl+C/X/V Copy / cut / paste block", LGRAY),
+        ("Ctrl+C/X/V block copy/cut/paste", LGRAY),
+        ("Ctrl+Shift+C/X/V track copy/cut/paste", LGRAY),
+        ("Ctrl+Shift+F scope all/note+ins/note", LGRAY),
+        ("Ctrl+P     Pattern Tools (fill/fade)", LGRAY),
+        ("Ctrl+W     Pattern wrap next on/off", LGRAY),
+        ("Ctrl+H     Chord mode  +Shift = type", LGRAY),
         ("Ctrl+A     Select whole pattern", LGRAY),
         ("Ctrl+E     Interpolate volume/effect", LGRAY),
         ("Ctrl+Shift+Up/Dn    Transpose +-1 note", LGRAY),
@@ -3583,12 +3936,6 @@ fn draw_help(f: &mut Frame) {
         ("L/R=pan slide  T=tone portamento", LGRAY),
         ("EFFECT LETTERS (e.g. 047, 448, F06)", YELLOW),
         ("0-9 A-H K L P R T X", LGRAY),
-        ("JAM MODE (Ctrl+J)", YELLOW),
-        ("Space play/stop  Enter launch clip", LGRAY),
-        ("Up/Down clip  Left/Right page", LGRAY),
-        ("Piano keys preview; click=queue,", LGRAY),
-        ("Shift+click=launch immediately.", LGRAY),
-        ("Graph/fields edit; sample drag=select.", LGRAY),
     ];
     let mut y = 148;
     for (s, c) in left {
@@ -3610,8 +3957,8 @@ fn draw_help(f: &mut Frame) {
         ("Drag any edge/corner to resize; 16:9.", LGRAY),
         ("Default opens 1920x1080 (960x540 x2).", LGRAY),
         ("Orders sidebar: click or wheel.", LGRAY),
-        ("Mixer: M mute, S solo, wheel page.", LGRAY),
-        ("Inspector shows state and cursor cell.", LGRAY),
+        ("Mixer: drag vol bars, M/S, wheel page.", LGRAY),
+        ("MSTR = master; click value resets 100%.", LGRAY),
         ("", BLACK),
         ("PATTERN BLOCK TIPS", YELLOW),
         ("Selections span visible channels.", LGRAY),
@@ -3822,6 +4169,8 @@ fn draw_modal(f: &mut Frame, app: &App, eng: &Engine, dialog: &Dialog, spots: &m
         } => draw_prompt_modal(f, title, value, *max_len, help, spots),
         Dialog::File(state) => draw_file_modal(f, app, eng, state, spots),
         Dialog::FxAssist(state) => draw_fx_assist_modal(f, state, spots),
+        Dialog::PatternTools(state) => draw_pattern_tools_modal(f, app, state, spots),
+        Dialog::SoundLab(state) => draw_sound_lab_modal(f, app, eng, state, spots),
         Dialog::WavExport => draw_wav_export_modal(f, app, spots),
         Dialog::LanePicker(state) => draw_lane_picker_modal(f, eng, state, spots),
         Dialog::SongInfo => draw_song_info_modal(f, app, eng, spots),
@@ -3834,7 +4183,7 @@ fn draw_song_info_modal(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<
     let h = 214;
     let x = (SCREEN_W as i32 - w) / 2;
     let y = (SCREEN_H as i32 - h) / 2;
-    modal_frame(f, x, y, w, h, "SONG INFO");
+    modal_frame(f, spots, x, y, w, h, "SONG INFO");
 
     let label_x = x + 12;
     let val_x = x + 132;
@@ -3998,7 +4347,7 @@ fn draw_lane_picker_modal(
         state.slot,
         state.ch + 1
     );
-    modal_frame(f, x, y, w, h, &title);
+    modal_frame(f, spots, x, y, w, h, &title);
     let primary = module.pattern_for_order(state.slot);
     let cur_lane = module.lane_ref(state.slot, state.ch);
     let cur_txt = match cur_lane {
@@ -4111,7 +4460,7 @@ fn draw_wav_export_modal(f: &mut Frame, app: &App, spots: &mut Vec<Hotspot>) {
     let h = 156;
     let x = (SCREEN_W as i32 - w) / 2;
     let y = (SCREEN_H as i32 - h) / 2;
-    modal_frame(f, x, y, w, h, "EXPORTING WAV");
+    modal_frame(f, spots, x, y, w, h, "EXPORTING WAV");
     let Some(job) = app.wav_export.as_ref() else {
         return;
     };
@@ -4215,6 +4564,449 @@ fn wavexport_max_seconds() -> f64 {
     crate::wavexport::EXPORT_MAX_SECONDS
 }
 
+fn draw_pattern_tools_modal(
+    f: &mut Frame,
+    app: &App,
+    state: &pattern_tools::PatternToolsState,
+    spots: &mut Vec<Hotspot>,
+) {
+    let w = 620;
+    let h = 340;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    let title = match app.pattern_sel {
+        Some(sel) => {
+            let (r0, r1, c0, c1) = sel.bounds();
+            format!(
+                "PATTERN TOOLS   SELECTION {} ROWS x {} CH",
+                r1 - r0 + 1,
+                c1 - c0 + 1
+            )
+        }
+        None => "PATTERN TOOLS   NO SELECTION".into(),
+    };
+    modal_frame(f, spots, x, y, w, h, &title);
+
+    // Tool list.
+    let tools = pattern_tools::TOOLS;
+    let lx = x + 10;
+    let ly = y + 24;
+    let lw = 200;
+    let row_h = 24;
+    f.fill(lx, ly, lw, tools.len() as i32 * row_h, 0x000008);
+    f.rect(lx, ly, lw, tools.len() as i32 * row_h, PANEL_LINE);
+    for (idx, def) in tools.iter().enumerate() {
+        let ry = ly + idx as i32 * row_h;
+        let selected = idx == state.tool_index;
+        f.fill(
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            if selected {
+                CURSOR_BG
+            } else if idx % 2 == 0 {
+                0x000C1C
+            } else {
+                PANEL_BG
+            },
+        );
+        f.rect(
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            if selected { YELLOW } else { PANEL_LINE_DIM },
+        );
+        f.text(
+            lx + 8,
+            ry + 8,
+            &format!("{} {}", idx + 1, def.name),
+            if selected { YELLOW } else { WHITE },
+        );
+        spot(
+            spots,
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            Action::PatternToolSelect(idx),
+        );
+    }
+
+    // Detail panel.
+    let rx = x + 220;
+    let ry = y + 24;
+    let rw = w - 230;
+    let rh = 250;
+    f.fill(rx, ry, rw, rh, PANEL_BG);
+    f.rect(rx, ry, rw, rh, PANEL_LINE);
+    let def = state.tool();
+    f.text(rx + 10, ry + 8, def.name, YELLOW);
+    for (i, line) in wrap_text(def.desc, 44).iter().take(3).enumerate() {
+        f.text(rx + 10, ry + 22 + i as i32 * 10, line, LGRAY);
+    }
+    let sel_line = match app.pattern_sel {
+        Some(sel) => {
+            let (r0, r1, c0, c1) = sel.bounds();
+            format!(
+                "Selection rows {:02X}-{:02X}, ch {:02X}-{:02X}",
+                r0,
+                r1,
+                c0 + 1,
+                c1 + 1
+            )
+        }
+        None => "No block selection - Esc, then Shift+Arrows".into(),
+    };
+    f.text_lim(
+        rx + 10,
+        ry + 58,
+        &sel_line,
+        if app.pattern_sel.is_some() {
+            LCYAN
+        } else {
+            LRED
+        },
+        44,
+    );
+
+    let mut cy = ry + 80;
+    if def.controls.is_empty() {
+        f.text(
+            rx + 10,
+            cy,
+            "No parameters - Enter applies to the selection.",
+            0x6688AA,
+        );
+    }
+    for (ci, ctrl) in def.controls.iter().enumerate() {
+        let active = ci == state.active_control;
+        let prefix = if active { "> " } else { "  " };
+        f.text_lim(
+            rx + 10,
+            cy,
+            &format!("{}{}", prefix, ctrl.label),
+            if active { YELLOW } else { LBLUE },
+            20,
+        );
+        let val_txt =
+            pattern_tools::PatternToolsState::format_param(ctrl.param, state.get_param(ctrl.param));
+        let minus_x = rx + rw - 130;
+        let val_x = rx + rw - 114;
+        let plus_x = rx + rw - 52;
+        f.button(minus_x, cy - 3, 14, 14, "-", WHITE, 0x000066, false);
+        spot(
+            spots,
+            minus_x,
+            cy - 3,
+            14,
+            14,
+            Action::PatternToolStep(ctrl.param.index(), -1),
+        );
+        f.fill(val_x, cy - 3, 56, 14, BLACK);
+        f.rect(
+            val_x,
+            cy - 3,
+            56,
+            14,
+            if active { YELLOW } else { PANEL_LINE_DIM },
+        );
+        let vx = val_x + (56 - val_txt.chars().count() as i32 * 8) / 2;
+        f.text(vx, cy, &val_txt, if active { YELLOW } else { WHITE });
+        f.button(plus_x, cy - 3, 14, 14, "+", WHITE, 0x000066, false);
+        spot(
+            spots,
+            plus_x,
+            cy - 3,
+            14,
+            14,
+            Action::PatternToolStep(ctrl.param.index(), 1),
+        );
+        cy += 24;
+    }
+    if !state.message.is_empty() {
+        f.text_lim(rx + 10, ry + rh - 34, &state.message, LRED, 44);
+    }
+    f.text_lim(
+        rx + 10,
+        ry + rh - 18,
+        "All pattern tools need a block selection.",
+        0x557799,
+        44,
+    );
+
+    // Footer.
+    let by = y + h - 32;
+    f.button(x + 12, by, 140, 18, "APPLY [Enter]", WHITE, 0x000066, true);
+    spot(spots, x + 12, by, 140, 18, Action::PatternToolApply);
+    f.button(
+        x + w - 112,
+        by,
+        100,
+        18,
+        "CLOSE [Esc]",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 112, by, 100, 18, Action::PatternToolCancel);
+    f.text(
+        x + 12,
+        y + h - 12,
+        "Up/Down tool  Tab control  Left/Right adjust  Enter apply  Esc close",
+        0x88AACC,
+    );
+}
+
+fn draw_sound_lab_modal(
+    f: &mut Frame,
+    app: &App,
+    eng: &Engine,
+    state: &super::sound_lab::SoundLabState,
+    spots: &mut Vec<Hotspot>,
+) {
+    let w = 760;
+    let h = 400;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    let ins_num = app.current_instrument_number();
+    let ins = eng.module.instruments.get((ins_num - 1) as usize);
+    let title = format!(
+        "SOUND LAB   {}   PRESET {:02}/{:02}   TARGET I{:02X} S{}",
+        state.model().label(),
+        state.preset_index + 1,
+        synth::preset_count(),
+        ins_num,
+        app.selected_sample + 1
+    );
+    modal_frame(f, spots, x, y, w, h, &title);
+
+    // Preset list.
+    let lx = x + 10;
+    let ly = y + 24;
+    let lw = 190;
+    let row_h = 19;
+    let count = synth::preset_count();
+    f.fill(lx, ly, lw, count as i32 * row_h, 0x000008);
+    f.rect(lx, ly, lw, count as i32 * row_h, PANEL_LINE);
+    for i in 0..count {
+        let info = synth::preset_info(i);
+        let ry = ly + i as i32 * row_h;
+        let selected = i == state.preset_index;
+        let model_col = match info.model {
+            synth::SoundModel::Synth => LCYAN,
+            synth::SoundModel::Drum => YELLOW,
+            synth::SoundModel::Fx => LMAGENTA,
+        };
+        f.fill(
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            if selected {
+                CURSOR_BG
+            } else if i % 2 == 0 {
+                0x000C1C
+            } else {
+                PANEL_BG
+            },
+        );
+        f.rect(
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            if selected { YELLOW } else { PANEL_LINE_DIM },
+        );
+        f.text(
+            lx + 6,
+            ry + 5,
+            &format!("{:02} {}", i + 1, info.name),
+            if selected { YELLOW } else { model_col },
+        );
+        spot(
+            spots,
+            lx + 1,
+            ry,
+            lw - 2,
+            row_h - 1,
+            Action::SoundLabSelectPreset(i),
+        );
+    }
+
+    // Right panel.
+    let rx = x + 210;
+    let ry = y + 24;
+    let rw = w - 220;
+    let rh = 320;
+    f.fill(rx, ry, rw, rh, PANEL_BG);
+    f.rect(rx, ry, rw, rh, PANEL_LINE);
+    let model_col = match state.model() {
+        synth::SoundModel::Synth => LCYAN,
+        synth::SoundModel::Drum => YELLOW,
+        synth::SoundModel::Fx => LMAGENTA,
+    };
+    f.text(rx + 10, ry + 6, state.preset_name(), YELLOW);
+    f.text_lim(rx + rw - 78, ry + 6, state.model().label(), model_col, 8);
+
+    // Waveform preview (generated from current parameters).
+    let preview = synth::generate_sound(&state.params, state.preset_name());
+    let wx = rx + 10;
+    let wy = ry + 20;
+    let ww = rw - 20;
+    let wh = 68;
+    f.fill(wx, wy, ww, wh, SCOPE_BG);
+    f.rect(wx, wy, ww, wh, PANEL_LINE);
+    draw_waveform_view(
+        f,
+        wx + 1,
+        wy + 1,
+        ww - 2,
+        wh - 2,
+        &preview.data,
+        None,
+        LCYAN,
+        true,
+    );
+    let loop_txt = if preview.loop_type == LoopType::None {
+        "ONE-SHOT"
+    } else {
+        "LOOP"
+    };
+    f.text(
+        wx + 5,
+        wy + 4,
+        &format!("{} FR  {}", preview.data.len(), loop_txt),
+        0x6688AA,
+    );
+    let sample_count = ins.map(|i| i.samples.len()).unwrap_or(0);
+    f.text_lim(
+        rx + 10,
+        ry + 94,
+        &format!(
+            "{} frames   {}   target I{:02X} has {}/16 samples",
+            preview.data.len(),
+            loop_txt,
+            ins_num,
+            sample_count
+        ),
+        LGRAY,
+        64,
+    );
+
+    // Parameter controls.
+    let controls = state.controls();
+    let mut cy = ry + 112;
+    for (ci, ctrl) in controls.iter().enumerate() {
+        let active = ci == state.active_control;
+        let prefix = if active { "> " } else { "  " };
+        f.text_lim(
+            rx + 10,
+            cy,
+            &format!("{}{}", prefix, ctrl.label),
+            if active { YELLOW } else { LBLUE },
+            24,
+        );
+        let val_txt = synth::format_param(ctrl.param, state.params.get_param(ctrl.param));
+        let plus_x = rx + rw - 26;
+        let val_x = plus_x - 2 - 92;
+        let minus_x = val_x - 2 - 14;
+        f.button(minus_x, cy - 3, 14, 14, "-", WHITE, 0x000066, false);
+        spot(
+            spots,
+            minus_x,
+            cy - 3,
+            14,
+            14,
+            Action::SoundLabStep(ctrl.param.index(), -1),
+        );
+        f.fill(val_x, cy - 3, 92, 14, BLACK);
+        f.rect(
+            val_x,
+            cy - 3,
+            92,
+            14,
+            if active { YELLOW } else { PANEL_LINE_DIM },
+        );
+        let vw = val_txt.chars().count() as i32 * 8;
+        f.text(
+            val_x + ((92 - vw) / 2).max(2),
+            cy,
+            &val_txt,
+            if active { YELLOW } else { WHITE },
+        );
+        f.button(plus_x, cy - 3, 14, 14, "+", WHITE, 0x000066, false);
+        spot(
+            spots,
+            plus_x,
+            cy - 3,
+            14,
+            14,
+            Action::SoundLabStep(ctrl.param.index(), 1),
+        );
+        cy += 18;
+    }
+    if !state.message.is_empty() {
+        f.text_lim(rx + 10, ry + rh - 14, &state.message, LRED, 64);
+    }
+
+    // Footer buttons.
+    let by = y + h - 32;
+    f.button(
+        x + 12,
+        by,
+        124,
+        18,
+        "PREVIEW [Space]",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + 12, by, 124, 18, Action::SoundLabPreview);
+    f.button(
+        x + 140,
+        by,
+        154,
+        18,
+        "ADD SAMPLE [Enter]",
+        WHITE,
+        0x000066,
+        true,
+    );
+    spot(spots, x + 140, by, 154, 18, Action::SoundLabAdd);
+    f.button(
+        x + 298,
+        by,
+        170,
+        18,
+        "REPLACE [Shift+Enter]",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + 298, by, 170, 18, Action::SoundLabReplace);
+    f.button(x + 472, by, 86, 18, "RESEED [R]", WHITE, 0x000066, false);
+    spot(spots, x + 472, by, 86, 18, Action::SoundLabReseed);
+    f.button(
+        x + w - 104,
+        by,
+        92,
+        18,
+        "CLOSE [Esc]",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 104, by, 92, 18, Action::SoundLabCancel);
+    f.text(
+        x + 12,
+        y + h - 12,
+        "Up/Dn preset  Tab field  L/R adjust  Enter add  Shift+Enter replace  Space preview  R reseed",
+        0x88AACC,
+    );
+}
+
 fn draw_fx_assist_modal(f: &mut Frame, state: &fx_assist::FxAssistState, spots: &mut Vec<Hotspot>) {
     let defs = fx_assist::defs();
     let def = state.def();
@@ -4227,7 +5019,7 @@ fn draw_fx_assist_modal(f: &mut Frame, state: &fx_assist::FxAssistState, spots: 
         state.target_row,
         state.target_ch + 1
     );
-    modal_frame(f, mx, my, w, h, &title);
+    modal_frame(f, spots, mx, my, w, h, &title);
 
     // ---- Effect catalog (2 columns x 19 rows) ---------------------------
     f.fill(mx + 8, my + 22, 348, 356, PANEL_BG);
@@ -4466,12 +5258,28 @@ fn draw_fx_assist_modal(f: &mut Frame, state: &fx_assist::FxAssistState, spots: 
     );
 }
 
-fn modal_frame(f: &mut Frame, x: i32, y: i32, w: i32, h: i32, title: &str) {
+fn modal_frame(
+    f: &mut Frame,
+    spots: &mut Vec<Hotspot>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    title: &str,
+) {
     f.fill(x + 3, y + 3, w, h, 0x000000);
     f.fill(x, y, w, h, PANEL_BG);
     f.rect(x, y, w, h, WHITE);
     f.fill(x + 1, y + 1, w - 2, 15, PANEL_HEAD);
-    f.text(x + 8, y + 4, title, WHITE);
+    let title_chars = ((w - 40) / 8).max(1) as usize;
+    f.text_lim(x + 8, y + 4, title, WHITE, title_chars);
+    // Consistent `?` button in the top-right of every dialog.
+    let hb_x = x + w - 19;
+    let hb_y = y + 2;
+    f.fill(hb_x, hb_y, 16, 12, 0x000044);
+    f.rect(hb_x, hb_y, 16, 12, LBLUE);
+    f.text(hb_x + 4, hb_y + 2, "?", YELLOW);
+    spot(spots, hb_x, hb_y, 16, 12, Action::OpenContextHelp);
     f.hline(x + 1, y + 16, w - 2, PANEL_LINE);
 }
 
@@ -4487,7 +5295,7 @@ fn draw_message_modal(
     let h = 86 + line_count * 11;
     let x = (SCREEN_W as i32 - w) / 2;
     let y = (SCREEN_H as i32 - h) / 2;
-    modal_frame(f, x, y, w, h, title);
+    modal_frame(f, spots, x, y, w, h, title);
     let mut ty = y + 26;
     for line in lines {
         f.text_lim(x + 14, ty, line, if error { LRED } else { WHITE }, 56);
@@ -4512,7 +5320,7 @@ fn draw_confirm_modal(f: &mut Frame, title: &str, message: &str, spots: &mut Vec
     let h = 86 + lines.len() as i32 * 11;
     let x = (SCREEN_W as i32 - w) / 2;
     let y = (SCREEN_H as i32 - h) / 2;
-    modal_frame(f, x, y, w, h, title);
+    modal_frame(f, spots, x, y, w, h, title);
     let mut ty = y + 26;
     for line in &lines {
         f.text(x + 14, ty, line, WHITE);
@@ -4545,7 +5353,7 @@ fn draw_prompt_modal(
     let h = 108;
     let x = (SCREEN_W as i32 - w) / 2;
     let y = (SCREEN_H as i32 - h) / 2;
-    modal_frame(f, x, y, w, h, title);
+    modal_frame(f, spots, x, y, w, h, title);
     f.fill(x + 14, y + 27, w - 28, 16, BLACK);
     f.rect(x + 14, y + 27, w - 28, 16, LBLUE);
     let shown = take_chars(value, max_len);
@@ -4609,7 +5417,7 @@ fn draw_file_modal(
         state.mode,
         FileMode::SaveModule | FileMode::SaveProject | FileMode::ExportWav | FileMode::ExportMod
     );
-    modal_frame(f, x, y, w, h, file_mode_title(state.mode));
+    modal_frame(f, spots, x, y, w, h, file_mode_title(state.mode));
 
     // Current directory line (show the tail if too long).
     let dir_str = state.dir.display().to_string();

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use loomtrak::demo::build_demo_song;
 use loomtrak::engine::render_module;
 use loomtrak::model::{describe_module, Module};
-use loomtrak::wav::write_wav;
+use loomtrak::wav::{write_wav, write_wav_mono};
 use loomtrak::{load_module, save_module};
 
 const HELP: &str = "\
@@ -18,6 +18,7 @@ USAGE:
     loomtrak info <FILE>                       Print module / instrument information
     loomtrak export-mod <FILE> [-o OUT.mod]    Export a module as 4-channel ProTracker MOD
     loomtrak demo [OUT.xm]                     Write the built-in demo song as XM
+    loomtrak samplepack [DIR]                  Export Starter Kit WAV samples + starter.xm
     loomtrak help | --help                     Show this help
     loomtrak version | --version               Show version
 
@@ -25,13 +26,15 @@ GUI OPTIONS:
     --screenshot FILE.ppm                 Render the initial screen to a binary PPM and exit
     --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial
                                           Initial editor screen (for --screenshot)
-    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|lanepicker|info
-                                          Open a dialog immediately (handy with --screenshot)
+    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help
+                                          Open a dialog/help overlay immediately (handy with --screenshot)
     --mute-audio                          Do not open an audio device (useful for testing)
+    --no-midi                             Do not connect MIDI input ports
     --scale 1|2                           Initial window scale (default 2: 1920x1080; freely resizable)
 
-GUI CONTROLS (press F1 inside the app for the full reference):
-    F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  F1 Help
+GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
+the MANUAL tab has the full reference; every dialog also has a ? help button):
+    F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
     F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
     Ctrl+F toggles playback follow
@@ -86,6 +89,7 @@ fn run(args: Vec<String>) -> loomtrak::error::Result<ExitCode> {
         "info" => cmd_info(&args[1..]),
         "export-mod" => cmd_export_mod(&args[1..]),
         "demo" => cmd_demo(&args[1..]),
+        "samplepack" => cmd_samplepack(&args[1..]),
         _ => run_gui(args),
     }
 }
@@ -110,6 +114,78 @@ fn cmd_demo(args: &[String]) -> loomtrak::error::Result<ExitCode> {
         m.name,
         out.display(),
         describe_module(&m)
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn sample_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_sep = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+            last_sep = false;
+        } else if !last_sep && !out.is_empty() {
+            out.push('_');
+            last_sep = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "sample".into()
+    } else {
+        out
+    }
+}
+
+fn cmd_samplepack(args: &[String]) -> loomtrak::error::Result<ExitCode> {
+    if args.len() > 1 {
+        eprintln!("usage: loomtrak samplepack [DIR]");
+        return Ok(ExitCode::from(2));
+    }
+    let dir = args
+        .first()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("starter-kit"));
+    if dir.exists() && !dir.is_dir() {
+        return Err(loomtrak::error::Ft2Error::Format(format!(
+            "{} exists and is not a directory",
+            dir.display()
+        )));
+    }
+    std::fs::create_dir_all(&dir)?;
+    let kit = loomtrak::starter::build_starter_instruments();
+    let mut total_frames = 0usize;
+    for (i, ins) in kit.iter().enumerate() {
+        if let Some(sample) = ins.samples.first() {
+            let file_name = format!("{:02}_{}.wav", i + 1, sample_slug(&ins.name));
+            let path = dir.join(file_name);
+            write_wav_mono(&path, 8363, &sample.data)?;
+            total_frames += sample.data.len();
+            println!(
+                "Wrote {} ({} frames{})",
+                path.display(),
+                sample.data.len(),
+                if sample.has_valid_loop() {
+                    format!(", loop {}f", sample.loop_length)
+                } else {
+                    String::new()
+                }
+            );
+        }
+    }
+    let mut module = loomtrak::starter::build_starter_module();
+    module.modified = false;
+    let xm_path = dir.join("starter.xm");
+    save_module(&xm_path, &module)?;
+    println!(
+        "Wrote {} ({} instruments, {} sample frames total, {})",
+        xm_path.display(),
+        kit.len(),
+        total_frames,
+        describe_module(&module)
     );
     Ok(ExitCode::SUCCESS)
 }

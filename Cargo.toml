@@ -1,6 +1,6 @@
 [package]
 name = "loomtrak"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["LoomTrak contributors"]
@@ -8,6 +8,7 @@ license = "MIT"
 description = "LoomTrak - a dual-engine retro tracker (XM + ProTracker MOD) in Rust"
 homepage = "https://github.com/franticnick/loomtrak"
 repository = "https://github.com/franticnick/loomtrak"
+documentation = "https://franticnick.github.io/loomtrak/"
 readme = "README.md"
 keywords = ["tracker", "xm", "protracker", "mod", "music"]
 categories = ["multimedia::audio", "command-line-utilities", "gui"]

@@ -1,0 +1,293 @@
+---
+title: Building, CLI & Publishing
+description: Build LoomTrak from source, use every GUI and CLI option, run tests, and build the documentation site.
+---
+
+# Building, CLI & Publishing
+
+This page covers installing LoomTrak, building from source, every command-line
+option, headless screenshots, testing and building this documentation site.
+
+---
+
+## Quick start
+
+### Requirements
+
+- **Rust 1.85 or newer** (edition 2021, MSRV 1.85). Install via
+  [rustup](https://rustup.rs/).
+- **Linux build tools and ALSA headers** (for audio output), plus `pkg-config`:
+
+    === "Debian / Ubuntu"
+        ```bash
+        sudo apt-get install -y build-essential pkg-config libasound2-dev
+        ```
+
+    === "Fedora"
+        ```bash
+        sudo dnf install -y gcc pkgconf-pkg-config alsa-lib-devel
+        ```
+
+    === "Arch Linux"
+        ```bash
+        sudo pacman -S --needed base-devel pkgconf alsa-lib
+        ```
+
+- A working **X11 or Wayland** desktop session for the window. `minifb` loads
+  X11/Wayland client libraries dynamically at runtime.
+- **macOS and Windows** are supported by the upstream `cpal`/`minifb` crates,
+  but LoomTrak is currently built and tested primarily on Linux.
+
+### Prebuilt packages
+
+Download the latest release from
+**[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**:
+
+| Platform | Packages |
+|---|---|
+| Linux x64 | `.deb`, `AppImage`, portable `.tar.gz` |
+| Arch Linux x64 | `.pkg.tar.zst` (`sudo pacman -U ...`) |
+| macOS | universal `.dmg` / app `.zip` (Intel + Apple Silicon) |
+| Windows x64 | Inno Setup installer `.exe`, portable `.zip` |
+
+### Build from source
+
+```bash
+git clone https://github.com/franticnick/loomtrak.git
+cd loomtrak
+cargo build --release
+./target/release/loomtrak
+```
+
+On Windows the binary is `target\release\loomtrak.exe`. Open a module directly:
+
+```bash
+./target/release/loomtrak song.xm
+./target/release/loomtrak song.mod
+./target/release/loomtrak project.loomtrak
+```
+
+Release builds use thin LTO, one codegen unit, symbol stripping and
+`panic = "abort"` (see `Cargo.toml`).
+
+The app opens with the built-in procedurally synthesized demo **“Neon
+Circuit”**, stopped and ready to play. If no audio output device is available,
+playback, VU meters and scopes continue in a silent clock-driven mode.
+
+!!! tip "First launch"
+    Press **`F5`** to play, **`Ctrl+T`** for the interactive tour, and **`F1`**
+    (or **`?`** in any dialog) for contextual visual help. See the
+    [User Guide](USER_GUIDE.md) for the full workflow.
+
+---
+
+## GUI options
+
+```text
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
+```
+
+| Option | Description |
+|---|---|
+| `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
+| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial` |
+| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `help` |
+| `--mute-audio` | Do not open an audio device (testing/headless) |
+| `--no-midi` | Do not connect MIDI input ports |
+| `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2); the window is freely resizable with aspect-fit scaling |
+| `--help`, `-h` | Print CLI help (depending on argument position; see `loomtrak --help`) |
+
+Examples:
+
+```bash
+# Render the Pattern contextual help screen headlessly
+./target/release/loomtrak --screenshot pattern-help.ppm --screen pattern --dialog help
+
+# Render every screen of the documentation site
+./target/release/loomtrak --screenshot pattern.ppm --screen pattern --mute-audio --no-midi
+```
+
+The window is a 960×540 logical 16:9 canvas that scales with aspect-fit
+letterboxing to any window size. Every scrollbar supports click-to-jump, thumb
+dragging and mouse wheel; the right sidebar keeps Orders, Mixer and Inspector
+visible on every screen.
+
+---
+
+## CLI commands
+
+```text
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]   Open GUI
+loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
+loomtrak info <FILE>                                  Print module metadata
+loomtrak export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
+loomtrak demo [OUT.xm]                                Write built-in demo XM
+loomtrak samplepack [DIR]                             Export Starter Kit WAVs + starter.xm
+loomtrak help | --help                                Show help
+loomtrak version | --version                          Show version
+```
+
+### `loomtrak render`
+
+Render a module/project to a **16-bit stereo WAV** using the offline engine.
+
+| Option | Default | Notes |
+|---|---|---|
+| `-o`, `--output OUT.wav` | input path with `.wav` extension | Output WAV path |
+| `--rate HZ` | `44100` | 8000–192000 Hz |
+| `--duration`, `--seconds SECS` | `600.0` | 0.1–7200 seconds; safety cap for looping songs |
+
+- Plays from order 0 row 0 through the song; stops when playback would leave
+  the last order, or at `--duration` for looping songs (`Bxx` jumps).
+- The last 5 ms are faded to avoid end clicks.
+- Prints rendered duration, frame count, peak and RMS.
+- CLI rendering uses the module data directly with default mixer settings
+  (unity master/channel gain, no mute/solo). GUI `F11` export captures your
+  live master/channel/mute/solo mix instead.
+
+```bash
+./target/release/loomtrak render assets/demo.xm -o demo.wav --rate 48000 --duration 60
+```
+
+### `loomtrak info`
+
+Prints name, tracker/author, channels, orders/restart, patterns (first 8 with
+rows/event counts), speed/BPM, arranger overrides, frequency engine, estimated
+duration, order list and up to 16 non-empty instruments with sample details and
+envelope summaries.
+
+```bash
+./target/release/loomtrak info assets/demo.xm
+```
+
+### `loomtrak export-mod`
+
+Export a module as a **4-channel ProTracker MOD** (`-o` / `--output`, default
+input path with `.mod`). Arranger lanes are flattened first; samples convert to
+8-bit; octave folding, 64-row/pattern limits and unsupported-effect warnings are
+printed. The output is validated by the test suite and decodes in libopenmpt.
+
+```bash
+./target/release/loomtrak export-mod song.xm -o song.mod
+```
+
+### `loomtrak demo`
+
+Write the built-in **Neon Circuit** demo as an XM file (default `demo.xm`).
+
+```bash
+./target/release/loomtrak demo demo.xm
+```
+
+### `loomtrak samplepack`
+
+Write the 28-instrument **Starter Kit** to a directory (default
+`starter-kit/`): 28 mono 16-bit 8363 Hz WAV files (`01_kick_tight.wav`,
+`02_kick_deep.wav`, …) plus `starter.xm` with the kit loaded into instruments
+01–28 and an empty pattern.
+
+```bash
+./target/release/loomtrak samplepack my-pack
+```
+
+### `loomtrak help` / `version`
+
+Print the built-in usage text or version string. Shell examples in these docs
+assume the binary is on `PATH` or called as `./target/release/loomtrak`.
+
+---
+
+## Audio, MIDI and platform notes
+
+- **Audio backend:** CPAL opens an output stream; on Linux this uses ALSA
+  (PipeWire systems normally provide the ALSA compatibility layer). LoomTrak
+  requests a low-latency buffer with fallback to the device default, which can
+  produce harmless ALSA `underrun occurred` warnings on some setups. If no
+  audio device is available it runs in silent clock mode.
+- **MIDI input:** all MIDI input ports are opened at startup unless
+  `--no-midi` is passed; Launchkey ports are configured automatically. See
+  [MIDI & Launchkey](MIDI_AND_LAUNCHKEY.md).
+- **File formats:** XM 1.04 load/save, ProTracker MOD load and 4-channel export,
+  native `.loomtrak` projects (XM data + arranger matrix), WAV import and
+  render. Details and limits are in the [Reference](REFERENCE.md).
+
+---
+
+## Testing
+
+```bash
+cargo test               # 108 tests: 61 library unit + 47 UI integration
+cargo test --release
+cargo build --release
+```
+
+The suite covers XM/MOD/WAV parsers and round-trips, pattern machinery
+(loops/delays/breaks/jumps), envelopes and volume/panning behavior, ping-pong
+playback, pattern editing and block operations, playback follow, dual-engine
+toggle, FX Assist mapping and UI flow, instrument/sample editing, Live Jam,
+Arranger lanes and `.loomtrak` projects, pause/resume, Song Info, guided
+tutorial, contextual help topics/maps/dialog `?`/navigation, interactive
+scrollbars, mixer volume/master scaling and fader drag/reset, Launchkey
+mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
+mapping, every screen/dialog render, and embedded application icon decoding.
+
+Compatibility cross-checks performed during development (libopenmpt/ffmpeg
+decode checks, ProTracker MOD comparisons against libxmp test modules, live X11
+GUI verification) are documented in
+[Reference → Testing and verification](REFERENCE.md#testing-and-verification).
+
+---
+
+## Documentation site
+
+This site is built with [MkDocs](https://www.mkdocs.org/) and
+[Material for MkDocs](https://squidfunk.github.io/mkdocs-material/), and is
+deployed to GitHub Pages by `.github/workflows/docs.yml` on pushes to `main`
+and manual dispatches.
+
+### Build or preview locally
+
+```bash
+python3 -m venv .venv-docs
+.venv-docs/bin/pip install -r docs/requirements.txt
+.venv-docs/bin/mkdocs serve        # live preview at http://127.0.0.1:8000
+.venv-docs/bin/mkdocs build --strict
+```
+
+The site source lives in `docs/`; configuration is `mkdocs.yml`.
+`tools/mkdocs_hooks.py` copies the repository `assets/` tree (screenshots,
+icons) into the built site after MkDocs finishes, so Markdown image links like
+`../assets/screenshots/pattern.png` work on both GitHub and the published site.
+
+### Publishing to GitHub Pages
+
+1. In the GitHub repository open **Settings → Pages**.
+2. Under **Build and deployment** choose **Source: GitHub Actions**.
+3. Push to `main` (changing `docs/`, `mkdocs.yml`, `assets/` or the workflow)
+   or run **Actions → Docs → Run workflow**.
+4. The workflow builds with `mkdocs build --strict`, uploads the `site/`
+   artifact and deploys it.
+
+The expected public URL is **<https://franticnick.github.io/loomtrak/>**
+(project Pages URL for `franticnick/loomtrak`).
+
+---
+
+## Release packaging
+
+Pushing a version tag (`v*`) runs `.github/workflows/release.yml`, which builds
+and publishes:
+
+- Linux `.deb`, `AppImage` and portable `.tar.gz`
+- Arch Linux `.pkg.tar.zst`
+- macOS universal `.dmg` and app `.zip`
+- Windows Inno Setup installer and portable `.zip`
+
+The same workflow runs `cargo test --locked` before packaging. Local packaging
+sources live under `packaging/` (`arch/PKGBUILD`, `windows/loomtrak.iss`,
+`linux/` Debian assets).
+
+---
+
+See also: [Project & License](PROJECT_AND_LICENSE.md) ·
+[Reference](REFERENCE.md) · [Back to docs home](index.md)

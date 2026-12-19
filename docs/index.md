@@ -1,0 +1,210 @@
+---
+title: LoomTrak Documentation
+description: LoomTrak is a dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules, built from scratch in Rust.
+---
+
+<div class="lt-hero" markdown>
+<div class="lt-hero-copy" markdown>
+
+# LoomTrak
+
+**A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
+
+Play and edit XM and MOD songs in real time, design instruments and samples,
+arrange with a non-destructive Pattern Matrix, launch clips in Live Jam, and
+export to XM, MOD and WAV.
+
+<div class="lt-buttons">
+<a class="md-button md-button--primary" href="BUILDING_AND_CLI/#quick-start">Get started</a>
+<a class="md-button" href="USER_GUIDE/">User Guide</a>
+<a class="md-button" href="MIDI_AND_LAUNCHKEY/">MIDI &amp; Launchkey</a>
+<a class="md-button" href="https://github.com/franticnick/loomtrak">GitHub</a>
+</div>
+
+<div class="lt-pills">
+<span class="lt-pill">MIT License</span>
+<span class="lt-pill">Rust 1.85+</span>
+<span class="lt-pill">XM + ProTracker MOD</span>
+<span class="lt-pill">Linux · macOS · Windows</span>
+<span class="lt-pill">v0.4.0</span>
+</div>
+
+</div>
+<div class="lt-hero-art" markdown>
+![LoomTrak icon](assets/brand/loomtrak-256.png)
+</div>
+</div>
+
+![LoomTrak playing the built-in Neon Circuit demo](assets/screenshots/playing.png){ .lt-shot }
+
+<p style="text-align:center;font-size:0.8rem;opacity:0.75;">The built-in Neon Circuit demo: patterns, samples and the Starter Kit are generated procedurally in Rust.</p>
+
+## What is LoomTrak?
+
+LoomTrak is a from-scratch, retro-styled music tracker with a resizable FullHD
+VGA interface. It stays faithful to classic **FastTracker II (XM)** and
+**ProTracker (MOD)** workflows while making everyday composition fast and
+discoverable.
+
+<div class="grid cards" markdown>
+
+-   :material-waveform:{ .lg .middle } __Dual engine: XM + ProTracker__
+
+    ---
+
+    Switch between FT2 linear periods (**XM-LIN**) and classic ProTracker
+    Amiga periods (**PT-AMI**). XM/MOD load with the matching engine; change
+    it from the top-bar badge or Orders screen.
+
+    [:octicons-arrow-right-24: Effects & formats](REFERENCE.md#supported-effects)
+
+-   :material-piano:{ .lg .middle } __Fast pattern editing__
+
+    ---
+
+    EDIT vs REC are clearly separated (amber vs red). Use edit step
+    (`Ctrl+1`–`9`), insert/delete row, whole-track copy/paste with copy
+    scopes, Pattern Tools, pattern wrap, chord mode and **FX Assist** to
+    edit without memorizing hex.
+
+    [:octicons-arrow-right-24: Pattern editor](USER_GUIDE.md#4-pattern-editor-basics-f2)
+
+-   :material-midi:{ .lg .middle } __MIDI & Launchkey Mini MK3__
+
+    ---
+
+    Any MIDI keyboard previews, step-records and live-records. The Novation
+    Launchkey Mini MK3 gets automatic DAW setup, transport, Session/Drum pads,
+    multicolor RGB LED feedback and 8 mapped knobs with Shift modifiers.
+
+    [:octicons-arrow-right-24: MIDI & Launchkey guide](MIDI_AND_LAUNCHKEY.md)
+
+-   :material-tune:{ .lg .middle } __Sound Lab & Starter Kit__
+
+    ---
+
+    Design mono samples offline with Synth, Drum and FX models, preview them
+    raw or from MIDI, and Add/Replace them into instruments. The 28-instrument
+    Starter Kit provides drums, basses, leads, pads and FX — all procedural.
+
+    [:octicons-arrow-right-24: Instruments & samples](USER_GUIDE.md#6-instruments-f3-and-samples-f4)
+
+-   :material-tune-vertical:{ .lg .middle } __Mixer & master volume__
+
+    ---
+
+    Per-channel 0–200% faders, VU meters, mute/solo, and a **MSTR** master
+    strip (default 100% = unity gain, boost to 200%). Mixer levels apply to
+    playback, previews and GUI WAV exports.
+
+    [:octicons-arrow-right-24: Mixer & engine](USER_GUIDE.md#9-mixer-engine-and-song-info)
+
+-   :material-grid:{ .lg .middle } __Arranger, Live Jam & projects__
+
+    ---
+
+    Reuse channel columns from other patterns in the Matrix, launch clips on
+    the fly with optional scale lock, and keep lanes non-destructively in
+    native `.loomtrak` projects while XM/MOD exports flatten normally.
+
+    [:octicons-arrow-right-24: Orders & Arranger](USER_GUIDE.md#7-orders-song-settings-and-the-song-arranger-f12-matrix)
+
+-   :material-help-circle:{ .lg .middle } __Contextual help & tutorial__
+
+    ---
+
+    Press **`F1`** (or **`?`** in any dialog) for a Bitwig-inspired visual
+    guide: annotated screen map, numbered legend and shortcuts. The MANUAL
+    tab holds the full cheat sheet, and **LoomTrak Academy** teaches in 10
+    lessons.
+
+    [:octicons-arrow-right-24: Help & tutorial](HELP_AND_TUTORIAL.md)
+
+-   :material-console:{ .lg .middle } __CLI & background export__
+
+    ---
+
+    Render WAVs, export MODs, print module info, generate the demo or export
+    the Starter Kit from the command line. In the GUI, WAV export runs in the
+    background with progress and safe cancel.
+
+    [:octicons-arrow-right-24: Building & CLI](BUILDING_AND_CLI.md)
+
+</div>
+
+## Quick start
+
+### Download a release
+
+Grab the latest build from **[GitHub Releases](https://github.com/franticnick/loomtrak/releases)**:
+
+- **Linux x64:** `.deb`, `AppImage`, or portable `.tar.gz`
+- **Arch Linux x64:** `.pkg.tar.zst`
+- **macOS:** universal `.dmg` or app `.zip` (Intel + Apple Silicon)
+- **Windows x64:** Inno Setup installer `.exe` or portable `.zip`
+
+### Or build and run
+
+```bash
+git clone https://github.com/franticnick/loomtrak.git
+cd loomtrak
+cargo build --release
+./target/release/loomtrak
+```
+
+On Linux you also need `build-essential`, `pkg-config` and `libasound2-dev`;
+see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
+
+### Your first 60 seconds
+
+| Step | Action |
+|---|---|
+| 1 | Press **`F5`** to play the built-in *Neon Circuit* demo. |
+| 2 | Press **`P`** to pause/resume in place; **`F8`** stops. |
+| 3 | Press **`Ctrl+T`** for the 10-lesson **LoomTrak Academy** tour. |
+| 4 | Press **`F1`** (or top-bar **`? HELP`**) for visual help on the current screen, or **`?`** in any dialog. |
+| 5 | Press **`F2`**, **`Space`** for EDIT, then **`Enter`** on a cell for **FX Assist**. |
+| 6 | Explore **`F12` Orders**, **MATRIX** (`Ctrl+Shift+M`), and **JAM** (`Ctrl+J`). |
+| 7 | **`F10`** saves XM, **`F11`** exports WAV, **`Ctrl+Shift+S`** saves `.loomtrak`, **`Ctrl+M`** exports MOD. |
+
+---
+
+## Explore the documentation
+
+| Guide | What you will find |
+|---|---|
+| [User Guide](USER_GUIDE.md) | Step-by-step workflow from first launch to composing, arranging, jamming, mixing and exporting, with recipes and key tables. |
+| [MIDI & Launchkey Mini MK3](MIDI_AND_LAUNCHKEY.md) | Every MIDI message, preview/step/live-record rule, sustain and chord behavior, Launchkey buttons, pads, LED colors, knobs (including Shift mappings), Sound Lab audition and troubleshooting. |
+| [Reference](REFERENCE.md) | Complete keybindings, contextual help, 38 XM effects, MOD support/export details, WAV/streaming behavior, CLI and testing coverage. |
+| [Help & Tutorial](HELP_AND_TUTORIAL.md) | How `F1` / dialog `?` contextual help works, the MANUAL reference screen, and all 10 LoomTrak Academy lessons. |
+| [Building & CLI](BUILDING_AND_CLI.md) | Dependencies, build commands, GUI options, every CLI command, headless screenshots, testing and publishing docs. |
+| [Project & License](PROJECT_AND_LICENSE.md) | MIT license, Terms of Use, third-party notices, dependencies and contributing links. |
+
+---
+
+## A look inside
+
+| | |
+|---|---|
+| ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
+| **Pattern editor** — playback follow, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
+| ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
+| **Instrument editor** — envelopes, vibrato and sample map | **Sample editor** — waveform, loop lane and selection |
+| ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
+| **FX Assist** — effects by name with sliders and presets | **Live Jam** — clip grid with scale lock |
+| ![Sound Lab](assets/screenshots/soundlab.png) | ![Orders & song settings](assets/screenshots/orders.png) |
+| **Sound Lab** — offline sample designer with live waveform preview | **Orders** — sequence, song settings, engine and export |
+| ![Contextual help](assets/screenshots/context-help.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
+| **Contextual help** — F1 annotated map and numbered guide | **WAV export** — background rendering with safe cancel |
+
+---
+
+## Open source
+
+LoomTrak is released under the **MIT License**. The runtime uses a small,
+permissive dependency set (CPAL, midir, minifb, font8x8 and libc). See
+[Project & License](PROJECT_AND_LICENSE.md) for terms, notices and credits.
+
+**Found a bug or have an idea?** Open an issue on
+[GitHub](https://github.com/franticnick/loomtrak/issues) — and press `F1`
+inside the app whenever something is not obvious.

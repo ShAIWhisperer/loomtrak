@@ -17,12 +17,12 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "LoomTrak is a dual-engine retro tracker for XM and ProTracker MOD modules. It opens with the built-in Neon Circuit demo so you can hear something immediately.",
             "The top bar holds transport and the XM-LIN / PT-AMI engine badge. The right sidebar keeps Orders, Mixer and Inspector visible on every screen; the area below the deck is the active editor.",
-            "This tour takes about five minutes. Move with Left/Right or the buttons below. F1 opens the full key reference and Ctrl+T always brings you back here.",
+            "This tour takes about five minutes. Move with Left/Right or the buttons below. F1 opens visual context help for whatever is on screen, the MANUAL tab has the full key reference, and Ctrl+T always brings you back here.",
         ],
         try_it: &[
             "Press F5 at any time to hear the demo song.",
             "Press I (or click the song name) to inspect Song Info.",
-            "Press F1 later for the complete key map.",
+            "Press F1 later for visual help on any screen, or open MANUAL for the full key map.",
         ],
         keys: &["Ctrl+T Tutorial", "F1 Help", "F2-F4 Editors"],
         target: Some(Screen::Pattern),
@@ -47,17 +47,18 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "ENTER NOTES IN PATTERN",
         body: &[
-            "F2 opens the Pattern editor. Space switches between EDIT mode (keys write into the pattern) and JAZZ mode (keys only audition).",
+            "F2 opens the Pattern editor. LoomTrak starts in JAZZ/audition (EDIT OFF, REC OFF): keys only sound. Space turns EDIT ON (amber border) for stopped step entry; while playing, EDIT alone never writes - arm REC (red border) to live-record at the playhead.",
             "Piano keys: Z S X D C V G B H N J M play the lower octave; Q 2 W 3 E R 5 T 6 Y 7 U play the upper octave. 1 or ` writes note off (OFF).",
             "Arrow keys move the cursor; Tab and Shift+Tab change channel; [ and ] change octave. Delete clears the cell or selected block. In instrument/volume/effect columns, hex digits edit values directly.",
-            "Only seven channels fit on screen. Use the channel scrollbar below the rows (arrows, click the track, drag the thumb) or the mouse wheel sideways to reach every channel.",
+            "Ctrl+1-9/0 sets the edit step (how many rows note entry advances; 0 stays on the row), Ctrl+-/= adjusts it up to 64. Insert adds a blank row in the channel and Shift+Delete removes one. Ctrl+W continues step entry into the next order/pattern.",
+            "Arm REC (top-bar button or Ctrl+R) while F5/F6 plays to live-record MIDI or piano-key notes at the playing row, quantized to the row; key release writes OFF. Ctrl+H toggles chord mode (spreads chords across channels; Ctrl+Shift+H cycles type). The toolbar under the rows has clickable TOOLS/STEP/WRAP/REC/CP/CHORD buttons.",
         ],
         try_it: &[
-            "Open Pattern (F2) and check the status bar says EDIT.",
+            "Open Pattern (F2) and press Space: the border turns amber and EDIT ON lights up.",
             "Press Z to place a C-4 note; press 1 for a note off.",
             "Press Enter on a cell to open FX Assist.",
         ],
-        keys: &["Space Edit", "Tab/Shift+Tab", "[ ] Octave"],
+        keys: &["Space Edit", "Ctrl+1-9 Step", "Ctrl+R Rec"],
         target: Some(Screen::Pattern),
         target_label: "PATTERN",
     },
@@ -65,7 +66,9 @@ pub static STEPS: &[TutorialStep] = &[
         title: "BLOCKS, COPY AND TRANSPOSE",
         body: &[
             "Hold Shift+Arrows (or Shift+PgUp/PgDn/Home/End) to select a rectangular block; Shift+Left/Right adds whole channels. Selected cells highlight in deep blue.",
-            "Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste whole cells. Ctrl+A selects the whole pattern; Delete clears the selection.",
+            "Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste whole cells. Ctrl+Shift+C/X/V copy/cut/paste the whole current track. Ctrl+A selects the whole pattern; Delete clears the selection.",
+            "Ctrl+Shift+F cycles the copy scope: ALL (note/instrument/volume/fx), NOTE+INS (keeps target volume/fx), or NOTE (keeps target instrument/volume/fx). The scope applies to block and track copy/cut/paste.",
+            "With a block selected, press Ctrl+P (or click TOOLS in the pattern toolbar) for Pattern Tools: Fill Down, Reverse, Fade In/Out, Echo and Log Interp.",
             "Ctrl+E interpolates set-volume or effect parameters between the first and last selected rows. Ctrl+Shift+Up/Down transposes notes by one semitone; Ctrl+Shift+PgUp/PgDn by one octave. Ctrl+Z / Ctrl+Y undo and redo.",
         ],
         try_it: &[
@@ -73,7 +76,7 @@ pub static STEPS: &[TutorialStep] = &[
             "Press Ctrl+C, move elsewhere and press Ctrl+V.",
             "Make a block and try Ctrl+Shift+Up to transpose it.",
         ],
-        keys: &["Ctrl+C/X/V", "Ctrl+E", "Ctrl+Shift+Arrows"],
+        keys: &["Ctrl+C/X/V", "Ctrl+P Tools", "Ctrl+H Chord"],
         target: Some(Screen::Pattern),
         target_label: "PATTERN",
     },
@@ -98,7 +101,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "F3 edits instruments: up to 16 samples each, mouse-editable volume/panning envelopes (click to add, drag to move), ON/SUS/LOOP flags, fadeout, auto-vibrato and a 96-note sample map.",
             "F4 edits samples: drag the waveform to select, drag the top lane to create a loop, and use Norm, Reverse, Crop, Silence, FadeIn/FadeOut, Amp +/-, LoopSel and LoopOff. The bottom strip previews the sample and shows RMS/peak/loop stats.",
-            "Ctrl+I imports a WAV into the current instrument. Piano keys preview the selected instrument while you edit.",
+            "Click Starter Kit in the Instrument or Sample header to load 28 code-generated sounds (drums, bass, leads, pads/keys, FX); it asks before replacing existing instruments. Sound Lab (Ctrl+Shift+D) opens a sample designer with Synth/Drum/FX presets, live waveform preview, Space audition and Add/Replace. Ctrl+I imports a WAV.",
         ],
         try_it: &[
             "Press F3 and click the envelope graph to add a point.",
@@ -130,14 +133,14 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "Ctrl+J opens Live Jam: a 4x10 grid of clips, one per order/arranger slot. Click a clip to queue it for the next pattern boundary; Shift+click launches it immediately. Space plays/stops; Left/Right changes page.",
             "Scale Lock snaps piano previews to the chosen root and scale (Chromatic, Minor, Major, Dorian, Penta Min/Maj), so you can audition ideas in key while a clip loops.",
-            "The persistent sidebar Mixer shows 10 channels at a time. M always mutes, S always solos, and the mouse wheel pages channel banks. Mute/solo applies to Song, Pattern and Live Jam playback.",
+            "The persistent sidebar Mixer shows 10 channels at a time. Drag a channel's volume bar (0-200%) or click its numeric value to reset to 100%; M always mutes, S always solos, and the mouse wheel pages channel banks. The bottom MSTR strip controls master output: drag it, use -/+, or click the percentage to reset 100%. Default 100% is unity; up to 200% boosts quiet material. Levels apply to Song, Pattern, Jam and WAV export. On a Launchkey, Shift+Knob 4 adjusts Master and Shift+Knob 7 adjusts the selected channel.",
         ],
         try_it: &[
             "Press F5, then Ctrl+J to open Jam while the song plays.",
+            "Drag a channel volume bar while the demo plays.",
             "Click a clip to queue it and wait for the boundary.",
-            "Wheel over the sidebar Mixer to page to channels 8-14.",
         ],
-        keys: &["Ctrl+J Jam", "Shift+Click", "M / S Mute/Solo"],
+        keys: &["Ctrl+J Jam", "Drag Vol/M", "Shift+Knob 4"],
         target: Some(Screen::Jam),
         target_label: "JAM",
     },
@@ -162,7 +165,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "The top-bar badge shows XM-LIN (FastTracker II linear periods) or PT-AMI (ProTracker/Amiga periods). Click it, or use Orders > Engine, to switch. XM files load XM-LIN; MOD files load PT-AMI.",
             "Only the pitch/period math changes: slides, vibrato and tone portamento respond differently because the period table changes. Timing, effects, envelopes, mixer and Jam are identical. Switch while stopped for clean A/B listening.",
-            "You have finished the tour! Press F1 for the full key reference, or open docs/USER_GUIDE.md for recipes and deeper explanations. Load your own XM/MOD with F9, or keep experimenting with Neon Circuit.",
+            "You have finished the tour! Press F1 for visual context help on any screen or dialog, open the MANUAL tab for the full key reference, or read docs/USER_GUIDE.md for recipes and deeper explanations. Load your own XM/MOD with F9, or keep experimenting with Neon Circuit.",
         ],
         try_it: &[
             "Click the XM-LIN / PT-AMI badge to compare both engines.",

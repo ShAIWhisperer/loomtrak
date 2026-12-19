@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use minifb::Key;
 
-use crate::engine::PlayMode;
-use crate::midi::MidiEvent;
+use crate::engine::{PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME};
+use crate::midi::{MidiEvent, MidiInputEvent, MidiPortKind};
 use crate::model::*;
 
 use super::app::*;
 use super::fx_assist;
 use super::layout::*;
+use super::pattern_tools;
 use super::tutorial;
 
 /// Map tracker piano keys to semitone offsets from the current octave.
@@ -64,6 +65,22 @@ fn key_hex_digit(key: Key) -> Option<u8> {
         Key::D => 13,
         Key::E => 14,
         Key::F => 15,
+        _ => return None,
+    })
+}
+
+fn number_key_value(key: Key) -> Option<usize> {
+    Some(match key {
+        Key::Key0 | Key::NumPad0 => 0,
+        Key::Key1 | Key::NumPad1 => 1,
+        Key::Key2 | Key::NumPad2 => 2,
+        Key::Key3 | Key::NumPad3 => 3,
+        Key::Key4 | Key::NumPad4 => 4,
+        Key::Key5 | Key::NumPad5 => 5,
+        Key::Key6 | Key::NumPad6 => 6,
+        Key::Key7 | Key::NumPad7 => 7,
+        Key::Key8 | Key::NumPad8 => 8,
+        Key::Key9 | Key::NumPad9 => 9,
         _ => return None,
     })
 }
@@ -185,7 +202,9 @@ pub fn key_to_char(key: Key, shift: bool) -> Option<char> {
 impl App {
     pub fn handle_keys(&mut self, keys: &[Key], shift: bool, ctrl: bool) {
         for &key in keys {
-            if self.dialog.is_some() {
+            if self.context_help.is_some() {
+                self.handle_context_help_key(key);
+            } else if self.dialog.is_some() {
                 self.handle_dialog_key(key, shift, ctrl);
             } else {
                 self.handle_global_key(key, shift, ctrl);
@@ -194,13 +213,14 @@ impl App {
     }
 
     pub fn update_preview_hold(&mut self, held: &[Key]) {
-        if self.preview_active && self.midi_active_note.is_none() {
-            let still = held.iter().any(|&k| piano_key_semitone(k).is_some());
-            if !still {
-                self.lock().stop_preview();
-                self.preview_active = false;
-                self.preview_note = None;
-            }
+        let still_keyboard = held.iter().any(|&k| piano_key_semitone(k).is_some());
+        if !still_keyboard {
+            self.release_live_recorded(LiveNoteSource::Keyboard);
+        }
+        if self.preview_active && self.midi_active_note.is_none() && !still_keyboard {
+            self.lock().stop_preview();
+            self.preview_active = false;
+            self.preview_note = None;
         }
     }
 
@@ -214,36 +234,467 @@ impl App {
     }
 
     /// Drain pending MIDI input events; call once per UI frame.
-    pub fn poll_midi(&mut self, rx: &Receiver<MidiEvent>) {
-        while let Ok(event) = rx.try_recv() {
-            self.handle_midi_event(event);
+    pub fn poll_midi(&mut self, rx: &Receiver<MidiInputEvent>) {
+        while let Ok(input) = rx.try_recv() {
+            self.handle_midi_input_event(input);
         }
+    }
+
+    /// Apply a real MIDI input event with its source port classification.
+    pub fn handle_midi_input_event(&mut self, input: MidiInputEvent) {
+        if self.context_help.is_some() {
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::SoundLab(_))) {
+            self.handle_sound_lab_midi_event(input.event);
+            return;
+        }
+        if self.dialog.is_some() {
+            return;
+        }
+        if input.port != MidiPortKind::Generic && self.handle_launchkey_event(input.event) {
+            return;
+        }
+        self.handle_midi_event(input.event);
     }
 
     /// Apply one MIDI input event (note preview, pattern entry, sustain pedal).
     pub fn handle_midi_event(&mut self, event: MidiEvent) {
+        if self.context_help.is_some() {
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::SoundLab(_))) {
+            self.handle_sound_lab_midi_event(event);
+            return;
+        }
         if self.dialog.is_some() {
             return;
         }
         match event {
-            MidiEvent::NoteOn { note, velocity } => {
+            MidiEvent::NoteOn {
+                channel: _,
+                note,
+                velocity,
+            } => {
                 if velocity == 0 {
                     self.midi_note_off(note);
                 } else {
                     self.midi_note_on(note);
                 }
             }
-            MidiEvent::NoteOff { note } => self.midi_note_off(note),
-            MidiEvent::ControlChange { controller, value } => match controller {
+            MidiEvent::NoteOff { channel: _, note } => self.midi_note_off(note),
+            MidiEvent::ControlChange {
+                channel: _,
+                controller,
+                value,
+            } => match controller {
                 64 => self.midi_set_sustain(value >= 64),
                 120 | 123 => {
                     self.midi_keys_down.clear();
                     self.midi_sustained.clear();
                     self.midi_sustain = false;
+                    self.clear_live_record_state();
                     self.stop_midi_preview();
                 }
                 _ => {}
             },
+            MidiEvent::ProgramChange { .. } => {}
+            MidiEvent::RealTime { status } => match status {
+                0xFA => {
+                    // MIDI Start (e.g. Launchkey Play in standalone firmware 1.2).
+                    if !self.lock().playing {
+                        self.execute_action(Action::PlayFromCursor);
+                    }
+                }
+                0xFB => {
+                    let paused = {
+                        let eng = self.lock();
+                        eng.playing && eng.paused
+                    };
+                    if paused {
+                        self.execute_action(Action::PauseResume);
+                    }
+                }
+                0xFC => {
+                    if self.lock().playing {
+                        self.execute_action(Action::Stop);
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    // ---- Novation Launchkey Mini integration -------------------------------
+
+    /// Consume Launchkey control events. Returns true when the event was
+    /// handled here so it is not also treated as a piano note.
+    fn handle_launchkey_event(&mut self, event: MidiEvent) -> bool {
+        match event {
+            MidiEvent::NoteOn {
+                channel,
+                note,
+                velocity,
+            } => {
+                if self.launchkey_pad_mode == 2 && channel == 0 && Self::is_session_pad_note(note) {
+                    if velocity > 0 {
+                        self.launchkey_session_pad(note);
+                    }
+                    return true;
+                }
+                // Device-select and navigation layouts send high channel-1
+                // notes; consume them so they do not trigger piano notes.
+                if self.launchkey_pad_mode == 9
+                    && channel == 0
+                    && ((64..=71).contains(&note) || (80..=87).contains(&note))
+                {
+                    return true;
+                }
+                false
+            }
+            MidiEvent::NoteOff { channel, note } => {
+                (self.launchkey_pad_mode == 2 && channel == 0 && Self::is_session_pad_note(note))
+                    || (self.launchkey_pad_mode == 9
+                        && channel == 0
+                        && ((64..=71).contains(&note) || (80..=87).contains(&note)))
+            }
+            MidiEvent::ControlChange {
+                channel,
+                controller,
+                value,
+            } => {
+                match controller {
+                    108 => {
+                        self.launchkey_shift = value >= 64;
+                        return true;
+                    }
+                    115 => {
+                        if value > 0 {
+                            self.launchkey_play_pressed();
+                        }
+                        return true;
+                    }
+                    117 => {
+                        if value > 0 {
+                            self.launchkey_record_pressed();
+                        }
+                        return true;
+                    }
+                    116 => {
+                        if value > 0 {
+                            self.execute_action(Action::Stop);
+                        }
+                        return true;
+                    }
+                    118 => {
+                        if value > 0 {
+                            self.execute_action(Action::PlayPattern);
+                        }
+                        return true;
+                    }
+                    105 => {
+                        if value > 0 {
+                            self.launchkey_cycle_ssm();
+                        }
+                        return true;
+                    }
+                    104 => {
+                        if value > 0 {
+                            self.launchkey_scene_launch();
+                        }
+                        return true;
+                    }
+                    103 => {
+                        if value > 0 && self.launchkey_shift {
+                            self.launchkey_step_channel(-1);
+                        }
+                        return true;
+                    }
+                    102 => {
+                        if value > 0 && self.launchkey_shift {
+                            self.launchkey_step_channel(1);
+                        }
+                        return true;
+                    }
+                    21..=28 => {
+                        let idx = (controller - 21) as usize;
+                        if value != self.launchkey_knob_last[idx] {
+                            self.launchkey_knob_last[idx] = value;
+                            self.launchkey_knob(idx, value);
+                        }
+                        return true;
+                    }
+                    3 if channel == 15 => {
+                        self.launchkey_set_pad_mode(value);
+                        return true;
+                    }
+                    9 if channel == 15 => {
+                        return true;
+                    }
+                    _ => {}
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn is_session_pad_note(note: u8) -> bool {
+        (96..=103).contains(&note) || (112..=119).contains(&note)
+    }
+
+    fn launchkey_play_pressed(&mut self) {
+        let (playing, paused) = {
+            let eng = self.lock();
+            (eng.playing, eng.paused)
+        };
+        if playing {
+            if paused {
+                self.execute_action(Action::PauseResume);
+            } else {
+                self.execute_action(Action::Stop);
+            }
+        } else if self.launchkey_shift {
+            self.execute_action(Action::PlayPattern);
+        } else {
+            self.execute_action(Action::PlayFromCursor);
+        }
+    }
+
+    fn launchkey_record_pressed(&mut self) {
+        if !self.live_record {
+            self.toggle_live_record();
+            if !self.lock().playing {
+                self.execute_action(Action::PlayPattern);
+                self.set_status("Launchkey Record: live recording (pattern loop)");
+            }
+        } else {
+            self.toggle_live_record();
+        }
+    }
+
+    fn launchkey_scene_launch(&mut self) {
+        if self.screen == Screen::Jam {
+            self.execute_action(Action::JamPlaySelected);
+        } else {
+            self.execute_action(Action::PlayPattern);
+        }
+    }
+
+    fn launchkey_cycle_ssm(&mut self) {
+        self.launchkey_ssm_mode = (self.launchkey_ssm_mode + 1) % 4;
+        let label = match self.launchkey_ssm_mode {
+            0 => "CLIPS",
+            1 => "STOP",
+            2 => "SOLO",
+            _ => "MUTE",
+        };
+        self.set_status(format!("Launchkey Stop/Solo/Mute pads: {}", label));
+    }
+
+    fn launchkey_set_pad_mode(&mut self, value: u8) {
+        if self.launchkey_pad_mode == value {
+            return;
+        }
+        self.launchkey_pad_mode = value;
+        let label = match value {
+            1 => "DRUM",
+            2 => "SESSION",
+            3 => "SCALE CHORDS",
+            4 => "USER CHORDS",
+            9 => "DEVICE SELECT",
+            10 => "NAVIGATION",
+            0 | 5 => "CUSTOM 0",
+            6 => "CUSTOM 1",
+            7 => "CUSTOM 2",
+            8 => "CUSTOM 3",
+            _ => "UNKNOWN",
+        };
+        self.set_status(format!("Launchkey pad layout: {}", label));
+    }
+
+    fn launchkey_session_pad(&mut self, note: u8) {
+        if (96..=103).contains(&note) {
+            let ch = (note - 96) as usize;
+            self.execute_action(Action::ChannelMute(ch));
+            return;
+        }
+        if (112..=119).contains(&note) {
+            let ch = (note - 112) as usize;
+            match self.launchkey_ssm_mode {
+                0 => {
+                    let len = self.lock().module.orders.len();
+                    let order = self.jam_page * JAM_PER_PAGE + ch;
+                    if order < len {
+                        self.jam_clip(order, false);
+                    } else {
+                        self.set_status(format!("Launchkey clip {:02X}: no order", order));
+                    }
+                }
+                1 => {
+                    let channels = self.lock().module.channels;
+                    if ch < channels {
+                        {
+                            let __engine_arc = Arc::clone(&self.engine);
+                            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                            eng.stop_channel(ch);
+                        }
+                        self.set_status(format!("Stopped channel {}", ch + 1));
+                    }
+                }
+                2 => self.execute_action(Action::ChannelSolo(ch)),
+                _ => self.execute_action(Action::ChannelMute(ch)),
+            }
+        }
+    }
+
+    fn launchkey_step_channel(&mut self, delta: i32) {
+        let channels = self.lock().module.channels.max(1);
+        self.cursor_channel =
+            (self.cursor_channel as i32 + delta).rem_euclid(channels as i32) as usize;
+        self.ensure_cursor_visible();
+        self.set_status(format!("Channel {:02}", self.cursor_channel + 1));
+    }
+
+    fn launchkey_knob(&mut self, idx: usize, value: u8) {
+        if idx >= 8 {
+            return;
+        }
+        let v = value as u32;
+        match idx {
+            0 => {
+                let bpm = 40 + (v * 200 + 63) / 127;
+                {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.set_bpm(bpm);
+                    eng.module.modified = true;
+                }
+                self.set_status(format!("Tempo {} BPM", bpm));
+            }
+            1 => {
+                let swing = 20 + (v * 60 + 63) / 127;
+                {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.set_swing(swing as u8);
+                }
+                if swing == 50 {
+                    self.set_status("Swing 50% (straight)");
+                } else {
+                    self.set_status(format!("Swing {}%", swing));
+                }
+            }
+            2 => {
+                let speed = 1 + (v * 30 + 63) / 127;
+                {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.set_speed(speed);
+                    eng.module.modified = true;
+                }
+                self.set_status(format!("Speed {} ticks/row", speed));
+            }
+            3 => {
+                if self.launchkey_shift {
+                    // Shift + knob 4: master output gain (0..=200%).
+                    let mv = ((v * MAX_MASTER_VOLUME as u32 + 63) / 127) as u8;
+                    self.set_master_volume(mv);
+                } else {
+                    let gv = ((v * 64 + 63) / 127) as u8;
+                    {
+                        let __engine_arc = Arc::clone(&self.engine);
+                        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                        eng.set_global_volume(gv);
+                    }
+                    self.set_status(format!("Global volume {}", gv));
+                }
+            }
+            4 => {
+                let step = ((v * MAX_EDIT_STEP as u32 + 63) / 127) as usize;
+                self.set_edit_step(step);
+            }
+            5 => {
+                let ins = 1 + (v * (MAX_INSTRUMENTS as u32 - 1) + 63) / 127;
+                self.select_instrument(ins as u8);
+                self.set_status(format!("Instrument {:02X}", ins));
+            }
+            6 => {
+                if self.launchkey_shift {
+                    // Shift + knob 7: selected channel's mixer fader (0..=200%).
+                    let vol = ((v * MAX_CHANNEL_VOLUME as u32 + 63) / 127) as u8;
+                    let channels = self.lock().module.channels.max(1);
+                    let ch = self.cursor_channel.min(channels - 1);
+                    self.ch_page = ch / SIDEBAR_MIX_CHANNELS;
+                    self.set_channel_mix_volume(ch, vol);
+                } else {
+                    let channels = self.lock().module.channels.max(1);
+                    let ch = ((v * channels as u32) / 128) as usize;
+                    self.cursor_channel = ch.min(channels - 1);
+                    self.ensure_cursor_visible();
+                    self.set_status(format!("Channel {:02}", self.cursor_channel + 1));
+                }
+            }
+            _ => {
+                let len = self.lock().module.orders.len();
+                if len > 0 {
+                    let order = (((v * len as u32) / 128) as usize).min(len - 1);
+                    self.select_order(order);
+                    self.set_status(format!("Order {:02X}", order));
+                }
+            }
+        }
+    }
+
+    /// Sound Lab modal: MIDI notes audition the generated sample directly.
+    fn handle_sound_lab_midi_event(&mut self, event: MidiEvent) {
+        match event {
+            MidiEvent::NoteOn {
+                channel: _,
+                note,
+                velocity,
+            } => {
+                if velocity == 0 {
+                    self.sound_lab_midi_note_off(note);
+                } else if midi_note_to_xm(note).is_some() {
+                    self.midi_keys_down.retain(|&n| n != note);
+                    self.midi_keys_down.push(note);
+                    self.midi_active_note = Some(note);
+                    self.sound_lab_preview_midi(note);
+                }
+            }
+            MidiEvent::NoteOff { channel: _, note } => self.sound_lab_midi_note_off(note),
+            MidiEvent::ControlChange {
+                channel: _,
+                controller,
+                value,
+            } => {
+                if matches!(controller, 120 | 123) && value > 0 {
+                    self.midi_keys_down.clear();
+                    self.midi_active_note = None;
+                    self.sound_lab_stop_preview();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn sound_lab_preview_midi(&mut self, midi_note: u8) {
+        if let Some(xm_note) = midi_note_to_xm(midi_note) {
+            self.sound_lab_preview_note(xm_note);
+        }
+    }
+
+    fn sound_lab_midi_note_off(&mut self, midi_note: u8) {
+        self.midi_keys_down.retain(|&n| n != midi_note);
+        if self.midi_keys_down.is_empty() {
+            self.midi_active_note = None;
+            self.sound_lab_stop_preview();
+        } else if self.midi_active_note == Some(midi_note) {
+            if let Some(&last) = self.midi_keys_down.last() {
+                self.midi_active_note = Some(last);
+                self.sound_lab_preview_midi(last);
+            }
         }
     }
 
@@ -257,8 +708,16 @@ impl App {
         self.midi_sustained.retain(|&n| n != midi_note);
         self.midi_active_note = Some(midi_note);
         self.start_midi_preview(midi_note);
-        if !was_down && self.screen == Screen::Pattern && self.edit_mode && self.cursor_pos == 0 {
-            self.write_note_at_cursor(xm_note);
+        if !was_down {
+            if self.live_recording_active() {
+                self.record_live_note(xm_note, LiveNoteSource::Midi(midi_note));
+            } else if self.screen == Screen::Pattern && self.edit_mode && self.cursor_pos == 0 {
+                if self.step_entry_allowed() {
+                    self.write_note_at_cursor(xm_note);
+                } else if !self.live_record {
+                    self.set_status("Playback: keys audition only - press REC to record live");
+                }
+            }
         }
     }
 
@@ -271,6 +730,7 @@ impl App {
             return;
         }
         self.midi_sustained.retain(|&n| n != midi_note);
+        self.release_live_recorded(LiveNoteSource::Midi(midi_note));
         if self.midi_active_note == Some(midi_note) {
             self.midi_retrigger_from_held();
         }
@@ -282,7 +742,12 @@ impl App {
         }
         self.midi_sustain = on;
         if !on {
-            self.midi_sustained.clear();
+            let released: Vec<u8> = self.midi_sustained.drain(..).collect();
+            for note in released {
+                if !self.midi_keys_down.contains(&note) {
+                    self.release_live_recorded(LiveNoteSource::Midi(note));
+                }
+            }
             if self
                 .midi_active_note
                 .map(|n| self.midi_keys_down.contains(&n))
@@ -385,8 +850,7 @@ impl App {
         // Function keys first.
         match key {
             Key::F1 => {
-                self.screen = Screen::Help;
-                self.stop_preview_if_active();
+                self.open_context_help();
                 return;
             }
             Key::F2 => {
@@ -460,6 +924,10 @@ impl App {
                 self.execute_action(Action::Tab(Screen::Arranger));
                 return;
             }
+            if shift && key == Key::D {
+                self.open_sound_lab();
+                return;
+            }
             if key == Key::J {
                 self.execute_action(Action::Tab(Screen::Jam));
                 return;
@@ -468,7 +936,41 @@ impl App {
                 self.execute_action(Action::OpenTutorial);
                 return;
             }
+            if key == Key::R {
+                self.toggle_live_record();
+                return;
+            }
+            if key == Key::H {
+                if shift {
+                    self.cycle_chord_type();
+                } else {
+                    self.toggle_chord_mode();
+                }
+                return;
+            }
             if self.screen == Screen::Pattern {
+                if key == Key::P {
+                    self.open_pattern_tools();
+                    return;
+                }
+                if key == Key::W {
+                    self.toggle_pattern_wrap();
+                    return;
+                }
+                if !shift {
+                    if let Some(d) = number_key_value(key) {
+                        self.set_edit_step(d);
+                        return;
+                    }
+                }
+                if matches!(key, Key::Minus | Key::NumPadMinus) {
+                    self.adjust_edit_step(-1);
+                    return;
+                }
+                if matches!(key, Key::Equal | Key::NumPadPlus) {
+                    self.adjust_edit_step(1);
+                    return;
+                }
                 if shift {
                     let delta = match key {
                         Key::Up => Some(1),
@@ -483,6 +985,22 @@ impl App {
                     }
                 }
                 match key {
+                    Key::C if shift => {
+                        self.pattern_copy_track(false);
+                        return;
+                    }
+                    Key::X if shift => {
+                        self.pattern_copy_track(true);
+                        return;
+                    }
+                    Key::V if shift => {
+                        self.pattern_paste_track();
+                        return;
+                    }
+                    Key::F if shift => {
+                        self.cycle_copy_scope();
+                        return;
+                    }
                     Key::C => {
                         self.pattern_copy(false);
                         return;
@@ -583,7 +1101,10 @@ impl App {
                 self.screen = Screen::Pattern;
                 return;
             }
-            self.edit_mode = false;
+            if self.edit_mode {
+                self.edit_mode = false;
+                self.set_status("EDIT OFF (JAZZ) - keys audition only; press REC to record");
+            }
             return;
         }
 
@@ -617,6 +1138,30 @@ impl App {
         if key == Key::Enter {
             self.open_fx_assist();
             return;
+        }
+        // Live recording: while playing with REC armed, note keys write at the
+        // playing row regardless of the cursor column and do not advance it.
+        if self.live_recording_active() {
+            if let Some(semi) = piano_key_semitone(key) {
+                let raw = 1 + self.octave as i32 * 12 + semi;
+                if raw > 96 {
+                    return;
+                }
+                let note = raw as u8;
+                {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    eng.preview_note_on(self.selected_instrument, note);
+                }
+                self.preview_active = true;
+                self.preview_note = Some(note);
+                self.record_live_note(note, LiveNoteSource::Keyboard);
+                return;
+            }
+            if matches!(key, Key::Key1 | Key::Backquote | Key::Backspace) {
+                self.record_live_note_off_at_playhead();
+                return;
+            }
         }
         // Shift+Left/Right extends the block selection by whole channels.
         if shift && matches!(key, Key::Left | Key::Right) {
@@ -766,12 +1311,7 @@ impl App {
                 return;
             }
             Key::Space => {
-                self.edit_mode = !self.edit_mode;
-                self.set_status(if self.edit_mode {
-                    "Edit mode ON"
-                } else {
-                    "Edit mode OFF (keyjazz)"
-                });
+                self.execute_action(Action::ToggleEditMode);
                 return;
             }
             Key::LeftBracket | Key::Minus => {
@@ -784,9 +1324,17 @@ impl App {
                 self.set_status(format!("Octave {}", self.octave));
                 return;
             }
+            Key::Insert => {
+                if self.edit_mode {
+                    self.insert_pattern_row();
+                }
+                return;
+            }
             Key::Delete => {
                 if self.edit_mode {
-                    if self.pattern_sel.is_some() {
+                    if shift {
+                        self.delete_pattern_row();
+                    } else if self.pattern_sel.is_some() {
                         self.pattern_clear_selection();
                     } else {
                         self.clear_current_cell();
@@ -814,13 +1362,21 @@ impl App {
                 self.preview_active = true;
                 self.preview_note = Some(note);
                 if self.edit_mode {
-                    self.write_note_at_cursor(note);
+                    if self.step_entry_allowed() {
+                        self.write_note_at_cursor(note);
+                    } else if !self.live_record {
+                        self.set_status("Playback: keys audition only - press REC to record live");
+                    }
                 }
                 return;
             }
             if key == Key::Key1 || key == Key::Backquote || key == Key::Backspace {
                 if self.edit_mode {
-                    self.write_note_off_at_cursor();
+                    if self.step_entry_allowed() {
+                        self.write_note_off_at_cursor();
+                    } else if !self.live_record {
+                        self.set_status("Playback: keys audition only - press REC to record live");
+                    }
                 }
                 return;
             }
@@ -915,17 +1471,36 @@ impl App {
             let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             self.current_pattern_index(&eng.module)
         };
+        let notes: Vec<u8> = if self.chord_mode {
+            self.chord_notes_for(note)
+        } else {
+            vec![note]
+        };
+        if notes.is_empty() {
+            return;
+        }
+        let ins = self.selected_instrument;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        let channels = eng.module.channels;
+        let channels = eng.module.channels.max(1);
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
+        if self.cursor_row >= pat.rows {
+            return;
+        }
+        let ch0 = self.cursor_channel.min(channels - 1);
         self.push_undo(pat_idx, &pat);
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
-                cell.note = note;
-                cell.instrument = self.selected_instrument;
+            for (i, &n) in notes.iter().enumerate() {
+                let ch = ch0 + i;
+                if ch >= channels {
+                    break;
+                }
+                if let Some(cell) = p.get_mut(self.cursor_row, ch, channels) {
+                    cell.note = n;
+                    cell.instrument = ins;
+                }
             }
         }
         eng.module.modified = true;
@@ -936,8 +1511,7 @@ impl App {
             .map(|p| p.rows)
             .unwrap_or(64);
         drop(eng);
-        self.cursor_row = (self.cursor_row + 1) % rows.max(1);
-        self.ensure_cursor_visible();
+        self.advance_cursor_after_entry(rows);
     }
 
     fn write_note_off_at_cursor(&mut self) {
@@ -946,17 +1520,32 @@ impl App {
             let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             self.current_pattern_index(&eng.module)
         };
+        let width = if self.chord_mode {
+            self.chord_width()
+        } else {
+            1
+        };
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        let channels = eng.module.channels;
+        let channels = eng.module.channels.max(1);
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
             return;
         };
+        if self.cursor_row >= pat.rows {
+            return;
+        }
+        let ch0 = self.cursor_channel.min(channels - 1);
         self.push_undo(pat_idx, &pat);
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
-            if let Some(cell) = p.get_mut(self.cursor_row, self.cursor_channel, channels) {
-                cell.note = NOTE_OFF;
-                cell.instrument = 0;
+            for i in 0..width {
+                let ch = ch0 + i;
+                if ch >= channels {
+                    break;
+                }
+                if let Some(cell) = p.get_mut(self.cursor_row, ch, channels) {
+                    cell.note = NOTE_OFF;
+                    cell.instrument = 0;
+                }
             }
         }
         eng.module.modified = true;
@@ -967,8 +1556,7 @@ impl App {
             .map(|p| p.rows)
             .unwrap_or(64);
         drop(eng);
-        self.cursor_row = (self.cursor_row + 1) % rows.max(1);
-        self.ensure_cursor_visible();
+        self.advance_cursor_after_entry(rows);
     }
 
     fn edit_instrument_digit(&mut self, pos: usize, d: u8) {
@@ -1406,10 +1994,23 @@ impl App {
 
     // ---- Dialog keys --------------------------------------------------------
 
+    fn handle_context_help_key(&mut self, key: Key) {
+        match key {
+            Key::Escape | Key::F1 => self.close_context_help(),
+            Key::Left | Key::Up | Key::PageUp => self.cycle_context_help(-1),
+            Key::Right | Key::Down | Key::PageDown => self.cycle_context_help(1),
+            _ => {}
+        }
+    }
+
     fn handle_dialog_key(&mut self, key: Key, shift: bool, ctrl: bool) {
         let Some(dialog) = self.dialog.as_ref() else {
             return;
         };
+        if key == Key::F1 {
+            self.open_context_help();
+            return;
+        }
         match dialog {
             Dialog::Message { .. } => {
                 if matches!(key, Key::Enter | Key::Escape | Key::Space) {
@@ -1453,6 +2054,8 @@ impl App {
             },
             Dialog::File(_) => self.handle_file_dialog_key(key, shift, ctrl),
             Dialog::FxAssist(_) => self.handle_fx_assist_key(key, shift, ctrl),
+            Dialog::PatternTools(_) => self.handle_pattern_tools_key(key, shift, ctrl),
+            Dialog::SoundLab(_) => self.handle_sound_lab_key(key, shift, ctrl),
             Dialog::WavExport => {
                 if matches!(key, Key::Escape) {
                     self.cancel_wav_export();
@@ -1501,6 +2104,101 @@ impl App {
                     st.scroll = st.selected.saturating_sub(visible - 1);
                 }
             }
+            _ => {}
+        }
+    }
+
+    fn handle_sound_lab_key(&mut self, key: Key, shift: bool, _ctrl: bool) {
+        if self.dialog.is_none() {
+            return;
+        }
+        match key {
+            Key::Escape => {
+                self.sound_lab_stop_preview();
+                self.dialog = None;
+                self.set_status("Sound Lab closed");
+            }
+            Key::Up | Key::PageUp => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::SoundLab(st)) => st.preset_index,
+                    _ => return,
+                };
+                let n = crate::synth::preset_count().max(1);
+                self.sound_lab_select_preset((cur + n - 1) % n);
+            }
+            Key::Down | Key::PageDown => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::SoundLab(st)) => st.preset_index,
+                    _ => return,
+                };
+                let n = crate::synth::preset_count().max(1);
+                self.sound_lab_select_preset((cur + 1) % n);
+            }
+            Key::Home => self.sound_lab_select_preset(0),
+            Key::End => {
+                self.sound_lab_select_preset(crate::synth::preset_count().saturating_sub(1))
+            }
+            Key::Tab => self.sound_lab_cycle_control(if shift { -1 } else { 1 }),
+            Key::Left | Key::Minus | Key::LeftBracket => {
+                self.sound_lab_step_active(if shift { -5 } else { -1 });
+            }
+            Key::Right | Key::Equal | Key::RightBracket => {
+                self.sound_lab_step_active(if shift { 5 } else { 1 });
+            }
+            Key::Enter => self.sound_lab_apply(shift),
+            Key::Space => self.sound_lab_preview(),
+            Key::R => self.sound_lab_reseed(),
+            _ => {}
+        }
+    }
+
+    fn handle_pattern_tools_key(&mut self, key: Key, shift: bool, _ctrl: bool) {
+        if self.dialog.is_none() {
+            return;
+        }
+        match key {
+            Key::Escape => {
+                self.dialog = None;
+                self.set_status("Pattern Tools closed");
+            }
+            Key::Enter => self.pattern_tools_apply(),
+            Key::Up => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::PatternTools(st)) => st.tool_index,
+                    _ => return,
+                };
+                let n = pattern_tools::tool_count().max(1);
+                self.pattern_tools_select((cur + n - 1) % n);
+            }
+            Key::Down => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::PatternTools(st)) => st.tool_index,
+                    _ => return,
+                };
+                let n = pattern_tools::tool_count().max(1);
+                self.pattern_tools_select((cur + 1) % n);
+            }
+            Key::PageUp => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::PatternTools(st)) => st.tool_index,
+                    _ => return,
+                };
+                let n = pattern_tools::tool_count().max(1);
+                self.pattern_tools_select((cur + n - 1) % n);
+            }
+            Key::PageDown => {
+                let cur = match self.dialog.as_ref() {
+                    Some(Dialog::PatternTools(st)) => st.tool_index,
+                    _ => return,
+                };
+                let n = pattern_tools::tool_count().max(1);
+                self.pattern_tools_select((cur + 1) % n);
+            }
+            Key::Home => self.pattern_tools_select(0),
+            Key::End => self.pattern_tools_select(pattern_tools::tool_count().saturating_sub(1)),
+            Key::Tab => self.pattern_tools_cycle_control(if shift { -1 } else { 1 }),
+            Key::Left | Key::Minus | Key::LeftBracket => self.pattern_tools_step_active(-1),
+            Key::Right | Key::Equal | Key::RightBracket => self.pattern_tools_step_active(1),
             _ => {}
         }
     }
@@ -1683,12 +2381,23 @@ impl App {
             self.handle_scroll(x, y, sx, sy);
         }
 
+        if self.context_help.is_some() {
+            if clicked {
+                if let Some(action) = self.hotspot_at(x, y) {
+                    self.execute_action(action);
+                }
+            }
+            self.mouse_prev_down = down;
+            return;
+        }
+
         if self.handle_scrollbar_mouse(x, y, down, clicked, released) {
             self.mouse_prev_down = down;
             return;
         }
 
         if self.dialog.is_some() {
+            self.mixer_drag = None;
             if matches!(self.dialog, Some(Dialog::FxAssist(_))) {
                 self.handle_fx_assist_mouse(x, y, down, clicked, released);
                 self.mouse_prev_down = down;
@@ -1699,6 +2408,11 @@ impl App {
                     self.execute_action(action);
                 }
             }
+            self.mouse_prev_down = down;
+            return;
+        }
+
+        if self.handle_mixer_mouse(x, y, down, clicked, released) {
             self.mouse_prev_down = down;
             return;
         }
@@ -1729,6 +2443,88 @@ impl App {
             _ => {}
         }
         self.mouse_prev_down = down;
+    }
+
+    /// Sidebar mixer fader drag handling (master strip and channel bars).
+    /// Returns true when the event was consumed by a fader drag or press.
+    fn handle_mixer_mouse(
+        &mut self,
+        x: i32,
+        y: i32,
+        down: bool,
+        clicked: bool,
+        _released: bool,
+    ) -> bool {
+        if let Some(target) = self.mixer_drag {
+            if down {
+                if clicked {
+                    // Missed release edge: discard stale drag and start fresh below.
+                    self.mixer_drag = None;
+                } else {
+                    self.apply_mixer_drag(target, x);
+                    return true;
+                }
+            } else {
+                self.mixer_drag = None;
+                return true;
+            }
+        }
+        if !clicked {
+            return false;
+        }
+        if x < SIDEBAR_X || !(SIDEBAR_MIXER_Y..SIDEBAR_MIXER_Y + SIDEBAR_MIXER_H).contains(&y) {
+            return false;
+        }
+        if (SIDEBAR_MASTER_Y..SIDEBAR_MASTER_Y + SIDEBAR_MASTER_H).contains(&y) {
+            if (SIDEBAR_MASTER_BAR_X..SIDEBAR_MASTER_BAR_X + SIDEBAR_MASTER_BAR_W).contains(&x) {
+                self.mixer_drag = Some(MixerTarget::Master);
+                self.apply_mixer_drag(MixerTarget::Master, x);
+                return true;
+            }
+            return false;
+        }
+        if (SIDEBAR_MIX_Y..SIDEBAR_MIX_Y + SIDEBAR_MIX_CHANNELS as i32 * SIDEBAR_MIX_ROW_H)
+            .contains(&y)
+            && (SIDEBAR_MIX_VOL_BAR_X..SIDEBAR_MIX_VOL_BAR_X + SIDEBAR_MIX_VOL_BAR_W).contains(&x)
+        {
+            let slot = ((y - SIDEBAR_MIX_Y) / SIDEBAR_MIX_ROW_H) as usize;
+            let (channels, pages) = {
+                let eng = self.lock();
+                let channels = eng.module.channels.max(1);
+                (channels, channels.div_ceil(SIDEBAR_MIX_CHANNELS).max(1))
+            };
+            let page = self.ch_page.min(pages - 1);
+            let ch = page * SIDEBAR_MIX_CHANNELS + slot;
+            if ch < channels {
+                self.mixer_drag = Some(MixerTarget::Channel(ch));
+                self.apply_mixer_drag(MixerTarget::Channel(ch), x);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn apply_mixer_drag(&mut self, target: MixerTarget, x: i32) {
+        match target {
+            MixerTarget::Master => {
+                let v = gain_from_bar_x(
+                    x,
+                    SIDEBAR_MASTER_BAR_X,
+                    SIDEBAR_MASTER_BAR_W,
+                    MAX_MASTER_VOLUME,
+                );
+                self.set_master_volume(v);
+            }
+            MixerTarget::Channel(ch) => {
+                let v = gain_from_bar_x(
+                    x,
+                    SIDEBAR_MIX_VOL_BAR_X,
+                    SIDEBAR_MIX_VOL_BAR_W,
+                    MAX_CHANNEL_VOLUME,
+                );
+                self.set_channel_mix_volume(ch, v);
+            }
+        }
     }
 
     fn hotspot_at(&self, x: i32, y: i32) -> Option<Action> {
@@ -2212,6 +3008,13 @@ impl App {
 
     fn handle_scroll(&mut self, x: i32, y: i32, sx: f32, sy: f32) {
         if sx == 0.0 && sy == 0.0 {
+            return;
+        }
+        if self.context_help.is_some() {
+            if sy != 0.0 {
+                let delta = if sy > 0.0 { -1 } else { 1 };
+                self.cycle_context_help(delta);
+            }
             return;
         }
         let over_channel_grid = (self.screen == Screen::Pattern
@@ -2773,4 +3576,11 @@ fn midi_note_to_xm(note: u8) -> Option<u8> {
 
 pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     rect_contains(rx, ry, rw, rh, x, y)
+}
+
+/// Convert a fader click x-coordinate into a 0..=max percentage value.
+fn gain_from_bar_x(x: i32, bar_x: i32, bar_w: i32, max: u8) -> u8 {
+    let span = (bar_w - 1).max(1) as f32;
+    let rel = (x - bar_x).clamp(0, span as i32) as f32 / span;
+    (rel * max as f32).round().clamp(0.0, max as f32) as u8
 }

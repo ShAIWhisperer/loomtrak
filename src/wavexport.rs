@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use crate::engine::Engine;
+use crate::engine::{Engine, MixSnapshot};
 use crate::model::Module;
 use crate::wav::WavStreamWriter;
 
@@ -96,6 +96,24 @@ pub fn spawn_wav_export(
     sample_rate: u32,
     max_seconds: f64,
 ) -> WavExportHandle {
+    spawn_wav_export_mix(
+        module,
+        path,
+        sample_rate,
+        max_seconds,
+        MixSnapshot::default(),
+    )
+}
+
+/// Like [`spawn_wav_export`], but renders with the supplied mixer snapshot
+/// (master volume, per-channel fader levels, mute/solo).
+pub fn spawn_wav_export_mix(
+    module: Module,
+    path: PathBuf,
+    sample_rate: u32,
+    max_seconds: f64,
+    mix: MixSnapshot,
+) -> WavExportHandle {
     let est_seconds = module.rough_duration_secs().max(0.05);
     let progress = Arc::new(Mutex::new(WavExportProgress {
         path: path.clone(),
@@ -122,6 +140,7 @@ pub fn spawn_wav_export(
             &thread_path,
             sample_rate,
             max_seconds,
+            mix,
             &thread_progress,
             &thread_cancel,
         ) {
@@ -183,6 +202,7 @@ fn render_stream(
     final_path: &Path,
     sample_rate: u32,
     max_seconds: f64,
+    mix: MixSnapshot,
     progress: &Arc<Mutex<WavExportProgress>>,
     cancel: &Arc<AtomicBool>,
 ) -> std::result::Result<RenderEnd, String> {
@@ -192,6 +212,7 @@ fn render_stream(
     };
     let mut wav = WavStreamWriter::create(temp, sample_rate).map_err(|e| e.to_string())?;
     let mut eng = Engine::new(module, sample_rate);
+    eng.apply_mix_snapshot(&mix);
     eng.stop_at_end = true;
     eng.play_song(0, 0);
 
@@ -284,7 +305,7 @@ fn render_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Module, Pattern};
+    use crate::model::{Cell, Instrument, LoopType, Module, Pattern, Sample};
     use std::time::{Duration, Instant};
 
     fn wait(job: &mut WavExportHandle) -> WavExportOutcome {
@@ -328,6 +349,75 @@ mod tests {
         assert_eq!(wav.channels, 2);
         assert!(wav.samples.len() > 1000);
         let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn mix_snapshot_applies_master_and_channel_volume_to_export() {
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0];
+        m.patterns[0] = Pattern::new(1, 1);
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: vec![0.2; 200],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 200,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let dir = std::env::temp_dir().join(format!("loomtrak_export_mix_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let render = |name: &str, mix: MixSnapshot| -> Vec<f32> {
+            let path = dir.join(name);
+            let mut job = spawn_wav_export_mix(m.clone(), path.clone(), 44100, 2.0, mix);
+            match wait(&mut job) {
+                WavExportOutcome::Completed(_) => {}
+                other => panic!("export failed: {other:?}"),
+            }
+            let wav = crate::wav::load_wav_file(&path).unwrap();
+            let _ = fs::remove_file(&path);
+            wav.samples
+        };
+        let unity = render("unity.wav", MixSnapshot::default());
+        let peak = unity.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(peak > 0.01, "unity export should contain audio: {peak}");
+
+        let mut half_mix = MixSnapshot::default();
+        half_mix.channel_volume[0] = 50;
+        let half = render("half.wav", half_mix);
+        let half_peak = half.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(
+            (half_peak - peak * 0.5).abs() < 0.01,
+            "50% channel fader should halve export: unity={peak} half={half_peak}"
+        );
+
+        let silent_mix = MixSnapshot {
+            master_volume: 0,
+            ..MixSnapshot::default()
+        };
+        let silent = render("silent.wav", silent_mix);
+        assert!(
+            silent.iter().all(|v| v.abs() < 1e-4),
+            "0% master should render silence"
+        );
         let _ = fs::remove_dir(&dir);
     }
 

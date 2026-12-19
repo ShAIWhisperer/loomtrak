@@ -1,0 +1,107 @@
+site_name: LoomTrak
+site_url: https://franticnick.github.io/loomtrak/
+site_description: >-
+  LoomTrak — a dual-engine retro tracker for FastTracker II XM and ProTracker
+  MOD modules, built from scratch in Rust.
+site_author: LoomTrak contributors
+repo_url: https://github.com/franticnick/loomtrak
+repo_name: franticnick/loomtrak
+edit_uri: edit/main/docs/
+copyright: MIT licensed · © LoomTrak contributors
+docs_dir: docs
+site_dir: site
+strict: true
+exclude_docs: |
+  requirements.txt
+
+validation:
+  links:
+    # Docs reference repo assets via ../assets/... so they also work on GitHub.
+    # The PostBuild hook copies assets into the built site; asset links are
+    # verified separately rather than by MkDocs' docs_dir-only resolver.
+    not_found: info
+
+hooks:
+  - tools/mkdocs_hooks.py
+
+theme:
+  name: material
+  language: en
+  logo: assets/brand/loomtrak-128.png
+  favicon: assets/brand/loomtrak-32.png
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+    - content.action.view
+  icon:
+    repo: fontawesome/brands/github
+
+nav:
+  - Home: index.md
+  - User Guide: USER_GUIDE.md
+  - MIDI & Launchkey: MIDI_AND_LAUNCHKEY.md
+  - Reference: REFERENCE.md
+  - Help & Tutorial: HELP_AND_TUTORIAL.md
+  - Building & CLI: BUILDING_AND_CLI.md
+  - Project & License: PROJECT_AND_LICENSE.md
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - footnotes
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.keys
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+extra_css:
+  - stylesheets/extra.css
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/franticnick/loomtrak
+      name: LoomTrak on GitHub
+    - icon: material/forum-outline
+      link: https://github.com/franticnick/loomtrak/issues
+      name: Issues & ideas

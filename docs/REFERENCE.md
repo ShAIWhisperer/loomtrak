@@ -3,15 +3,18 @@
 Complete keybindings, effect coverage, command-line options, file-format
 details, test coverage and known differences from the original trackers.
 
-- New here? Start with the [README](../README.md) and [Quick start](../README.md#quick-start).
+- New here? Start with the [docs home](index.md) and [Quick start](BUILDING_AND_CLI.md#quick-start).
 - Prefer a guided walkthrough? Read the [User Guide](USER_GUIDE.md) or press
   **`Ctrl+T`** inside the app for the 10-lesson **LoomTrak Academy** tutorial.
-- Press **`F1`** inside LoomTrak for the compact on-screen key reference.
+- Press **`F1`** (or **`?`** in any dialog) for the visual contextual help overlay; the **`MANUAL`** tab is the full key reference.
+- Using a MIDI keyboard or Launchkey Mini MK3? The dedicated
+  [MIDI & Launchkey guide](MIDI_AND_LAUNCHKEY.md) explains every message,
+  pad layout, LED color, knob mapping and troubleshooting step.
 
 ## Contents
 
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
-2. [Controls](#controls) — global keys, MIDI keyboard, tutorial, Song Info, dual engine,
+2. [Controls](#controls) — global keys, contextual help, MIDI keyboard, tutorial, Song Info, dual engine,
    pattern editing, FX Assist, instruments/samples, Orders, Song Arranger and
    Live Jam
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
@@ -33,6 +36,7 @@ loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak info <FILE>                         Print module, pattern and instrument details
 loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
 loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
+loomtrak samplepack [DIR]                    Export Starter Kit WAV samples + starter.xm
 loomtrak help | --help                       Show help
 loomtrak version | --version                 Show version
 ```
@@ -42,7 +46,7 @@ GUI options (mainly for testing and documentation):
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | lanepicker | info
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -72,13 +76,15 @@ that loop forever via `Bxx` jumps it stops at `--duration` (default 600 s).
 The last 5 ms are faded to avoid end clicks.
 
 GUI WAV export (`F11`, *Orders → Exp WAV*, or the file browser Export button)
-runs on a background thread and shows a retro **EXPORTING WAV** dialog with a
-segmented progress bar, rendered seconds vs. estimated song length, an
-extended-render indicator for looping songs, and a **CANCEL EXPORT** button
-(`Esc` also cancels). The interface stays responsive while rendering. The
-exporter streams 16-bit PCM into a hidden temporary file and renames it into
-place on success, so cancelling or an error never deletes an existing output
-file and leaves no partial `.part` file behind.
+captures the current mixer state (master volume, per-channel faders, mute and
+solo) so the mixdown matches live playback. It runs on a background thread and
+shows a retro **EXPORTING WAV** dialog with a segmented progress bar, rendered
+seconds vs. estimated song length, an extended-render indicator for looping
+songs, and a **CANCEL EXPORT** button (`Esc` also cancels). The interface stays
+responsive while rendering. The exporter streams 16-bit PCM into a hidden
+temporary file and renames it into place on success, so cancelling or an error
+never deletes an existing output file and leaves no partial `.part` file
+behind.
 
 ![WAV export progress dialog](../assets/screenshots/wav-export.png)
 
@@ -87,13 +93,14 @@ MOD export prints conversion notes to stderr (CLI) or shows a summary dialog
 
 ## Controls
 
-Press **F1** inside the app for this reference on screen.
+Press **F1** inside the app for the visual contextual help overlay on the current screen or dialog; the **MANUAL** tab opens this full reference. Every dialog header also has a **`?`** button.
 
 ### Global
 
 | Key | Action |
 |---|---|
-| `F1` / `F2` / `F3` / `F4` / `F12` | Help / Pattern editor / Instrument editor / Sample editor / Orders & song settings |
+| `F1` | Toggle contextual visual help for the current screen or dialog (top-bar `? HELP F1` and dialog `?` buttons do the same) |
+| `F2` / `F3` / `F4` / `F12` | Pattern editor / Instrument editor / Sample editor / Orders & song settings |
 | `Ctrl+J` or the `JAM` tab | Live Jam clip launcher |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
@@ -104,12 +111,20 @@ Press **F1** inside the app for this reference on screen.
 | `Ctrl+I` | Import a WAV sample into the current instrument |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo pattern edits |
 | `Ctrl+F` | Toggle pattern-view follow during playback |
+| `Ctrl+R` | Arm / disarm live recording (`REC`); top-bar/toolbar `REC` buttons also toggle it |
+| `Ctrl+H` / `Ctrl+Shift+H` | Toggle chord mode (spread notes across channels) / cycle chord type |
+| `Ctrl+P` | Open Pattern Tools (on the Pattern screen) |
+| `Ctrl+W` | Toggle pattern wrap into the next order/pattern (on the Pattern screen) |
 | `Ctrl+T` | Open the Guided Tutorial (LoomTrak Academy); remembers the last lesson |
 | `Ctrl+Shift+M` or the `MATRIX` tab | Open the Song Arranger / channel-lane matrix |
 | `Ctrl+Shift+S` | Save a native `.loomtrak` project (keeps arranger lanes) |
 | `Ctrl+Up` / `Ctrl+Down` | Previous / next instrument (previous / next slot on Orders & Matrix screens) |
 | `Esc` | Close dialog / cancel numeric edit / clear selection / stop playback / back to pattern |
+| Help overlay `Left`/`Right`/`Up`/`Down`, `PgUp`/`PgDn`, wheel | Previous / next contextual help topic |
+| Help overlay `Esc` / `F1` | Close help and return to the screen/dialog untouched |
 | Mouse wheel over sidebar | Orders list steps selection; mixer pages 10-channel banks |
+| Sidebar mixer volume bar / numeric readout | Drag channel fader 0–200%; click the number to reset that channel to 100% |
+| Sidebar `MSTR` strip | Drag master output 0–200%; `-`/`+` step 5%; click the percentage to reset 100% |
 | Window edges/corners | Resize freely; 16:9 content scales with aspect-fit letterboxing |
 
 ### MIDI keyboard input
@@ -122,14 +137,96 @@ connected port names are printed to stderr and shown in the status bar. Pass
 - Note-on previews the selected instrument (`F4` previews the selected sample
   directly; `JAM` applies scale lock when enabled). Volume/panning envelopes and
   auto-vibrato are applied to MIDI previews too.
-- With `F2` Pattern, EDIT on and the cursor in the note column, incoming MIDI
-  notes are written at the cursor using the selected instrument and advance one
-  row. Notes outside the XM range (C-0..B-7) are ignored.
-- The sustain pedal (CC64) holds notes after key release; CC120/CC123 clear
-  sounding notes. Velocity, aftertouch, pitch bend and MIDI clock are not
-  interpreted (velocity 0 note-on is treated as note-off).
+- With `F2` Pattern, EDIT on, the cursor in the note column, and playback
+  stopped/paused, incoming MIDI notes are step-written at the cursor using the
+  selected instrument and advance by the edit step. During playback, EDIT
+  without REC only auditions; REC records live at the playhead. Notes outside
+  the XM range (C-0..B-7) are ignored.
+- With `REC` armed (`Ctrl+R` / top-bar `REC`) while playback runs on `F2`
+  Pattern, MIDI and computer-keyboard notes are **live-recorded** at the
+  playing pattern/row on the selected channel (row-quantized, regardless of
+  cursor column); key release writes `OFF` at the release row if later and
+  still empty. Stopping playback clears held-note state.
+- The sustain pedal (CC64) holds notes after key release (and delays live
+  note-offs until pedal-up); CC120/CC123 clear sounding notes. Velocity,
+  aftertouch, pitch bend and MIDI clock are not interpreted (velocity 0 note-on
+  is treated as note-off).
 - Computer-keyboard piano keys and MIDI notes share the monophonic preview; a
   MIDI note-off/release falls back to the most recent held MIDI key, if any.
+
+### Novation Launchkey Mini
+
+Ports whose names contain `Launchkey` are classified as the performing port
+(keys, Drum/Custom pads, custom knobs) or the DAW port (`DAW`, `MIDI 2`, `#2`,
+`MIDIIN2`). When a Launchkey is present at startup LoomTrak opens its DAW output
+port, sends DAW-mode enable (`9F 0C 7F`), selects the Session pad layout
+(`BF 03 02`) and Pan pot mode (`BF 09 03`), and appends `Launchkey ready` to the
+status bar. On exit it sends DAW-mode off (`9F 0C 00`).
+
+Transport and control buttons:
+
+| Input | Action |
+|---|---|
+| Ch16 CC 115 (Play, press) | If stopped: play from cursor order/row (`Shift` = loop pattern). If playing: pause resume when paused, otherwise stop. |
+| Ch16 CC 117 (Record, press) | Toggle live recording; when stopped the first press also starts a pattern loop. |
+| Ch16 CC 104 (`>` Scene Launch) | Play/loop current pattern; on `JAM` launches the selected clip. |
+| Ch16 CC 105 (Stop/Solo/Mute) | Cycle bottom-pad mode `CLIPS` → `STOP` → `SOLO` → `MUTE` → `CLIPS`. |
+| CC 108 (Shift) | Tracks Shift state for Play, track navigation, Master volume (knob 4) and selected-channel mixer fader (knob 7). |
+| CC 103 / CC 102 (Left/Right; Shift+Arp / Shift+Fixed Chord) | Previous / next channel when Shift is held. |
+| Ch16 CC 116 / 118 | Optional Stop / Play-pattern fallbacks (full-size Launchkey transport). |
+| MIDI Real-time `0xFA`/`0xFB`/`0xFC` | Start / continue-resume / stop (standalone Play button firmware 1.2+). |
+| Ch16 CC 3 (pad layout report) | Tracked: 1 Drum, 2 Session, 5–8 Custom, 9 Device Select, 10 Navigation. |
+| Ch16 CC 9 (pot mode report) | Consumed. |
+
+Launchkey's built-in **Arp**, **Fixed Chord**, **Transpose** and **Octave**
+controls work in the keyboard hardware and send ordinary MIDI notes/CCs into
+LoomTrak, so preview, step entry and live recording capture their output
+without extra mapping.
+
+Pads:
+
+- **Drum layout (CC3 = 1):** pads send notes 36–51 on channel 10 and are
+  handled like any MIDI note (preview / step / live record).
+- **Session layout (default, CC3 = 2):** pads send high notes on channel 1.
+  Top-row notes 96–103 toggle mute on channels 1–8. Bottom-row notes 112–119
+  perform the current Stop/Solo/Mute mode action on channels 1–8:
+  `CLIPS` launches/queues Jam order `jam_page*40 + pad`, `STOP` silences the
+  channel immediately, `SOLO` toggles solo, `MUTE` toggles mute.
+- Device Select/Navigation pad notes are consumed so they do not play piano
+  notes. Custom/Custom-mode pads pass through as normal notes/CCs.
+
+Pad LED feedback (differential updates sent each UI frame, only on change):
+Session layout uses static-colour Note On channel 1 LEDs (notes 96–103 top row,
+112–119 bottom row). Top row shows mute state (blue unmuted, yellow muted).
+Bottom row shows the active Stop/Solo/Mute mode: `CLIPS` (orange selected
+order, green playing Jam clip, yellow queued, cyan existing, off missing),
+`STOP` (red), `SOLO` (blue soloed, off otherwise), `MUTE` (yellow muted, blue
+unmuted). Drum layout uses channel 10 LEDs on pad notes 36–51 with idle color
+blue (audition), orange (EDIT), red (REC), turning green while a pad is held.
+When the pad layout changes, all 16 LEDs are refreshed for the new layout;
+Custom/Custom-mode layouts leave device LEDs unchanged. Launchkey Play/Record/
+Shift buttons have no LEDs per Novation's implementation guide.
+
+Knobs (CC 21–28, absolute value 0–127; accepted on the Launchkey ports in both
+DAW and custom/user knob modes):
+
+| Knob | Function | Mapping |
+|---|---|---|
+| 1 | Tempo | 40–240 BPM (`bpm` updated live and in the song header) |
+| 2 | Swing | 20–80% row-pair swing; 50% = straight (`40–240`-style center around 64) |
+| 3 | Speed | 1–31 ticks/row (live and in the song header) |
+| 4 | Global volume (`Shift`: Master volume) | 0–64 global (`Shift`: 0–200% master gain) |
+| 5 | Edit step | 0–64 rows |
+| 6 | Instrument | 1–128 |
+| 7 | Channel (`Shift`: selected channel mixer volume) | 1–module channels (`Shift`: 0–200%) |
+| 8 | Order | 1–order count (selects an order) |
+
+Swing timing stretches even rows to `2*s` and shortens odd rows to `2*(1-s)` of
+the base tick, preserving average tempo. Swing is a live performance setting
+(not stored in XM/MOD); it resets to 50 when a new module is loaded. Master
+gain and per-channel faders are also live session settings (0–200%, 100% =
+unity); they survive loading another module in the same session and are
+captured by GUI WAV export. Knob movements show their values in the status bar.
 
 ### Guided tutorial (`Ctrl+T`) and written guide
 
@@ -139,7 +236,7 @@ FX Assist, instruments/samples, Orders/Arranger, Live Jam/mixer, files/
 projects/export, and the dual engine. Move with `Left`/`Right` (or
 `Enter`/`Space`/`Home`/`End`), press the **OPEN …** button to jump to the
 editor a lesson describes, and `Ctrl+T` returns to the same lesson when you
-come back. The Help screen (`F1`) also mentions `Ctrl+T`.
+come back. The MANUAL tab and contextual help topics also mention `Ctrl+T`.
 
 For a printable/readable walkthrough with workflow recipes (first edit in 60
 seconds, making a variation, arranger layering, FX Assist columns, Live Jam
@@ -147,6 +244,32 @@ auditioning, exporting safely, and a full key reference), see
 [`docs/USER_GUIDE.md`](USER_GUIDE.md).
 
 ![Guided tutorial](../assets/screenshots/tutorial.png)
+
+### Contextual help (`F1`, `?` buttons, `MANUAL`)
+
+Press **`F1`** on any main screen, click the top-bar **`? HELP F1`** button, or
+press **`F1`** / click the **`?`** button in the top-right of any dialog to open
+the visual context help overlay. It stays on top of the current screen/dialog
+(dialog state is preserved), dims the background, and shows:
+
+- **SCREEN MAP** — annotated schematic of the current screen/device with
+  numbered pins matching the legend; plus a **KEY SHORTCUTS** panel.
+- **Guide** — a tagline, short summary and numbered plain-language items
+  explaining every mapped region, control and shortcut in context.
+- **Topic navigation** — `TOPIC nn/mm` in the header; `< PREV` / `NEXT >`,
+  arrow/Page keys or mouse wheel cycle the 8 screen topics (Pattern, Instrument,
+  Sample, Orders, Arranger, Jam, Manual, Tutorial) and, when opened over a
+  dialog, that dialog's topic.
+- **Closing** — `Esc` or `F1` (or CLOSE) returns to the screen/dialog exactly as
+  it was. MIDI/Launchkey input is ignored while help is open.
+- **Footer actions** — over a screen only: **MANUAL** opens the full-screen
+  cheat-sheet (`MANUAL` tab) and **TOUR** opens LoomTrak Academy (`Ctrl+T`).
+  Over a dialog only CLOSE is shown so dialog input is never discarded.
+
+Dialog topics cover File (open/save/project/WAV export/MOD export/import),
+FX Assist, Pattern Tools, Sound Lab, WAV export progress, Lane Source picker,
+Song Info, Confirm, Prompt and Message dialogs. `--dialog help` opens the
+overlay for the selected `--screen` in headless screenshots.
 
 ### Song info and author metadata
 
@@ -183,8 +306,16 @@ applies to subsequently triggered notes and pattern effects.
 
 | Key | Action |
 |---|---|
-| `Space` | Toggle edit mode (off = keyjazz only) |
+| `Space` | Toggle EDIT (step entry; amber border) / JAZZ audition (starts OFF); tool bar `EDIT` button mirrors it |
 | `Enter` | Open **FX Assist** for the cursor cell (effect picker + parameter editor) |
+| `Ctrl+1`–`Ctrl+9` / `Ctrl+0` | Set edit step 1–9 / 0 rows (0 = stay on row) |
+| `Ctrl+-` / `Ctrl+=` | Decrease / increase edit step (0–64) |
+| `Ctrl+R` or `REC` button | Arm / disarm live recording during playback |
+| `Ctrl+P` or `TOOLS` button | Open Pattern Tools (fill, reverse, fade, echo, log interp) |
+| `Ctrl+W` or `WRAP` button | Toggle pattern wrap into next order/pattern |
+| `Ctrl+H` / `Ctrl+Shift+H` | Toggle chord mode / cycle chord type |
+| `Insert` | Insert a blank row at the cursor in the current channel (EDIT mode; shifts down) |
+| `Shift+Delete` | Delete the cursor row in the current channel (EDIT mode; shifts up) |
 | Arrow keys | Move row and cell cursor; Left/Right walks every digit |
 | `Shift+Up/Down`, `Shift+PgUp/PgDn`, `Shift+Home/End` | Extend block selection by rows |
 | `Shift+Left/Right` | Extend block selection by channel |
@@ -198,17 +329,73 @@ applies to subsequently triggered notes and pattern effects.
 | `Delete` | Clear cell, or the whole selected block |
 | Hex digits | Edit instrument (01–80), volume, or effect parameter at the cursor |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste the selected block (or current cell) |
+| `Ctrl+Shift+C` / `Ctrl+Shift+X` / `Ctrl+Shift+V` | Copy / cut / paste the whole current track (all rows of the current channel; paste anchors at row 0) |
+| `Ctrl+Shift+F` | Cycle copy scope: `ALL` → `NOTE+INS` → `NOTE` |
 | `Ctrl+A` | Select the whole pattern |
 | `Ctrl+E` | Interpolate set-volume and same-effect parameters across a multi-row selection |
 | `Ctrl+Shift+Up/Down` | Transpose selected notes (or whole pattern) ±1 semitone |
 | `Ctrl+Shift+PgUp/PgDn` | Transpose selected notes (or whole pattern) ±12 semitones |
 
-Note entry writes the current instrument number and advances to the next row.
-With edit mode off, piano keys audition the selected instrument without
-changing the pattern. Out-of-range notes are skipped by transposition; notes
-outside the current selection are untouched. Interpolation needs a selection
-spanning at least two rows: if the first and last rows have set-volume cells
-(or the same effect), the rows between them are filled linearly.
+**EDIT vs REC modes:** LoomTrak starts in JAZZ (EDIT off, REC off), where MIDI
+and piano keys only audition. **EDIT ON** (amber pattern border, toolbar
+`EDIT ON`, status `EDIT`) enables step entry and manual edits; while stopped or
+paused, note entry writes the current instrument number and advances by the
+current **edit step** (0–64 rows; default 1). Use `Ctrl+1`–`9` to jump every
+2nd/4th/etc. row, `Ctrl+0` to stay on the same row, and `Ctrl+-`/`Ctrl+=` to
+adjust. The status bar shows `STEPn`. Note-off entry and MIDI step entry use
+the same step. **While playback is running, EDIT alone does not write notes**
+(keys audition only and show a “press REC” hint); arm **REC** (`Ctrl+R`, red
+border) for live recording at the playing row. Out-of-range notes are skipped
+by transposition; notes outside the current selection are untouched.
+Interpolation needs a selection spanning at least two rows: if the first and
+last rows have set-volume cells (or the same effect), the rows between them are
+filled linearly.
+
+**Live recording (`REC` / `Ctrl+R`):** while the song, pattern or Jam is
+playing (not paused) on the `F2` Pattern screen, armed REC writes incoming MIDI
+and computer-keyboard notes on the selected channel at the playing pattern and
+row, using the selected instrument. Recording is quantized to the current row,
+works even when the cursor is in a non-note column, and does not move the edit
+cursor. On key release, `OFF` is written at the release row when it is later
+than the note-on row and the cell is still empty (MIDI sustain delays this
+until pedal-up). The pattern grid gets a red border while armed (amber when
+EDIT is on without REC), the status bar shows `REC`, and stopping playback
+clears held-note tracking. Every recorded write pushes an undo snapshot. With
+REC off, playback keys audition only; stopped EDIT step entry and manual edits
+are unchanged.
+
+**Line editing:** in EDIT mode, `Insert` inserts a blank row in the current
+channel at the cursor (shifting rows below down and dropping the last row);
+`Shift+Delete` deletes the cursor row and shifts rows below up (clearing the
+last row). Both are undoable with `Ctrl+Z`.
+
+**Pattern toolbar:** the clickable strip under the rows shows `TOOLS`, edit
+`STEP -/+`, `WRAP`, `REC`, `CP:` copy scope, `CHORD` + chord type, and the
+current selection size. Each button triggers the same action as its shortcut.
+
+**Pattern Tools (`Ctrl+P` / `TOOLS`):** operate on the current block selection
+(`Shift+Arrows`). The modal lists FILL DOWN (repeat the selected rows down to
+`End row`), REVERSE (reverse selected rows per channel), FADE OUT / FADE IN
+(write a linear set-volume ramp across selected rows using the top/bottom
+volume or 64), ECHO (repeat selected non-empty cells with `Offset` rows,
+`Copies`, and `Decay %` applied to set-volume), and LOG INTERP (logarithmic
+volume interpolation between matching set-volume endpoints; effects stay
+linear). Use Up/Down to choose a tool, Tab to switch controls, Left/Right or
+the `-`/`+` buttons to adjust, Enter to apply, Esc to close. Applying without
+a selection shows an inline error and keeps the dialog open. Each apply pushes
+one undo snapshot.
+
+**Pattern wrap (`Ctrl+W` / `WRAP`):** when note/note-off entry advances past
+the last row, off returns to row 0 of the current pattern; on continues into
+the next order/pattern at the exact offset (and wraps in place at the last
+order).
+
+**Chord mode (`Ctrl+H` / `CHORD`):** spreads notes across the current and
+following channels using the selected chord type (`Ctrl+Shift+H` or the type
+button cycles MAJOR, MINOR, DIM, SUS4, SUS2, MIN7, MAJ7, OCTAVE). Applies to
+keyboard/MIDI step entry, note-off entry and live recording; notes outside
+C-0..B-7 or beyond the last channel are skipped, and live note-offs cover the
+same chord channels.
 
 **Playback follow:** while playing, the pattern view automatically follows the
 playing order/pattern and scrolls so the playhead row (red gutter) stays visible
@@ -220,6 +407,17 @@ so you can browse freely; press `Ctrl+F` to toggle/re-enable it.
 cursor stays visible inside the block. Copy/paste and clearing operate on whole
 cells (all columns: note, instrument, volume, effect/param). Paste anchors the
 block at the cursor cell/channel and clips to pattern bounds.
+
+**Track clipboard and copy scopes:** `Ctrl+Shift+C` / `Ctrl+Shift+X` /
+`Ctrl+Shift+V` copy, cut and paste the entire current channel track without
+needing a selection; whole-track paste starts at row 0 of the destination
+channel and clips to pattern bounds. `Ctrl+Shift+F` cycles the copy scope
+shown as `CP:...` in the status bar and Inspector: `ALL` copies note,
+instrument, volume and effect+param; `NOTE+INS` copies note+instrument only;
+`NOTE` copies only the note column. The scope is stored with the clipboard at
+copy time and applies to both block and track operations: pasting merges only
+the fields in scope, leaving target instrument/volume/fx untouched as
+appropriate, and cutting clears only those fields.
 
 **Channel navigation:** the pattern editor shows 7 channels at a time. The
 strip under the rows (`< CH 01-07/16 [thumb] >`) is a live horizontal channel
@@ -265,6 +463,64 @@ values:
 
 FX Assist edits the effect column; volume-column shortcuts (`V`, `D/U`, `F/G`,
 `S/W`, `P`, `L/R`, `T`) remain direct one-letter entries.
+
+### Starter Kit
+
+The Instrument and Sample screen headers include a **`Starter Kit`** button.
+On a fresh module it immediately loads 28 procedurally synthesized instruments
+into slots 01–28; on a non-empty module it asks for confirmation and replaces
+only slots 01–28 (patterns, orders and later instruments are kept).
+
+- 01–12 Drums: Kick Tight, Kick Deep, Snare, Clap, Rimshot, Closed Hat, Open Hat,
+  Ride, Crash, Tom Low, Tom Mid, Tom High
+- 13–16 Bass: Sub Bass, Saw Bass, Square Bass, Acid Bass
+- 17–20 Leads: Pulse Lead, Saw Lead, Square Lead, Chip Lead
+- 21–25 Pads/Keys: Warm Pad, String Pad, Organ, Bell, Pluck
+- 26–28 FX: Riser, Downlifter, Impact
+
+All samples are deterministic code-generated oscillators/noise/envelopes
+(looped waveforms for bass/leads/pads/pluck, one-shots for drums/Bell/FX) with
+sample maps set to the instrument's sample. `loomtrak samplepack [DIR]` writes
+them as 16-bit mono 8363 Hz WAV files (`01_kick_tight.wav` … `28_impact.wav`)
+plus a pre-filled `starter.xm`. `DIR` defaults to `starter-kit`.
+
+### Sound Lab (offline sample designer)
+
+Open with `Ctrl+Shift+D` or the **`Sound Lab`** button in the Instrument/Sample
+headers. The modal generates a plain mono XM sample from parameters, previews
+it directly through the engine, and can Add (append to selected instrument) or
+Replace (overwrite the selected sample index).
+
+Controls: `Left` list of 15 presets (colored by model) or click; `Up`/`Down`
+(and `PgUp`/`PgDn`) cycle presets, `Home`/`End` jump to first/last, `Tab` /
+`Shift+Tab` select a parameter, `Left`/`Right` (or `-`/`+`, `[`/`]`, `-`/`=`),
+`Shift` = 5× step, `Space` previews at the current octave, `R` reseeds noise,
+`Enter` adds, `Shift+Enter` replaces, `Esc` closes and stops preview. MIDI
+keyboard (and Launchkey) note-on/off events also audition the generated sound
+directly while the dialog is open—note-off stops it, falling back to an earlier
+held note if any. Applying
+on an empty instrument slot with Replace shows an inline error; adding when the
+instrument already has 16 samples also reports an inline error.
+
+Presets:
+- **Synth:** Sub Sine, Saw Bass, Pulse Lead, Chip Square, Synth Pluck, Soft Bell
+- **Drum:** Kick, Snare, Clap, Hat, Tom
+- **FX:** Riser, Downlifter, Noise Sweep, Laser
+
+Parameter sets:
+- **Synth (Loop ON, 64-frame looped waveform):** Waveform (Sine, Triangle, Saw,
+  Square, Pulse), Loop, Harmonics 1–16, Pulse Width 5–95%, Sub Mix 0–64.
+- **Synth (Loop OFF, one-shot):** above plus Pitch Start/End (-24..+24 st),
+  Pitch Time 5–500 ms, Attack 0–300 ms, Decay 0–100%, Length 40–2000 ms.
+- **Drum:** Pitch Start/End 30–2000 Hz, Pitch Decay 5–500 ms, Length 30–1500 ms,
+  Body Decay 10–1000 ms, Noise Mix 0–64, Noise Decay 5–500 ms, Noise Tone 0–100%,
+  Click 0–64, Seed 0–255.
+- **FX:** Duration 100–2000 ms, Start/End 40–4000 Hz, Tone Mix 0–64, Noise
+  Filter 5–100%, Seed 0–255.
+
+All parameters/clamping and generation are deterministic for a given seed.
+Sample operations are not part of pattern undo. `--dialog soundlab` opens the
+dialog for headless screenshots/tests.
 
 ### Instrument editor
 
@@ -322,6 +578,10 @@ The left list shows every order with its pattern number, pattern length and
 non-empty event count; the playing order is highlighted red. Orders, the mixer
 and the inspector are also available in the persistent right sidebar on every
 screen, and the orders and mixer panels extend to the full available height.
+The sidebar mixer combines per-channel 0–200% volume readouts and draggable
+faders, Mute/Solo buttons, VU meters, and a footer **MSTR** strip for 0–200%
+master output. Default 100% master is unity gain; values above 100% boost quiet
+material while the soft limiter protects the output.
 
 ### Song Arranger / Pattern Matrix (`MATRIX` / `Ctrl+Shift+M`)
 
@@ -449,7 +709,9 @@ bookkeeping, pattern-delay repeats without re-reading notes, note delay/cut
 tick timing, retrigger counting, key-off handling, envelope sustain/loop
 initialization, and linear vs. Amiga period tables with 96-note × 16-finetune
 resolution. The mixer uses 4-point cubic interpolation, constant-power panning
-and a gentle soft limiter.
+and a gentle soft limiter. User master gain (0–200%, default 100% = unity) and
+per-channel faders (0–200%, default 100%) multiply on top of XM sample, volume
+column and global-volume levels without modifying pattern data.
 
 ## ProTracker MOD support
 
@@ -521,7 +783,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (75 tests)
+cargo test                 # library unit tests + UI integration tests (108 tests)
 cargo build --release
 ```
 
@@ -532,7 +794,7 @@ sustain/loop, panning/volume effects, ping-pong playback, pattern
 editing/undo/block copy/paste/transpose/interpolation, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
-Jam clip launch/queue/paging/scale lock, sidebar orders/mixer interactions,
+Jam clip launch/queue/paging/scale lock, sidebar orders/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,
 FX Assist catalog/parameter mapping/BCD rows/slider dragging/keyboard flow and
 apply/undo, Guided Tutorial navigation/targets/lesson memory, Song Info metadata and author/tracker editing, pause/resume freezing and resume state, interactive scrollbars (click/drag/wheel across files, orders, pattern rows and lane picker), Song Arranger lane resolution, per-channel engine playback,
 slot insert/copy/remove/canonicalization, `.loomtrak` project round-trips,
@@ -575,7 +837,7 @@ reconstruction of either 1990s binary:
   vibrato/auto-vibrato rounding or interpolation remain possible.
 - The UI is an original 960×540 logical pixel-art layout (16:9, opened at
   1920×1080 and freely resizable), not a pixel-identical copy of either
-  DOS/Amiga tracker UI. Seven channels × 36 rows are shown at once with
+  DOS/Amiga tracker UI. Seven channels × 35 rows are shown at once (plus a clickable toolbar) with
   horizontal row scrolling and a draggable channel scrollbar under the rows;
   the pattern and Jam grids extend down to the status bar, and the deck/sidebar
   mixer pages through 10-channel banks.

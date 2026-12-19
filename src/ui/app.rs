@@ -5,14 +5,22 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::demo::build_demo_song;
-use crate::engine::{Engine, PlayMode};
+use crate::engine::{
+    Engine, PlayMode, DEFAULT_CHANNEL_VOLUME, DEFAULT_MASTER_VOLUME, MAX_CHANNEL_VOLUME,
+    MAX_MASTER_VOLUME,
+};
 use crate::model::*;
+use crate::starter;
+use crate::synth;
 use crate::wav;
 use crate::wavexport::{self, WavExportHandle, WavExportOutcome};
 use crate::{load_module, save_module};
 
+use super::context_help::{ContextHelpState, HelpTarget};
 use super::fx_assist::{self, FxAssistState};
 use super::layout::*;
+use super::pattern_tools::{ParamKind, PatternToolsState, ToolKind};
+use super::sound_lab::SoundLabState;
 use super::tutorial;
 
 /// Scale intervals (semitones above the root) offered by Jam scale-lock.
@@ -26,6 +34,47 @@ pub const JAM_SCALES: [(&str, &[i32]); 6] = [
 ];
 pub const JAM_ROOT_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Upper bound for the Renoise-style edit step (rows skipped after entering
+/// a note or note-off). `0` keeps the cursor on the current row.
+pub const MAX_EDIT_STEP: usize = 64;
+
+/// Which mixer fader is currently being dragged with the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MixerTarget {
+    Master,
+    Channel(usize),
+}
+
+/// Where a live-recorded note came from, so key releases can write note-offs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveNoteSource {
+    Midi(u8),
+    Keyboard,
+}
+
+/// One note currently held down while live recording, anchored to the pattern
+/// position where it was recorded. `channel_end` covers chord-spread notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveRecordedNote {
+    pub source: LiveNoteSource,
+    pub pattern_idx: usize,
+    pub channel: usize,
+    pub channel_end: usize,
+    pub row: usize,
+}
+
+/// Chord intervals (semitones above the root) for tracker-native chord spread.
+pub static CHORD_TYPES: [(&str, &[i32]); 8] = [
+    ("MAJOR", &[0, 4, 7]),
+    ("MINOR", &[0, 3, 7]),
+    ("DIM", &[0, 3, 6]),
+    ("SUS4", &[0, 5, 7]),
+    ("SUS2", &[0, 2, 7]),
+    ("MIN7", &[0, 3, 7, 10]),
+    ("MAJ7", &[0, 4, 7, 11]),
+    ("OCTAVE", &[0, 12]),
 ];
 
 /// Snap an XM note byte (1..=96) to the nearest note of a scale rooted at
@@ -148,6 +197,33 @@ pub enum Action {
     PlayFromCursor,
     Stop,
     PauseResume,
+    ToggleRecord,
+    ToggleEditMode,
+    EditStepDec,
+    EditStepInc,
+    TogglePatternWrap,
+    CycleCopyScope,
+    ToggleChordMode,
+    CycleChordType,
+    OpenPatternTools,
+    OpenSoundLab,
+    SoundLabSelectPreset(usize),
+    SoundLabStep(usize, i32),
+    SoundLabPreview,
+    SoundLabReseed,
+    SoundLabAdd,
+    SoundLabReplace,
+    SoundLabCancel,
+    PatternToolSelect(usize),
+    PatternToolStep(usize, i32),
+    PatternToolApply,
+    PatternToolCancel,
+    OpenContextHelp,
+    ContextHelpPrev,
+    ContextHelpNext,
+    ContextHelpClose,
+    ContextHelpFull,
+    ContextHelpTour,
     InstrPrev,
     InstrNext,
     SamplePrev,
@@ -158,6 +234,11 @@ pub enum Action {
     /// Dedicated sidebar mixer buttons: never remapped by Shift.
     MixerMute(usize),
     MixerSolo(usize),
+    /// Step the master output gain (percent) and reset it to 100%.
+    MixerMasterStep(i32),
+    MixerMasterReset,
+    /// Reset one channel's mixer fader to 100%.
+    MixerVolumeReset(usize),
     OrderAdd,
     OrderRemove,
     OrderMoveUp,
@@ -179,6 +260,7 @@ pub enum Action {
     RenameModule,
     RenameInstrument,
     RenameSample,
+    LoadStarterKit,
     EnvSelect(EnvKind),
     EnvToggle(EnvKind, u8),
     NumFieldSelect(NumField),
@@ -297,6 +379,7 @@ pub enum ConfirmAction {
     OpenPath(PathBuf),
     NewModule,
     DeleteSample,
+    LoadStarterKit,
     SaveOverwrite { path: PathBuf, mode: FileMode },
 }
 
@@ -329,6 +412,10 @@ pub enum Dialog {
         help: String,
     },
     FxAssist(FxAssistState),
+    /// Selection batch tools (fill, reverse, fade, echo, log interpolate).
+    PatternTools(PatternToolsState),
+    /// Offline sample designer (Synth / Drum / FX).
+    SoundLab(SoundLabState),
     /// Background WAV export in progress; progress lives in `App::wav_export`.
     WavExport,
     /// Picker for changing one Song Arranger channel-lane source.
@@ -401,12 +488,92 @@ impl PatternSelection {
     }
 }
 
-/// Copied pattern block: row-major cells with their dimensions.
+/// Which cell fields a clipboard operation copies/cuts/pastes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyScope {
+    /// Note, instrument, volume and effect columns.
+    All,
+    /// Note and instrument columns only (target volume/fx are preserved).
+    NoteIns,
+    /// Note column only (target instrument/volume/fx are preserved).
+    NoteOnly,
+}
+
+impl CopyScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            CopyScope::All => "ALL",
+            CopyScope::NoteIns => "NOTE+INS",
+            CopyScope::NoteOnly => "NOTE",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            CopyScope::All => "ALL",
+            CopyScope::NoteIns => "N+I",
+            CopyScope::NoteOnly => "NOTE",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            CopyScope::All => "ALL (note, instrument, volume, fx)",
+            CopyScope::NoteIns => "NOTE+INS (keep target volume/fx)",
+            CopyScope::NoteOnly => "NOTE only (keep target instrument/volume/fx)",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            CopyScope::All => CopyScope::NoteIns,
+            CopyScope::NoteIns => CopyScope::NoteOnly,
+            CopyScope::NoteOnly => CopyScope::All,
+        }
+    }
+}
+
+fn scope_has_content(cell: Cell, scope: CopyScope) -> bool {
+    match scope {
+        CopyScope::All => !cell.is_empty(),
+        CopyScope::NoteIns => cell.note != 0 || cell.instrument != 0,
+        CopyScope::NoteOnly => cell.note != 0,
+    }
+}
+
+fn merge_scoped_cell(dst: &mut Cell, src: Cell, scope: CopyScope) {
+    match scope {
+        CopyScope::All => *dst = src,
+        CopyScope::NoteIns => {
+            dst.note = src.note;
+            dst.instrument = src.instrument;
+        }
+        CopyScope::NoteOnly => {
+            dst.note = src.note;
+        }
+    }
+}
+
+fn clear_scoped_cell(cell: &mut Cell, scope: CopyScope) {
+    match scope {
+        CopyScope::All => cell.clear(),
+        CopyScope::NoteIns => {
+            cell.note = 0;
+            cell.instrument = 0;
+        }
+        CopyScope::NoteOnly => {
+            cell.note = 0;
+        }
+    }
+}
+
+/// Copied pattern block: row-major cells with their dimensions and copy scope.
 #[derive(Clone, Debug)]
 pub struct PatternClip {
     pub rows: usize,
     pub cols: usize,
     pub cells: Vec<Vec<Cell>>,
+    pub scope: CopyScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -450,6 +617,20 @@ pub struct App {
     pub scroll_row: usize,
     pub scroll_channel: usize,
     pub edit_mode: bool,
+    /// Rows to advance after step-entering a note or note-off (0 = stay).
+    pub edit_step: usize,
+    /// When stepping past the last row, continue into the next order/pattern.
+    pub pattern_wrap_next: bool,
+    /// Spread entered notes into chords across the current and following channels.
+    pub chord_mode: bool,
+    /// Index into `CHORD_TYPES`.
+    pub chord_type: usize,
+    /// Remember the last Pattern Tools selection.
+    pub last_pattern_tool: usize,
+    /// Remember the last Sound Lab preset selection.
+    pub last_sound_lab_preset: usize,
+    /// Arm live recording of MIDI/computer-keyboard notes during playback.
+    pub live_record: bool,
     pub octave: u8,
     pub selected_order: usize,
     pub order_scroll: usize,
@@ -461,6 +642,8 @@ pub struct App {
     /// Pattern block selection and clipboard.
     pub pattern_sel: Option<PatternSelection>,
     pub pattern_clip: Option<PatternClip>,
+    /// Field filter used by block and whole-track copy/cut/paste.
+    pub copy_scope: CopyScope,
     /// Live Jam clip launcher state.
     pub jam_page: usize,
     pub jam_scale: usize,
@@ -483,7 +666,8 @@ pub struct App {
     pub wave_sel: Option<(usize, usize)>,
     pub drag: DragState,
 
-    // Scrollbar dragging (all vertical lists/pattern rows) and channel bar drag
+    // Sidebar mixer fader drag (master or a channel), scrollbars and channel bar
+    pub mixer_drag: Option<MixerTarget>,
     pub scroll_drag: Option<ScrollDrag>,
     pub pat_ch_drag: Option<i32>,
     pub fx_assist_last_def: Option<usize>,
@@ -511,12 +695,29 @@ pub struct App {
     pub midi_sustained: Vec<u8>,
     pub midi_sustain: bool,
     pub midi_active_note: Option<u8>,
+    /// Notes recorded live and still held (for note-off insertion on release).
+    pub live_recorded: Vec<LiveRecordedNote>,
+
+    // Novation Launchkey Mini integration state
+    pub launchkey_connected: bool,
+    pub launchkey_shift: bool,
+    /// Last pad layout reported by the Launchkey (1 Drum, 2 Session, ...).
+    pub launchkey_pad_mode: u8,
+    /// Stop/Solo/Mute pad-row mode: 0 Clips, 1 Stop, 2 Solo, 3 Mute.
+    pub launchkey_ssm_mode: u8,
+    pub launchkey_knob_last: [u8; 8],
+    /// Last pad LED color sent per physical pad slot (0..16) and pad mode.
+    pub launchkey_led_cache: [u8; 16],
+    pub launchkey_led_mode: u8,
 
     // Status / environment
     pub status: Option<(String, Instant)>,
     pub last_dir: PathBuf,
     pub audio_ok: bool,
     pub audio_label: String,
+
+    /// Contextual help overlay (F1 / dialog `?`); sits above dialog and screen.
+    pub context_help: Option<ContextHelpState>,
 
     // Screenshot mode
     pub screenshot_path: Option<PathBuf>,
@@ -545,7 +746,14 @@ impl App {
             cursor_pos: 0,
             scroll_row: 0,
             scroll_channel: 0,
-            edit_mode: true,
+            edit_mode: false,
+            edit_step: 1,
+            pattern_wrap_next: false,
+            chord_mode: false,
+            chord_type: 0,
+            last_pattern_tool: 0,
+            last_sound_lab_preset: 0,
+            live_record: false,
             octave: 4,
             selected_order: 0,
             order_scroll: 0,
@@ -554,6 +762,7 @@ impl App {
             follow_playback: true,
             pattern_sel: None,
             pattern_clip: None,
+            copy_scope: CopyScope::All,
             jam_page: 0,
             jam_scale: 1,
             jam_root: 0,
@@ -569,6 +778,7 @@ impl App {
             num_edit: None,
             wave_sel: None,
             drag: DragState::None,
+            mixer_drag: None,
             scroll_drag: None,
             pat_ch_drag: None,
             fx_assist_last_def: None,
@@ -585,6 +795,15 @@ impl App {
             midi_sustained: Vec::new(),
             midi_sustain: false,
             midi_active_note: None,
+            live_recorded: Vec::new(),
+            launchkey_connected: false,
+            launchkey_shift: false,
+            launchkey_pad_mode: 2,
+            launchkey_ssm_mode: 0,
+            launchkey_knob_last: [0xFF; 8],
+            launchkey_led_cache: [0xFF; 16],
+            launchkey_led_mode: 0xFF,
+            context_help: None,
             status: None,
             last_dir,
             audio_ok,
@@ -601,6 +820,40 @@ impl App {
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into(), Instant::now()));
+    }
+
+    /// Topic for F1 / `?` based on the active dialog, or the active screen.
+    pub fn current_help_target(&self) -> HelpTarget {
+        if let Some(dialog) = &self.dialog {
+            HelpTarget::for_dialog(dialog)
+        } else {
+            HelpTarget::for_screen(self.screen)
+        }
+    }
+
+    /// Open the contextual visual help overlay for the current screen/dialog.
+    pub fn open_context_help(&mut self) {
+        if self.context_help.is_some() {
+            return;
+        }
+        let target = self.current_help_target();
+        self.lock().stop_preview();
+        self.preview_active = false;
+        self.preview_note = None;
+        self.midi_active_note = None;
+        self.mixer_drag = None;
+        self.fx_drag = None;
+        self.context_help = Some(ContextHelpState::new(target));
+    }
+
+    pub fn close_context_help(&mut self) {
+        self.context_help = None;
+    }
+
+    pub fn cycle_context_help(&mut self, delta: i32) {
+        if let Some(state) = self.context_help.as_mut() {
+            state.step(delta);
+        }
     }
 
     pub fn status_message(&self) -> Option<&str> {
@@ -770,13 +1023,14 @@ impl App {
         if r0 > r1 || c0 > c1 {
             return;
         }
+        let scope = self.copy_scope;
         let mut cells = Vec::with_capacity(r1 - r0 + 1);
         let mut non_empty = 0usize;
         for r in r0..=r1 {
             let mut row = Vec::with_capacity(c1 - c0 + 1);
             for c in c0..=c1 {
                 let cell = pat.get(r, c, channels);
-                if !cell.is_empty() {
+                if scope_has_content(cell, scope) {
                     non_empty += 1;
                 }
                 row.push(cell);
@@ -785,14 +1039,19 @@ impl App {
         }
         let rows = cells.len();
         let cols = cells.first().map(|r| r.len()).unwrap_or(0);
-        self.pattern_clip = Some(PatternClip { rows, cols, cells });
+        self.pattern_clip = Some(PatternClip {
+            rows,
+            cols,
+            cells,
+            scope,
+        });
         if cut && non_empty > 0 {
             self.push_undo(pat_idx, &pat);
             if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
                 for r in r0..=r1 {
                     for c in c0..=c1 {
                         if let Some(cell) = p.get_mut(r, c, channels) {
-                            cell.clear();
+                            clear_scoped_cell(cell, scope);
                         }
                     }
                 }
@@ -802,8 +1061,64 @@ impl App {
         drop(eng);
         let action = if cut { "Cut" } else { "Copied" };
         self.set_status(format!(
-            "{action} {rows}x{cols} block ({non_empty} non-empty cells)"
+            "{action} {rows}x{cols} block [{}] ({non_empty} non-empty cells)",
+            scope.label()
         ));
+    }
+
+    /// Copy/cut the whole current track (all rows of the current channel).
+    /// Ignoring a block selection makes full-track transfer a single shortcut.
+    pub fn pattern_copy_track(&mut self, cut: bool) {
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let pat_idx = self.current_pattern_index(&eng.module);
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        let channels = eng.module.channels.max(1);
+        let ch = self.cursor_channel.min(channels - 1);
+        let scope = self.copy_scope;
+        let rows = pat.rows;
+        let mut cells = Vec::with_capacity(rows);
+        let mut non_empty = 0usize;
+        for r in 0..rows {
+            let cell = pat.get(r, ch, channels);
+            if scope_has_content(cell, scope) {
+                non_empty += 1;
+            }
+            cells.push(vec![cell]);
+        }
+        self.pattern_clip = Some(PatternClip {
+            rows,
+            cols: 1,
+            cells,
+            scope,
+        });
+        if cut && non_empty > 0 {
+            self.push_undo(pat_idx, &pat);
+            if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                for r in 0..rows {
+                    if let Some(cell) = p.get_mut(r, ch, channels) {
+                        clear_scoped_cell(cell, scope);
+                    }
+                }
+            }
+            eng.module.modified = true;
+        }
+        drop(eng);
+        let action = if cut { "Cut" } else { "Copied" };
+        self.set_status(format!(
+            "{action} track ch {:02} ({} rows, {} non-empty) [{}]",
+            ch + 1,
+            rows,
+            non_empty,
+            scope.label()
+        ));
+    }
+
+    pub fn cycle_copy_scope(&mut self) {
+        self.copy_scope = self.copy_scope.next();
+        self.set_status(format!("Copy scope: {}", self.copy_scope.description()));
     }
 
     pub fn pattern_paste(&mut self) {
@@ -834,7 +1149,7 @@ impl App {
                         break;
                     }
                     if let Some(cell) = p.get_mut(dst_row, dst_ch, channels) {
-                        *cell = clip.cells[r][c];
+                        merge_scoped_cell(cell, clip.cells[r][c], clip.scope);
                         pasted += 1;
                     }
                 }
@@ -854,7 +1169,66 @@ impl App {
         self.cursor_channel = left;
         self.cursor_pos = 0;
         self.ensure_cursor_visible();
-        self.set_status(format!("Pasted {} cell(s)", pasted));
+        self.set_status(format!(
+            "Pasted {} cell(s) [{}]",
+            pasted,
+            clip.scope.label()
+        ));
+    }
+
+    /// Paste the clipboard anchored at row 0 of the current track (channel).
+    /// The clipboard's captured scope decides which fields are merged.
+    pub fn pattern_paste_track(&mut self) {
+        let Some(clip) = self.pattern_clip.clone() else {
+            self.set_status("Clipboard is empty");
+            return;
+        };
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let pat_idx = self.current_pattern_index(&eng.module);
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        let channels = eng.module.channels.max(1);
+        let left = self.cursor_channel.min(channels - 1);
+        self.push_undo(pat_idx, &pat);
+        let mut pasted = 0usize;
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            for r in 0..clip.rows {
+                if r >= pat.rows {
+                    break;
+                }
+                for c in 0..clip.cols {
+                    let dst_ch = left + c;
+                    if dst_ch >= channels {
+                        break;
+                    }
+                    if let Some(cell) = p.get_mut(r, dst_ch, channels) {
+                        merge_scoped_cell(cell, clip.cells[r][c], clip.scope);
+                        pasted += 1;
+                    }
+                }
+            }
+        }
+        eng.module.modified = true;
+        drop(eng);
+        let end_row = (clip.rows.saturating_sub(1)).min(pat.rows.saturating_sub(1));
+        let end_ch = (left + clip.cols - 1).min(channels - 1);
+        self.pattern_sel = Some(PatternSelection {
+            anchor_row: 0,
+            anchor_ch: left,
+            row: end_row,
+            ch: end_ch,
+        });
+        self.cursor_row = 0;
+        self.cursor_channel = left;
+        self.cursor_pos = 0;
+        self.ensure_cursor_visible();
+        self.set_status(format!(
+            "Pasted {} cell(s) into track [{}]",
+            pasted,
+            clip.scope.label()
+        ));
     }
 
     pub fn pattern_select_all(&mut self) {
@@ -955,26 +1329,35 @@ impl App {
     /// Linearly interpolate set-volume and same-effect parameters between the
     /// first and last rows of the selected block.
     pub fn pattern_interpolate(&mut self) {
+        match self.interpolate_selection_result(false) {
+            Ok(msg) | Err(msg) => self.set_status(msg),
+        }
+    }
+
+    /// Logarithmically interpolate set-volume endpoints (effects stay linear).
+    pub fn pattern_log_interpolate(&mut self) {
+        match self.interpolate_selection_result(true) {
+            Ok(msg) | Err(msg) => self.set_status(msg),
+        }
+    }
+
+    fn interpolate_selection_result(&mut self, logarithmic: bool) -> Result<String, String> {
         let Some(sel) = self.pattern_sel else {
-            self.set_status("Select a block spanning at least two rows to interpolate");
-            return;
+            return Err("Select a block spanning at least two rows to interpolate".into());
         };
         let (r0, r1, c0, c1) = sel.bounds();
         if r1 <= r0 {
-            self.set_status("Select at least two rows to interpolate");
-            return;
+            return Err("Select at least two rows to interpolate".into());
         }
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
         let pat_idx = self.current_pattern_index(&eng.module);
         let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
-            return;
+            return Err("No pattern to interpolate".into());
         };
         let channels = eng.module.channels.max(1);
         if r1 >= pat.rows || c0 >= channels {
-            drop(eng);
-            self.set_status("Selection is outside the pattern");
-            return;
+            return Err("Selection is outside the pattern".into());
         }
         let c1 = c1.min(channels - 1);
         let span = (r1 - r0) as i32;
@@ -992,8 +1375,13 @@ impl App {
                     let cell = pat.get(r, ch, channels);
                     if cell.volume == 0 || (0x10..=0x50).contains(&cell.volume) {
                         let t = (r - r0) as i32;
-                        let v = v0
-                            + ((v1 - v0) * t + if v1 >= v0 { span / 2 } else { -span / 2 }) / span;
+                        let v = if logarithmic && v0 > 0 && v1 > 0 {
+                            let ratio = v1 as f32 / v0 as f32;
+                            (v0 as f32 * ratio.powf(t as f32 / span as f32)).round() as i32
+                        } else {
+                            v0 + ((v1 - v0) * t + if v1 >= v0 { span / 2 } else { -span / 2 })
+                                / span
+                        };
                         vol_updates.push((r, ch, 0x10 + v.clamp(0, 64) as u8));
                     }
                 }
@@ -1016,11 +1404,9 @@ impl App {
             }
         }
         if vol_updates.is_empty() && fx_updates.is_empty() {
-            drop(eng);
-            self.set_status(
-                "Nothing to interpolate (need matching set-volumes or effect endpoints)",
+            return Err(
+                "Nothing to interpolate (need matching set-volumes or effect endpoints)".into(),
             );
-            return;
         }
         self.push_undo(pat_idx, &pat);
         if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
@@ -1038,11 +1424,426 @@ impl App {
         }
         eng.module.modified = true;
         let total = vol_updates.len() + fx_updates.len();
-        drop(eng);
-        self.set_status(format!(
+        Ok(format!(
             "Interpolated {total} cell value(s) across {} rows",
             span + 1
+        ))
+    }
+
+    // ---- Sound Lab (offline sample designer) ------------------------------
+
+    pub fn open_sound_lab(&mut self) {
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            eng.stop_preview();
+        }
+        self.preview_active = false;
+        self.preview_note = None;
+        self.midi_keys_down.clear();
+        self.midi_sustained.clear();
+        self.midi_sustain = false;
+        self.midi_active_note = None;
+        let state = SoundLabState::new(self.last_sound_lab_preset);
+        self.dialog = Some(Dialog::SoundLab(state));
+        self.set_status("Sound Lab: Up/Dn preset Tab field Space preview Enter add");
+    }
+
+    pub fn sound_lab_stop_preview(&mut self) {
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        eng.stop_raw_preview();
+        self.midi_keys_down.clear();
+        self.midi_active_note = None;
+    }
+
+    pub fn sound_lab_select_preset(&mut self, idx: usize) {
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+            st.select_preset(idx);
+        }
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_ref() {
+            self.last_sound_lab_preset = st.preset_index;
+        }
+        self.sound_lab_stop_preview();
+    }
+
+    pub fn sound_lab_cycle_control(&mut self, dir: i32) {
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+            st.cycle_control(dir);
+        }
+    }
+
+    pub fn sound_lab_step(&mut self, param_idx: usize, delta: i32) {
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+            let param = synth::SoundParam::from_index(param_idx);
+            st.step_param(param, delta);
+        }
+        self.sound_lab_stop_preview();
+    }
+
+    pub fn sound_lab_step_active(&mut self, delta: i32) {
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+            st.step_active(delta);
+        }
+        self.sound_lab_stop_preview();
+    }
+
+    pub fn sound_lab_reseed(&mut self) {
+        if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+            st.reseed();
+        }
+        self.sound_lab_stop_preview();
+    }
+
+    pub fn sound_lab_preview_note(&mut self, note: u8) {
+        let Some(Dialog::SoundLab(st)) = self.dialog.as_ref() else {
+            return;
+        };
+        let sample = synth::generate_sound(&st.params, st.preset_name());
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        eng.preview_raw_sample(sample, note);
+    }
+
+    pub fn sound_lab_preview(&mut self) {
+        let note = 1 + self.octave.min(7) * 12;
+        self.sound_lab_preview_note(note);
+    }
+
+    pub fn sound_lab_apply(&mut self, replace: bool) {
+        let Some(Dialog::SoundLab(st)) = self.dialog.as_ref() else {
+            return;
+        };
+        let preset_name = st.preset_name();
+        let sample = synth::generate_sound(&st.params, preset_name);
+        let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
+        let mut added_idx: Option<usize> = None;
+        let mut error: Option<String> = None;
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            eng.stop_raw_preview();
+            if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                if replace {
+                    let si = self.selected_sample;
+                    if si < ins.samples.len() {
+                        ins.samples[si] = sample;
+                        if ins.name.is_empty() {
+                            ins.name = preset_name.chars().take(22).collect();
+                        }
+                        eng.module.modified = true;
+                    } else {
+                        error = Some(format!(
+                            "Instrument {:02X} has no sample {} to replace - use Add Sample",
+                            ins_idx + 1,
+                            si + 1
+                        ));
+                    }
+                } else if ins.samples.len() >= MAX_SAMPLES_PER_INSTRUMENT {
+                    error = Some(
+                        "Instrument already has 16 samples - replace or delete one first".into(),
+                    );
+                } else if let Some(idx) = ins.add_sample(sample) {
+                    if ins.name.is_empty() {
+                        ins.name = preset_name.chars().take(22).collect();
+                    }
+                    eng.module.modified = true;
+                    added_idx = Some(idx);
+                } else {
+                    error = Some("Could not add sample to instrument".into());
+                }
+            } else {
+                error = Some("No selected instrument".into());
+            }
+        }
+        if let Some(msg) = error {
+            if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+                st.message = msg;
+            }
+            return;
+        }
+        self.dialog = None;
+        if let Some(idx) = added_idx {
+            self.selected_sample = idx;
+        }
+        self.wave_sel = None;
+        self.set_status(format!(
+            "{} sample '{}'",
+            if replace { "Replaced" } else { "Added" },
+            preset_name
         ));
+    }
+
+    // ---- Pattern Tools (selection batch operations) ------------------------
+
+    pub fn open_pattern_tools(&mut self) {
+        let (rows, selection_height) = {
+            let __engine_arc = Arc::clone(&self.engine);
+            let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            let pat_idx = self.current_pattern_index(&eng.module);
+            let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
+            let sel_h = self
+                .pattern_sel
+                .map(|s| {
+                    let (r0, r1, _, _) = s.bounds();
+                    r1.saturating_sub(r0) + 1
+                })
+                .unwrap_or(1);
+            (rows, sel_h)
+        };
+        let echo_offset = selection_height.max(1).min(rows.saturating_sub(1).max(1));
+        let mut state = PatternToolsState::new(rows, echo_offset, self.last_pattern_tool);
+        state.echo_offset = echo_offset;
+        self.dialog = Some(Dialog::PatternTools(state));
+        self.set_status("Pattern Tools: Up/Down tool  Tab control  Left/Right adjust  Enter apply");
+    }
+
+    pub fn pattern_tools_select(&mut self, idx: usize) {
+        if let Some(Dialog::PatternTools(st)) = self.dialog.as_mut() {
+            st.select_tool(idx);
+        }
+        if let Some(Dialog::PatternTools(st)) = self.dialog.as_ref() {
+            self.last_pattern_tool = st.tool_index;
+        }
+    }
+
+    pub fn pattern_tools_step(&mut self, param_idx: usize, delta: i32) {
+        if let Some(Dialog::PatternTools(st)) = self.dialog.as_mut() {
+            let param = ParamKind::from_index(param_idx);
+            st.step_param(param, delta);
+        }
+    }
+
+    pub fn pattern_tools_step_active(&mut self, delta: i32) {
+        if let Some(Dialog::PatternTools(st)) = self.dialog.as_mut() {
+            st.step_active(delta);
+        }
+    }
+
+    pub fn pattern_tools_cycle_control(&mut self, dir: i32) {
+        if let Some(Dialog::PatternTools(st)) = self.dialog.as_mut() {
+            st.cycle_control(dir);
+        }
+    }
+
+    pub fn pattern_tools_apply(&mut self) {
+        let Some((kind, fill_end, echo_offset, echo_copies, echo_decay)) =
+            self.dialog.as_ref().and_then(|d| match d {
+                Dialog::PatternTools(st) => Some((
+                    st.tool().kind,
+                    st.fill_end_row,
+                    st.echo_offset,
+                    st.echo_copies,
+                    st.echo_decay,
+                )),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        match self.apply_pattern_tool(kind, fill_end, echo_offset, echo_copies, echo_decay) {
+            Ok(msg) => {
+                self.dialog = None;
+                self.set_status(msg);
+            }
+            Err(msg) => {
+                if let Some(Dialog::PatternTools(st)) = self.dialog.as_mut() {
+                    st.message = msg;
+                }
+            }
+        }
+    }
+
+    fn apply_pattern_tool(
+        &mut self,
+        kind: ToolKind,
+        fill_end_row: usize,
+        echo_offset: usize,
+        echo_copies: usize,
+        echo_decay: usize,
+    ) -> Result<String, String> {
+        if kind == ToolKind::LogInterpolate {
+            return self.interpolate_selection_result(true);
+        }
+        let Some(sel) = self.pattern_sel else {
+            return Err("Select a block first (Shift+Arrows), then apply".into());
+        };
+        let (r0, r1, c0, c1) = sel.bounds();
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let pat_idx = self.current_pattern_index(&eng.module);
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return Err("No pattern to edit".into());
+        };
+        let channels = eng.module.channels.max(1);
+        if r0 >= pat.rows || c0 >= channels {
+            return Err("Selection is outside the pattern".into());
+        }
+        let r1 = r1.min(pat.rows - 1);
+        let c1 = c1.min(channels - 1);
+        match kind {
+            ToolKind::FillDown => {
+                let tile_h = r1 - r0 + 1;
+                let end_row = fill_end_row.min(pat.rows - 1);
+                if end_row <= r1 {
+                    return Err(format!(
+                        "End row {:02X} must be below selection end {:02X}",
+                        end_row, r1
+                    ));
+                }
+                let mut updates = Vec::new();
+                for dest in r1 + 1..=end_row {
+                    let src_row = r0 + ((dest - r0) % tile_h);
+                    for c in c0..=c1 {
+                        updates.push((dest, c, pat.get(src_row, c, channels)));
+                    }
+                }
+                self.push_undo(pat_idx, &pat);
+                if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                    for (r, c, cell) in &updates {
+                        p.set(*r, *c, channels, *cell);
+                    }
+                }
+                eng.module.modified = true;
+                Ok(format!(
+                    "Filled rows {:02X}-{:02X} from {:02X}-{:02X} ({} cells)",
+                    r1 + 1,
+                    end_row,
+                    r0,
+                    r1,
+                    updates.len()
+                ))
+            }
+            ToolKind::Reverse => {
+                if r1 <= r0 {
+                    return Err("Select at least two rows to reverse".into());
+                }
+                let height = r1 - r0 + 1;
+                let mut updates = Vec::new();
+                for c in c0..=c1 {
+                    for i in 0..height / 2 {
+                        let a = r0 + i;
+                        let b = r1 - i;
+                        let ca = pat.get(a, c, channels);
+                        let cb = pat.get(b, c, channels);
+                        updates.push((a, c, cb));
+                        updates.push((b, c, ca));
+                    }
+                }
+                self.push_undo(pat_idx, &pat);
+                if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                    for (r, c, cell) in &updates {
+                        p.set(*r, *c, channels, *cell);
+                    }
+                }
+                eng.module.modified = true;
+                Ok(format!(
+                    "Reversed rows {:02X}-{:02X} in {} channel(s)",
+                    r0,
+                    r1,
+                    c1 - c0 + 1
+                ))
+            }
+            ToolKind::FadeOut | ToolKind::FadeIn => {
+                if r1 <= r0 {
+                    return Err("Select at least two rows to fade".into());
+                }
+                let span = (r1 - r0) as f32;
+                let mut updates = Vec::new();
+                for c in c0..=c1 {
+                    let edge = if kind == ToolKind::FadeOut {
+                        pat.get(r0, c, channels)
+                    } else {
+                        pat.get(r1, c, channels)
+                    };
+                    let base = if (0x10..=0x50).contains(&edge.volume) {
+                        edge.volume - 0x10
+                    } else {
+                        64
+                    };
+                    for r in r0..=r1 {
+                        let t = (r - r0) as f32 / span;
+                        let f = if kind == ToolKind::FadeOut {
+                            1.0 - t
+                        } else {
+                            t
+                        };
+                        let vol = ((base as f32 * f).round() as i32).clamp(0, 64) as u8;
+                        let mut cell = pat.get(r, c, channels);
+                        cell.volume = 0x10 + vol;
+                        updates.push((r, c, cell));
+                    }
+                }
+                self.push_undo(pat_idx, &pat);
+                if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                    for (r, c, cell) in &updates {
+                        p.set(*r, *c, channels, *cell);
+                    }
+                }
+                eng.module.modified = true;
+                Ok(format!(
+                    "Faded volume {} across rows {:02X}-{:02X} in {} channel(s)",
+                    if kind == ToolKind::FadeOut {
+                        "OUT"
+                    } else {
+                        "IN"
+                    },
+                    r0,
+                    r1,
+                    c1 - c0 + 1
+                ))
+            }
+            ToolKind::Echo => {
+                let offset = echo_offset.max(1);
+                let copies = echo_copies.clamp(1, 16);
+                let decay = echo_decay.clamp(5, 100) as f32 / 100.0;
+                let mut updates = Vec::new();
+                for n in 1..=copies {
+                    let factor = decay.powi(n as i32);
+                    for r in r0..=r1 {
+                        for c in c0..=c1 {
+                            let src = pat.get(r, c, channels);
+                            if src.is_empty() {
+                                continue;
+                            }
+                            let dest = r + n * offset;
+                            if dest >= pat.rows {
+                                continue;
+                            }
+                            let base = if (0x10..=0x50).contains(&src.volume) {
+                                src.volume - 0x10
+                            } else {
+                                64
+                            };
+                            let vol = ((base as f32 * factor).round() as i32).clamp(0, 64) as u8;
+                            let mut cell = src;
+                            cell.volume = 0x10 + vol;
+                            updates.push((dest, c, cell));
+                        }
+                    }
+                }
+                if updates.is_empty() {
+                    return Err(
+                        "No cells echoed (selection empty or offset past pattern end)".into(),
+                    );
+                }
+                self.push_undo(pat_idx, &pat);
+                if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                    for (r, c, cell) in &updates {
+                        p.set(*r, *c, channels, *cell);
+                    }
+                }
+                eng.module.modified = true;
+                Ok(format!(
+                    "Echoed {} cell(s): {} copies, offset {}, decay {}%",
+                    updates.len(),
+                    copies,
+                    offset,
+                    echo_decay
+                ))
+            }
+            ToolKind::LogInterpolate => unreachable!(),
+        }
     }
 
     // ---- FX Assist ---------------------------------------------------------
@@ -1180,7 +1981,7 @@ impl App {
             let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
             (pat_idx, rows)
         };
-        let next_row = (row + 1) % rows.max(1);
+        let next_row = (row + self.edit_step.max(1)) % rows.max(1);
         self.cursor_row = next_row;
         self.ensure_cursor_visible();
         let (new_def, new_param) = {
@@ -1639,6 +2440,554 @@ impl App {
             .pattern_at(pat_idx)
             .map(|p| p.get(self.cursor_row, self.cursor_channel, eng.module.channels))
             .unwrap_or_default()
+    }
+
+    // ---- Edit step, live record and line operations ------------------------
+
+    /// True while playback is actively advancing (not stopped or paused).
+    pub fn playback_running(&self) -> bool {
+        let eng = self.lock();
+        eng.playing && !eng.paused
+    }
+
+    /// Step entry is only allowed when playback is not running; during
+    /// playback, REC (live recording) is the only way notes enter a pattern.
+    pub fn step_entry_allowed(&self) -> bool {
+        !self.playback_running()
+    }
+
+    pub fn toggle_edit_mode(&mut self) {
+        self.edit_mode = !self.edit_mode;
+        if self.edit_mode {
+            self.set_status("EDIT ON - step entry when stopped; REC records live during playback");
+        } else {
+            self.set_status("EDIT OFF (JAZZ) - keys audition only; press REC to record");
+        }
+    }
+
+    pub fn set_edit_step(&mut self, step: usize) {
+        self.edit_step = step.min(MAX_EDIT_STEP);
+        self.set_status(format!("Edit step {}", self.edit_step));
+    }
+
+    pub fn adjust_edit_step(&mut self, delta: i32) {
+        let step = (self.edit_step as i32 + delta).clamp(0, MAX_EDIT_STEP as i32) as usize;
+        self.set_edit_step(step);
+    }
+
+    /// Advance the step-entry cursor by the current edit step. A step of zero
+    /// leaves the cursor in place (useful for overdubbing the same row). With
+    /// pattern wrap enabled, stepping past the last row continues into the next
+    /// order/pattern.
+    pub fn advance_cursor_after_entry(&mut self, rows: usize) {
+        if self.edit_step == 0 {
+            return;
+        }
+        let cur_rows = rows.max(1);
+        let target = self.cursor_row + self.edit_step;
+        if !self.pattern_wrap_next || target < cur_rows {
+            self.cursor_row = target % cur_rows;
+            self.ensure_cursor_visible();
+            return;
+        }
+        let order_rows: Vec<usize> = {
+            let __engine_arc = Arc::clone(&self.engine);
+            let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            let len = eng.module.orders.len();
+            let mut rows_per_order = Vec::with_capacity(len);
+            for o in 0..len {
+                let pidx = eng.module.pattern_for_order(o);
+                rows_per_order.push(
+                    eng.module
+                        .pattern_at(pidx)
+                        .map(|p| p.rows)
+                        .unwrap_or(64)
+                        .max(1),
+                );
+            }
+            rows_per_order
+        };
+        if order_rows.is_empty() || self.selected_order + 1 >= order_rows.len() {
+            self.cursor_row = target % cur_rows;
+            self.ensure_cursor_visible();
+            return;
+        }
+        let mut rem = target - cur_rows;
+        let mut order = self.selected_order + 1;
+        while order + 1 < order_rows.len() && rem >= order_rows[order] {
+            rem -= order_rows[order];
+            order += 1;
+        }
+        let next_rows = order_rows[order];
+        self.select_order(order);
+        self.cursor_row = rem % next_rows;
+        self.ensure_cursor_visible();
+    }
+
+    pub fn toggle_pattern_wrap(&mut self) {
+        self.pattern_wrap_next = !self.pattern_wrap_next;
+        self.set_status(if self.pattern_wrap_next {
+            "Pattern wrap: continues into next order/pattern"
+        } else {
+            "Pattern wrap: wraps within current pattern"
+        });
+    }
+
+    pub fn chord_name(&self) -> &'static str {
+        CHORD_TYPES[self.chord_type % CHORD_TYPES.len()].0
+    }
+
+    pub fn chord_intervals(&self) -> &'static [i32] {
+        CHORD_TYPES[self.chord_type % CHORD_TYPES.len()].1
+    }
+
+    pub fn chord_width(&self) -> usize {
+        self.chord_intervals().len().max(1)
+    }
+
+    /// Expand a root note (1..=96) into the active chord's playable notes.
+    pub fn chord_notes_for(&self, root: u8) -> Vec<u8> {
+        let mut notes = Vec::new();
+        if root == 0 || root >= NOTE_OFF {
+            return notes;
+        }
+        for &iv in self.chord_intervals() {
+            let n = root as i32 + iv;
+            if (1..=96).contains(&n) {
+                notes.push(n as u8);
+            }
+        }
+        notes
+    }
+
+    pub fn toggle_chord_mode(&mut self) {
+        self.chord_mode = !self.chord_mode;
+        if self.chord_mode {
+            self.set_status(format!(
+                "Chord mode ON: {} (spread across channels)",
+                self.chord_name()
+            ));
+        } else {
+            self.set_status("Chord mode OFF");
+        }
+    }
+
+    pub fn cycle_chord_type(&mut self) {
+        self.chord_type = (self.chord_type + 1) % CHORD_TYPES.len();
+        if self.chord_mode {
+            self.set_status(format!("Chord type: {}", self.chord_name()));
+        } else {
+            self.set_status(format!(
+                "Chord type: {} (enable CHORD to use)",
+                self.chord_name()
+            ));
+        }
+    }
+
+    pub fn toggle_live_record(&mut self) {
+        self.live_record = !self.live_record;
+        if !self.live_record {
+            self.clear_live_record_state();
+            self.set_status("Live record OFF");
+        } else if self.screen == Screen::Pattern {
+            self.set_status("Live record ON - F5/F6 to play, notes write to playing row");
+        } else {
+            self.set_status("Live record ON - open F2 Pattern and play to record");
+        }
+    }
+
+    pub fn clear_live_record_state(&mut self) {
+        self.live_recorded.clear();
+    }
+
+    /// True when live recording can accept a note right now.
+    pub fn live_recording_active(&self) -> bool {
+        if !self.live_record || self.screen != Screen::Pattern || self.dialog.is_some() {
+            return false;
+        }
+        let __engine_arc = Arc::clone(&self.engine);
+        let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        eng.playing && !eng.paused
+    }
+
+    fn playing_position(&self) -> Option<(usize, usize)> {
+        let __engine_arc = Arc::clone(&self.engine);
+        let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        if eng.playing && !eng.paused {
+            Some((eng.pattern_index, eng.row))
+        } else {
+            None
+        }
+    }
+
+    fn ranges_overlap(a0: usize, a1: usize, b0: usize, b1: usize) -> bool {
+        a0 <= b1 && b0 <= a1
+    }
+
+    /// Write a live-recorded note (or chord spread across channels) on the
+    /// cursor channel at the playing row.
+    pub fn record_live_note(&mut self, note: u8, source: LiveNoteSource) {
+        let Some((pat_idx, row)) = self.playing_position() else {
+            return;
+        };
+        let notes = if self.chord_mode {
+            self.chord_notes_for(note)
+        } else {
+            vec![note]
+        };
+        if notes.is_empty() {
+            return;
+        }
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let channels = eng.module.channels;
+        let ch0 = self.cursor_channel.min(channels.saturating_sub(1));
+        let ins = self.current_instrument_number();
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        if row >= pat.rows || channels == 0 {
+            return;
+        }
+        let mut writes: Vec<(usize, u8)> = Vec::new();
+        for (i, &n) in notes.iter().enumerate() {
+            let ch = ch0 + i;
+            if ch >= channels {
+                break;
+            }
+            writes.push((ch, n));
+        }
+        if writes.is_empty() {
+            return;
+        }
+        let ch_end = writes.last().map(|w| w.0).unwrap_or(ch0);
+        let changed = writes.iter().any(|&(ch, n)| {
+            let existing = pat.get(row, ch, channels);
+            existing.note != n || existing.instrument != ins
+        });
+        if changed {
+            self.push_undo(pat_idx, &pat);
+            if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+                for &(ch, n) in &writes {
+                    if let Some(cell) = p.get_mut(row, ch, channels) {
+                        cell.note = n;
+                        cell.instrument = ins;
+                    }
+                }
+            }
+            eng.module.modified = true;
+        }
+        drop(eng);
+        // An XM channel is monophonic: a new note replaces older held notes on
+        // any channel it overlaps.
+        self.live_recorded.retain(|n| {
+            n.pattern_idx != pat_idx || !Self::ranges_overlap(n.channel, n.channel_end, ch0, ch_end)
+        });
+        self.live_recorded.push(LiveRecordedNote {
+            source,
+            pattern_idx: pat_idx,
+            channel: ch0,
+            channel_end: ch_end,
+            row,
+        });
+    }
+
+    /// Write an explicit note-off at the playing position while live recording.
+    pub fn record_live_note_off_at_playhead(&mut self) {
+        let Some((pat_idx, row)) = self.playing_position() else {
+            return;
+        };
+        let width = if self.chord_mode {
+            self.chord_width()
+        } else {
+            1
+        };
+        let channels = self.lock().module.channels.max(1);
+        let ch0 = self.cursor_channel.min(channels - 1);
+        let ch1 = (ch0 + width.saturating_sub(1)).min(channels - 1);
+        self.write_live_note_off_range(pat_idx, row, ch0, ch1, true);
+    }
+
+    /// Handle a released live-recorded key. Removes it from the held list and,
+    /// when it was the last held note on its channel range, writes note-offs at
+    /// the current release row (unless that row already holds another note).
+    pub fn release_live_recorded(&mut self, source: LiveNoteSource) {
+        let Some(pos) = self.live_recorded.iter().position(|n| n.source == source) else {
+            return;
+        };
+        let entry = self.live_recorded.remove(pos);
+        let Some((pat_idx, row)) = self.playing_position() else {
+            return;
+        };
+        if pat_idx != entry.pattern_idx || row <= entry.row {
+            return;
+        }
+        if self.live_recorded.iter().any(|n| {
+            n.pattern_idx == pat_idx
+                && Self::ranges_overlap(n.channel, n.channel_end, entry.channel, entry.channel_end)
+        }) {
+            return;
+        }
+        self.write_live_note_off_range(
+            entry.pattern_idx,
+            row,
+            entry.channel,
+            entry.channel_end,
+            false,
+        );
+    }
+
+    fn write_live_note_off_range(
+        &mut self,
+        pat_idx: usize,
+        row: usize,
+        ch0: usize,
+        ch1: usize,
+        overwrite: bool,
+    ) {
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let channels = eng.module.channels.max(1);
+        let ch0 = ch0.min(channels - 1);
+        let ch1 = ch1.min(channels - 1);
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        if row >= pat.rows || ch0 > ch1 {
+            return;
+        }
+        let mut targets = Vec::new();
+        for ch in ch0..=ch1 {
+            let cell = pat.get(row, ch, channels);
+            if !overwrite && cell.note != 0 {
+                continue;
+            }
+            if cell.note == NOTE_OFF && cell.instrument == 0 {
+                continue;
+            }
+            targets.push(ch);
+        }
+        if targets.is_empty() {
+            return;
+        }
+        self.push_undo(pat_idx, &pat);
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            for ch in targets {
+                if let Some(c) = p.get_mut(row, ch, channels) {
+                    c.note = NOTE_OFF;
+                    c.instrument = 0;
+                }
+            }
+        }
+        eng.module.modified = true;
+    }
+
+    // ---- Launchkey pad LED feedback ---------------------------------------
+
+    const LK_OFF: u8 = 0;
+    const LK_RED: u8 = 5;
+    const LK_ORANGE: u8 = 9;
+    const LK_YELLOW: u8 = 13;
+    const LK_GREEN: u8 = 19;
+    const LK_CYAN: u8 = 37;
+    const LK_BLUE: u8 = 45;
+
+    fn launchkey_session_led_note(slot: usize) -> u8 {
+        if slot < 8 {
+            96 + slot as u8
+        } else {
+            112 + (slot - 8) as u8
+        }
+    }
+
+    fn launchkey_drum_led_note(slot: usize) -> u8 {
+        const TOP: [u8; 8] = [40, 41, 42, 43, 48, 49, 50, 51];
+        const BOTTOM: [u8; 8] = [36, 37, 38, 39, 44, 45, 46, 47];
+        if slot < 8 {
+            TOP[slot]
+        } else {
+            BOTTOM[slot - 8]
+        }
+    }
+
+    fn launchkey_session_pad_colors(&self) -> [u8; 16] {
+        let eng = self.lock();
+        let channels = eng.module.channels.min(8);
+        let orders_len = eng.module.orders.len();
+        let playing_jam = eng.playing && eng.mode == PlayMode::Jam;
+        let queued = eng.queued_jam_order;
+        let mut out = [Self::LK_OFF; 16];
+        for col in 0..8 {
+            if col >= channels {
+                continue;
+            }
+            // Top row: channel mute state (blue = active, yellow = muted).
+            out[col] = if eng.mute[col] {
+                Self::LK_YELLOW
+            } else {
+                Self::LK_BLUE
+            };
+            // Bottom row: current Stop/Solo/Mute/Clips pad mode.
+            out[8 + col] = match self.launchkey_ssm_mode {
+                0 => {
+                    let order = self.jam_page * JAM_PER_PAGE + col;
+                    if order < orders_len {
+                        if playing_jam && eng.song_pos == order {
+                            Self::LK_GREEN
+                        } else if queued == Some(order) {
+                            Self::LK_YELLOW
+                        } else if self.selected_order == order {
+                            Self::LK_ORANGE
+                        } else {
+                            Self::LK_CYAN
+                        }
+                    } else {
+                        Self::LK_OFF
+                    }
+                }
+                1 => Self::LK_RED,
+                2 => {
+                    if eng.solo[col] {
+                        Self::LK_BLUE
+                    } else {
+                        Self::LK_OFF
+                    }
+                }
+                _ => {
+                    if eng.mute[col] {
+                        Self::LK_YELLOW
+                    } else {
+                        Self::LK_BLUE
+                    }
+                }
+            };
+        }
+        out
+    }
+
+    fn launchkey_drum_pad_colors(&self) -> [u8; 16] {
+        let idle = if self.live_record {
+            Self::LK_RED
+        } else if self.edit_mode {
+            Self::LK_ORANGE
+        } else {
+            Self::LK_BLUE
+        };
+        let mut out = [Self::LK_OFF; 16];
+        for (slot, color) in out.iter_mut().enumerate() {
+            let note = Self::launchkey_drum_led_note(slot);
+            *color = if self.midi_keys_down.contains(&note) {
+                Self::LK_GREEN
+            } else {
+                idle
+            };
+        }
+        out
+    }
+
+    /// Compute changed Launchkey pad LED messages for the current state.
+    /// Session pads show mute/mixer/clip state; Drum pads show the current
+    /// EDIT/REC state and light green while held. Unsupported custom layouts
+    /// leave the device LEDs alone.
+    pub fn launchkey_led_updates(&mut self) -> Vec<[u8; 3]> {
+        let mode = self.launchkey_pad_mode;
+        if mode != 1 && mode != 2 {
+            if self.launchkey_led_mode != mode {
+                self.launchkey_led_mode = mode;
+                self.launchkey_led_cache = [0xFF; 16];
+            }
+            return Vec::new();
+        }
+        if self.launchkey_led_mode != mode {
+            self.launchkey_led_mode = mode;
+            self.launchkey_led_cache = [0xFF; 16];
+        }
+        let colors = if mode == 2 {
+            self.launchkey_session_pad_colors()
+        } else {
+            self.launchkey_drum_pad_colors()
+        };
+        // Session static colour is Note On channel 1; Drum static is channel 10.
+        let status = if mode == 2 { 0x90u8 } else { 0x99u8 };
+        let mut messages = Vec::new();
+        for slot in 0..16 {
+            let color = colors[slot];
+            if self.launchkey_led_cache[slot] == color {
+                continue;
+            }
+            self.launchkey_led_cache[slot] = color;
+            let note = if mode == 2 {
+                Self::launchkey_session_led_note(slot)
+            } else {
+                Self::launchkey_drum_led_note(slot)
+            };
+            messages.push([status, note, color]);
+        }
+        messages
+    }
+
+    /// Insert a blank row at the cursor row in the current channel, shifting
+    /// the data below down (the last row is dropped).
+    pub fn insert_pattern_row(&mut self) {
+        let pat_idx = {
+            let __engine_arc = Arc::clone(&self.engine);
+            let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            self.current_pattern_index(&eng.module)
+        };
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let channels = eng.module.channels;
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        let ch = self.cursor_channel;
+        let row = self.cursor_row;
+        if ch >= channels || row >= pat.rows {
+            return;
+        }
+        self.push_undo(pat_idx, &pat);
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            for r in (row + 1..p.rows).rev() {
+                let prev = p.get(r - 1, ch, channels);
+                p.set(r, ch, channels, prev);
+            }
+            p.set(row, ch, channels, Cell::default());
+        }
+        eng.module.modified = true;
+        drop(eng);
+        self.set_status(format!("Inserted row at {:02X}", row));
+    }
+
+    /// Delete the row under the cursor in the current channel, shifting the
+    /// data below up (the last row becomes empty).
+    pub fn delete_pattern_row(&mut self) {
+        let pat_idx = {
+            let __engine_arc = Arc::clone(&self.engine);
+            let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            self.current_pattern_index(&eng.module)
+        };
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let channels = eng.module.channels;
+        let Some(pat) = eng.module.patterns.get(pat_idx).cloned() else {
+            return;
+        };
+        let ch = self.cursor_channel;
+        let row = self.cursor_row;
+        if ch >= channels || row >= pat.rows {
+            return;
+        }
+        self.push_undo(pat_idx, &pat);
+        if let Some(p) = eng.module.patterns.get_mut(pat_idx) {
+            for r in row..p.rows.saturating_sub(1) {
+                let next = p.get(r + 1, ch, channels);
+                p.set(r, ch, channels, next);
+            }
+            p.set(p.rows - 1, ch, channels, Cell::default());
+        }
+        eng.module.modified = true;
+        drop(eng);
+        self.set_status(format!("Deleted row at {:02X}", row));
     }
 
     // ---- Numeric field helpers --------------------------------------------
@@ -2525,16 +3874,42 @@ impl App {
         }
     }
 
+    /// Set the user master output gain (0..=200%, 100% = unity).
+    pub fn set_master_volume(&mut self, volume: u8) {
+        let v = volume.min(MAX_MASTER_VOLUME);
+        self.lock().set_master_volume(v);
+        self.set_status(format!("Master volume {}%", v));
+    }
+
+    /// Set one channel's mixer fader gain (0..=200%, 100% = unity).
+    pub fn set_channel_mix_volume(&mut self, ch: usize, volume: u8) {
+        let channels = {
+            let mut eng = self.lock();
+            if ch >= eng.module.channels.min(MAX_CHANNELS) {
+                return;
+            }
+            let v = volume.min(MAX_CHANNEL_VOLUME);
+            eng.set_channel_volume(ch, v);
+            v
+        };
+        self.set_status(format!("Channel {:02} volume {}%", ch + 1, channels));
+    }
+
     /// Start a non-blocking WAV render on a background thread and show the
-    /// progress dialog. The module is cloned, so playback/editing can continue
-    /// conceptually and cancelling never leaves a partial destination file.
+    /// progress dialog. The module and live mixer settings are cloned, so
+    /// playback/editing can continue conceptually and cancelling never leaves
+    /// a partial destination file.
     pub fn start_wav_export(&mut self, path: PathBuf) {
-        let module = { self.lock().module.clone() };
-        let job = wavexport::spawn_wav_export(
+        let (module, mix) = {
+            let eng = self.lock();
+            (eng.module.clone(), eng.mix_snapshot())
+        };
+        let job = wavexport::spawn_wav_export_mix(
             module,
             path,
             wavexport::EXPORT_SAMPLE_RATE,
             wavexport::EXPORT_MAX_SECONDS,
+            mix,
         );
         self.wav_export = Some(job);
         self.dialog = Some(Dialog::WavExport);
@@ -2868,6 +4243,64 @@ impl App {
             stem,
             frames,
             idx_out + 1
+        ));
+    }
+
+    /// Ask before replacing a non-empty instrument bank; load immediately on
+    /// a fresh blank module. Patterns/orders and instruments beyond the kit are
+    /// kept.
+    pub fn request_load_starter_kit(&mut self) {
+        let has_content = {
+            let __engine_arc = Arc::clone(&self.engine);
+            let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            eng.module
+                .instruments
+                .iter()
+                .any(|i| i.has_samples() || !i.name.is_empty())
+        };
+        if has_content {
+            self.dialog = Some(Dialog::Confirm {
+                title: "Load Starter Kit".into(),
+                message: format!(
+                    "Replace instruments 01-{:02X} with the built-in Starter Kit?\nPatterns, orders and other instruments are kept.",
+                    starter::STARTER_KIT_COUNT
+                ),
+                action: ConfirmAction::LoadStarterKit,
+            });
+        } else {
+            self.load_starter_kit();
+        }
+    }
+
+    /// Replace the first Starter Kit instrument slots with the procedurally
+    /// generated bank (drums, bass, leads, pads/keys, FX).
+    pub fn load_starter_kit(&mut self) {
+        let kit = starter::build_starter_instruments();
+        let count = kit.len();
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            for (i, ins) in kit.into_iter().enumerate() {
+                if i < eng.module.instruments.len() {
+                    eng.module.instruments[i] = ins;
+                }
+            }
+            eng.module.modified = true;
+            eng.stop_preview();
+        }
+        self.preview_active = false;
+        self.preview_note = None;
+        self.selected_instrument = 1;
+        self.selected_sample = 0;
+        self.inst_list_scroll = 0;
+        self.wave_sel = None;
+        self.env_point_sel = None;
+        self.env_edit = EnvKind::Vol;
+        self.selected_field = None;
+        self.num_edit = None;
+        self.set_status(format!(
+            "Starter Kit loaded: {} instruments (F3 to browse, keys preview)",
+            count
         ));
     }
 
@@ -3361,6 +4794,7 @@ impl App {
                 }
             }
             Action::PlaySong => {
+                self.clear_live_record_state();
                 self.follow_playback = true;
                 let (order, _) = {
                     let __engine_arc = Arc::clone(&self.engine);
@@ -3375,6 +4809,7 @@ impl App {
                 self.set_status("Playing song");
             }
             Action::PlayPattern => {
+                self.clear_live_record_state();
                 self.follow_playback = true;
                 let pat = {
                     let __engine_arc = Arc::clone(&self.engine);
@@ -3390,6 +4825,7 @@ impl App {
                 self.set_status(format!("Playing pattern {:02X}", pat));
             }
             Action::PlayFromCursor => {
+                self.clear_live_record_state();
                 self.follow_playback = true;
                 let (order, row) = (self.selected_order, self.cursor_row);
                 let __engine_arc = Arc::clone(&self.engine);
@@ -3400,8 +4836,37 @@ impl App {
                 self.set_status(format!("Playing from order {:02X}, row {:02X}", order, row));
             }
             Action::PauseResume => self.toggle_pause(),
+            Action::ToggleRecord => self.toggle_live_record(),
+            Action::ToggleEditMode => self.toggle_edit_mode(),
+            Action::EditStepDec => self.adjust_edit_step(-1),
+            Action::EditStepInc => self.adjust_edit_step(1),
+            Action::TogglePatternWrap => self.toggle_pattern_wrap(),
+            Action::CycleCopyScope => self.cycle_copy_scope(),
+            Action::ToggleChordMode => self.toggle_chord_mode(),
+            Action::CycleChordType => self.cycle_chord_type(),
+            Action::OpenPatternTools => self.open_pattern_tools(),
+            Action::OpenSoundLab => self.open_sound_lab(),
+            Action::SoundLabSelectPreset(idx) => self.sound_lab_select_preset(idx),
+            Action::SoundLabStep(param, delta) => self.sound_lab_step(param, delta),
+            Action::SoundLabPreview => self.sound_lab_preview(),
+            Action::SoundLabReseed => self.sound_lab_reseed(),
+            Action::SoundLabAdd => self.sound_lab_apply(false),
+            Action::SoundLabReplace => self.sound_lab_apply(true),
+            Action::SoundLabCancel => {
+                self.sound_lab_stop_preview();
+                self.dialog = None;
+                self.set_status("Sound Lab closed");
+            }
+            Action::PatternToolSelect(idx) => self.pattern_tools_select(idx),
+            Action::PatternToolStep(param, delta) => self.pattern_tools_step(param, delta),
+            Action::PatternToolApply => self.pattern_tools_apply(),
+            Action::PatternToolCancel => {
+                self.dialog = None;
+                self.set_status("Pattern Tools closed");
+            }
             Action::Stop => {
                 self.lock().stop();
+                self.clear_live_record_state();
                 self.preview_active = false;
                 self.preview_note = None;
                 self.set_status("Stopped");
@@ -3466,6 +4931,30 @@ impl App {
                     };
                     let _ = pat;
                 }
+            }
+            Action::OpenContextHelp => self.open_context_help(),
+            Action::ContextHelpPrev => self.cycle_context_help(-1),
+            Action::ContextHelpNext => self.cycle_context_help(1),
+            Action::ContextHelpClose => self.close_context_help(),
+            Action::ContextHelpFull => {
+                self.context_help = None;
+                self.dialog = None;
+                self.screen = Screen::Help;
+                self.set_status("Manual - press F1 or ? for contextual help on any screen");
+            }
+            Action::ContextHelpTour => {
+                self.context_help = None;
+                self.dialog = None;
+                self.execute_action(Action::OpenTutorial);
+            }
+            Action::MixerMasterStep(delta) => {
+                let cur = self.lock().master_volume as i32;
+                let next = (cur + delta).clamp(0, MAX_MASTER_VOLUME as i32) as u8;
+                self.set_master_volume(next);
+            }
+            Action::MixerMasterReset => self.set_master_volume(DEFAULT_MASTER_VOLUME),
+            Action::MixerVolumeReset(ch) => {
+                self.set_channel_mix_volume(ch, DEFAULT_CHANNEL_VOLUME);
             }
             Action::ChannelMute(ch) | Action::MixerMute(ch) => {
                 let __engine_arc = Arc::clone(&self.engine);
@@ -3631,6 +5120,7 @@ impl App {
                 self.open_file_browser(FileMode::ImportSample);
             }
             Action::SampleNew => self.new_blank_sample(),
+            Action::LoadStarterKit => self.request_load_starter_kit(),
             Action::SampleDelete => {
                 let has_sample = {
                     let __engine_arc = Arc::clone(&self.engine);
@@ -3781,6 +5271,7 @@ impl App {
             ConfirmAction::OpenPath(path) => self.load_module_from(&path),
             ConfirmAction::NewModule => self.new_module(),
             ConfirmAction::DeleteSample => self.delete_selected_sample(),
+            ConfirmAction::LoadStarterKit => self.load_starter_kit(),
             ConfirmAction::SaveOverwrite { path, mode } => self.perform_save(path, mode),
         }
     }

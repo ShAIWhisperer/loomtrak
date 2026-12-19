@@ -1148,7 +1148,7 @@ fn sanitize_envelope(env: &Envelope) -> Envelope {
 pub fn describe_module(m: &Module) -> String {
     let used_inst = m.highest_instrument_index().map(|i| i + 1).unwrap_or(0);
     format!(
-        "{} | {} ch | {} patterns | {} orders | {} instruments | {} Hz {} BPM | {}",
+        "{} | {} ch | {} patterns | {} orders | {} instruments | {} ticks/row {} BPM | {}",
         if m.name.is_empty() {
             "(untitled)"
         } else {

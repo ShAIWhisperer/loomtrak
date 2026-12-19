@@ -5,9 +5,10 @@
 **A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.3.1](https://img.shields.io/badge/version-0.3.1-informational.svg)](Cargo.toml)
-[![Tests: 75 passing](https://img.shields.io/badge/tests-75%20passing-brightgreen.svg)](#testing)
+[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-informational.svg)](Cargo.toml)
+[![Tests: 108 passing](https://img.shields.io/badge/tests-108%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -22,6 +23,9 @@ the app for the interactive **LoomTrak Academy** tutorial, or follow the
 [Quick start](#quick-start) below.
 
 ![LoomTrak playing the built-in Neon Circuit demo](assets/screenshots/playing.png)
+
+**Full documentation site:** **[franticnick.github.io/loomtrak](https://franticnick.github.io/loomtrak/)** —
+including the complete [MIDI & Launchkey Mini MK3 guide](docs/MIDI_AND_LAUNCHKEY.md).
 
 **Jump to:** [Quick start](#quick-start) · [Features](#whats-inside) ·
 [Screenshots](#screenshots) · [Documentation](#documentation) ·
@@ -86,7 +90,7 @@ mode.
 | 1 | Press **`F5`** to play the demo song — the Pattern view follows the playing order, pattern and row. |
 | 2 | Press **`P`** or the top-bar **`PAUSE`** button to freeze/resume playback in place. |
 | 3 | Press **`Ctrl+T`** to open **LoomTrak Academy**, 10 interactive lessons with **OPEN …** buttons that jump to the editor being discussed. |
-| 4 | Press **`F1`** for the on-screen key reference, or open the written [User Guide](docs/USER_GUIDE.md). |
+| 4 | Press **`F1`** (or the top-bar **`? HELP`** button) for visual contextual help on whatever is on screen; dialogs also have a **`?`** button. The **`MANUAL`** tab holds the full key reference, or open the written [User Guide](docs/USER_GUIDE.md). |
 | 5 | Press **`F2`** for Pattern, **`Space`** for edit mode, and **`Enter`** on a cell to open **FX Assist** — pick effects and tweak values without memorizing hex. |
 | 6 | Explore **`F12` Orders**, the **`MATRIX`** Song Arranger (`Ctrl+Shift+M`), and **`JAM`** (`Ctrl+J`). |
 | 7 | Press **`F10`** to save XM, **`F11`** to export WAV (with a progress dialog and Cancel), **`Ctrl+Shift+S`** to save a native `.loomtrak` project, or **`Ctrl+M`** to export a 4-channel ProTracker MOD. |
@@ -104,18 +108,39 @@ mode.
   volume/panning envelopes with sustain/loop/fade-out, auto-vibrato, and the XM
   effect set (`0`–`F`, `G`, `H`, `K`, `L`, `P`, `R`, `T`, `X`) including
   volume-column commands. The mixer uses 4-point cubic interpolation,
-  constant-power panning and a gentle soft limiter.
+  constant-power panning and a gentle soft limiter; output defaults to unity
+  gain with 0–200% master and per-channel mixer faders.
 - **FullHD-ready resizable VGA UI** — a 960×540 logical 16:9 canvas that opens
   at 1920×1080 and scales with aspect-fit letterboxing to any window size. A
   persistent right sidebar keeps playable **Orders**, a 10-channel **Mixer**
-  with working **M** (mute) and **S** (solo) buttons, and a context
+  with per-channel volume readouts/faders (0–200%), **M** (mute) and **S**
+  (solo) buttons plus a **MSTR** master-output strip, and a context
   **Inspector** visible on every screen. Every scrollbar supports click-to-jump,
-  thumb dragging and mouse wheel.
-- **Pattern editor** — 7 channels × 36 rows at a time with a horizontal channel
+  thumb dragging and mouse wheel. A top-bar **`? HELP F1`** button opens
+  contextual help from anywhere.
+- **Contextual visual help (`F1` / `?`)** — Bitwig-inspired overlay that
+  explains exactly what is on screen: an annotated schematic with numbered
+  pins, a plain-language legend for every region, and key/mouse shortcuts.
+  Works on all 8 screens and every dialog (each dialog header has a **`?`**
+  button); opening help preserves the dialog underneath, `Esc`/`F1` returns,
+  and `Left`/`Right`/wheel browse topics. The **`MANUAL`** tab keeps the full
+  static key reference.
+- **Pattern editor** — 7 channels × 35 rows at a time (plus toolbar) with a horizontal channel
   scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
-  edit/keyjazz modes, per-channel VUs, undo/redo, automatic playback follow,
-  block selection and copy/cut/paste, linear interpolation (`Ctrl+E`) and
-  transpose shortcuts.
+  edit/keyjazz modes (starts in safe JAZZ/audition; EDIT = step entry when stopped,
+  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, undo/redo, automatic playback follow,
+  block selection and copy/cut/paste, linear interpolation (`Ctrl+E`),
+  transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
+  `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
+  and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
+  computer-keyboard notes at the playing row while the song or pattern plays.
+  Whole-track copy/cut/paste (`Ctrl+Shift+C`/`X`/`V`) and a copy scope filter
+  (`Ctrl+Shift+F`: all fields, note+instrument, or note only) make reusing
+  tracks fast. A clickable pattern toolbar exposes TOOLS, edit STEP, WRAP,
+  REC, copy scope and CHORD controls; **Pattern Tools** (`Ctrl+P`) add Fill
+  Down, Reverse, Fade In/Out, Echo and logarithmic interpolation; pattern wrap
+  continues step entry into the next order; chord mode (`Ctrl+H`) spreads
+  entered/live notes across channels.
 - **FX Assist (`Enter`)** — a retro effect picker/editor overlay for all 38 XM
   effect entries. Browse by name and category, use sliders, steppers, quick
   chips, presets, mouse wheel or keyboard, and see the resulting hex byte and
@@ -124,12 +149,27 @@ mode.
   volume and panning envelopes with mouse editing, sustain/loop flags, fade-out,
   auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
   lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
-  storage.
+  storage. The built-in **Starter Kit** button loads 28 procedurally synthesized
+  instruments (drums, bass, leads, pads/keys, FX) into slots 01–28; the same bank
+  can be exported with `loomtrak samplepack DIR` as mono WAVs + `starter.xm`.
+  **Sound Lab** (`Ctrl+Shift+D` or the header button) is an offline sample
+  designer with Synth, Drum and FX presets, waveform preview, live raw-sample
+  audition, and Add/Replace into the selected instrument.
 - **MIDI keyboard input** — USB/MIDI keyboards are detected automatically at
   startup (all available input ports). Notes preview the selected instrument or
-  sample, apply envelopes/auto-vibrato, and record into the pattern when EDIT is
-  on in the note column; sustain pedal (CC64) is supported. Use `--no-midi` to
-  disable MIDI input.
+  sample, apply envelopes/auto-vibrato, and step-record into the pattern when
+  EDIT is on in the note column; arm **REC** (`Ctrl+R`) to live-record at the
+  playing row (row-quantized) while playback runs. Sustain pedal (CC64) is
+  supported, and released live notes write `OFF` at the release row. Use
+  `--no-midi` to disable MIDI input.
+- **Novation Launchkey Mini integration** — auto-detected and configured for
+  DAW mode: Play/Record/Scene/Stop-Solo-Mute buttons, Shift+track navigation,
+  mixer pads with **multicolor RGB LED feedback** (mute, solo, stop, Jam clip
+  and drum-pad states), and 8 mapped knobs (Tempo, live **Swing**, Speed,
+  Global Volume, Edit Step, Instrument, Channel, Order). Hold Launchkey Shift
+  for **Master volume** (knob 4) and the selected channel's **mixer fader**
+  (knob 7). Drum-layout pads play/record notes; built-in Arp, Fixed Chord,
+  Transpose and Octave feed notes normally.
 - **Song Arranger / Pattern Matrix (`MATRIX`)** — per-channel lanes let you
   reuse a channel column from another pattern (`*P03`), keep the slot's
   **Primary** pattern (`P00`), or silence it (`OFF`). Layer songs without
@@ -142,7 +182,8 @@ mode.
 - **Files & export** — load XM, 31-sample ProTracker MOD and `.loomtrak`
   projects; save XM 1.04; export 4-channel ProTracker MOD; import WAV samples;
   export 16-bit stereo WAV in the background with a progress dialog, safe
-  Cancel and atomic temp-file rename. Built-in file browser, overwrite
+  Cancel, atomic temp-file rename and the live master/channel/mute/solo mix.
+  Built-in file browser, overwrite
   confirmation, unsaved-changes prompt and editable Song Info
   (`I` — title, author/tracker, format, counts, engine, arranger overrides and
   estimated length).
@@ -169,9 +210,13 @@ mode.
 | Instrument editor: envelopes, vibrato, sample map | Sample editor: waveform, loop lane and selection |
 | ![Guided tutorial](assets/screenshots/tutorial.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
 | LoomTrak Academy interactive tutorial | Background WAV export with progress and Cancel |
+| ![Sound Lab](assets/screenshots/soundlab.png) | ![Contextual help](assets/screenshots/context-help.png) |
+| Sound Lab offline sample designer | Contextual F1 help: annotated screen map, numbered guide and shortcuts |
+| ![Manual / key reference](assets/screenshots/help.png) | ![Orders and song settings](assets/screenshots/orders.png) |
+| MANUAL tab: complete full-screen key reference | Orders, song settings, dual engine and export |
 
-More screens are in [`assets/screenshots/`](assets/screenshots) (Orders, Help,
-Song Info, Lane Source picker, file dialogs).
+More screens are in [`assets/screenshots/`](assets/screenshots) (Orders, Song
+Info, Lane Source picker, file dialogs).
 
 ---
 
@@ -179,13 +224,25 @@ Song Info, Lane Source picker, file dialogs).
 
 | Document | What it covers |
 |---|---|
+| [Documentation website](https://franticnick.github.io/loomtrak/) | Searchable GitHub Pages site built with MkDocs Material: home, User Guide, MIDI & Launchkey, Reference, Help & Tutorial, Building & CLI, Project & License. |
 | [Quick start](#quick-start) | Install prerequisites, build in two commands, first 60 seconds in the app. |
 | [User Guide](docs/USER_GUIDE.md) | Friendly walkthrough from first launch to arranging, jamming and exporting, with workflow recipes and a key-reference table. |
+| [MIDI & Launchkey Mini MK3](docs/MIDI_AND_LAUNCHKEY.md) | Exhaustive MIDI keyboard + Launchkey integration guide: every message, preview/step/live-record rule, sustain, pads, LED colors, knobs, Shift modifiers and troubleshooting. |
 | [Reference](docs/REFERENCE.md) | Complete controls, 38 effects, MOD support/export details, CLI options, test coverage and scope/known differences. |
-| **In-app tutorial** | Press **`Ctrl+T`** for the 10-lesson **LoomTrak Academy**; press **`F1`** for the compact key reference. |
+| [Help & Tutorial](docs/HELP_AND_TUTORIAL.md) | How `F1` / dialog `?` contextual help works, the `MANUAL` reference screen, and all 10 LoomTrak Academy lessons. |
+| [Building & CLI](docs/BUILDING_AND_CLI.md) | Platform requirements, build/run, GUI options, every CLI command, testing, release packaging and docs-site publishing. |
+| [Project & License](docs/PROJECT_AND_LICENSE.md) | MIT license, Terms of Use, dependency inventory, credits and contributing links. |
+| **In-app help & tutorial** | Press **`F1`** (or click **`?`** in any dialog) for the visual contextual overlay; **`MANUAL`** tab for the full key reference; **`Ctrl+T`** for the 10-lesson **LoomTrak Academy**. |
 | [Terms of Use](TERMS_OF_USE.md) | No-warranty / limitation-of-liability terms and user responsibilities. |
 | [Third-party notices](THIRD_PARTY.md) | Full dependency inventory (all 156 lockfile packages + the 41 in the Linux build), licenses, system libraries and references. |
 | [License texts](THIRD_PARTY_LICENSES.md) | Verbatim license/notice files from the pinned third-party crates. |
+
+> **Documentation website:** [franticnick.github.io/loomtrak](https://franticnick.github.io/loomtrak/)
+> is built with MkDocs Material from the Markdown sources in `docs/` and deployed
+> by `.github/workflows/docs.yml`. For first-time publishing, open
+> **Settings → Pages → Build and deployment** and set **Source** to
+> **GitHub Actions**, then push to `main` or run **Actions → Docs → Run workflow**.
+> Local preview: `pip install -r docs/requirements.txt && mkdocs serve`.
 
 ---
 
@@ -209,7 +266,7 @@ Song Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 75 tests: 48 unit + 27 UI integration
+cargo test                     # 108 tests: 61 unit + 47 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -256,6 +313,7 @@ loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak info <FILE>                         Print module, pattern and instrument details
 loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
 loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
+loomtrak samplepack [DIR]                    Export Starter Kit WAV samples + starter.xm
 loomtrak help | --help                       Show help
 loomtrak version | --version                 Show version
 ```
@@ -265,7 +323,7 @@ GUI options (mainly for testing and documentation):
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | lanepicker | info
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -310,14 +368,19 @@ src/
   wav.rs         RIFF/WAVE reader (PCM 8/16/24/32, float32, mono/stereo), 16-bit writer and streaming writer
   wavexport.rs   Background WAV song export thread with progress, cancellation and safe rename
   engine.rs      FT2-style tick replayer, envelopes, effects, preview, cubic mixer, Jam mode, VU/scope
-  midi.rs        MIDI input port connections and message parsing (note on/off, CC64 sustain)
+  midi.rs        Channel-aware MIDI parsing, port classification, Launchkey DAW setup, CC64 sustain
   demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
+  starter.rs     Procedural 28-instrument Starter Kit bank (drums, bass, leads, pads/keys, FX)
+  synth.rs       Offline Sound Lab synthesizer (Synth/Drum/FX generation + presets)
   audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
   error.rs       Error type
   ui/
     fb.rs          960x540 logical framebuffer, VGA palette, 8x8 bitmap font, primitives
     tutorial.rs    LoomTrak Academy guided-tour lessons and target links
+    context_help.rs Contextual F1 / ? help topics, annotated maps and overlay renderer
     fx_assist.rs   Effect catalog, semantic parameter fields, presets and modal geometry
+    pattern_tools.rs Pattern Tools definitions (fill/reverse/fade/echo/log interp) and dialog state
+    sound_lab.rs   Sound Lab preset/parameter dialog state
     icon.rs        Embedded 16px/32px icon grids and X11 _NET_WM_ICON buffer
     layout.rs      Shared pixel geometry, envelope/waveform mapping, Jam grid constants
     app.rs         Application state, dual-engine/file/Jam/pattern-block/Arranger/FX Assist/export operations
@@ -325,22 +388,33 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    26 integration tests for editing, transport, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    47 integration tests for editing, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
-  USER_GUIDE.md  Friendly walkthrough, workflow recipes and key reference
-  REFERENCE.md   Complete controls, effects, MOD format/export, CLI, testing and scope
+  index.md                GitHub Pages home page (MkDocs Material)
+  USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
+  MIDI_AND_LAUNCHKEY.md   Complete MIDI keyboard + Novation Launchkey Mini MK3 guide
+  REFERENCE.md            Complete controls, effects, MOD format/export, CLI, testing and scope
+  HELP_AND_TUTORIAL.md    F1 / ? contextual help, MANUAL tab and LoomTrak Academy lessons
+  BUILDING_AND_CLI.md     Install, build, GUI/CLI options, testing, docs build, release packaging
+  PROJECT_AND_LICENSE.md  MIT license, terms, dependency notices, credits and contributing
+  requirements.txt        Pinned MkDocs / Material versions for the docs site
+  stylesheets/extra.css   Retro VGA documentation theme overrides
+  assets/brand/           Logo/favicon copies used by MkDocs theme
+mkdocs.yml        GitHub Pages documentation site configuration
 assets/
   demo.xm        Generated sample of the built-in demo (regenerate with `loomtrak demo`)
   loomtrak.desktop
   icons/         Pixel grids, PNG sizes, SVG, Windows ICO
   screenshots/   UI screenshots used in the docs
 tools/
+  mkdocs_hooks.py                  Copies repo assets/screenshots into the built docs site
   update-third-party-licenses.py   Regenerates THIRD_PARTY.md and THIRD_PARTY_LICENSES.md
 packaging/
   arch/PKGBUILD          Arch Linux package recipe
   windows/loomtrak.iss   Inno Setup installer script (Windows x64)
 .github/workflows/
   release.yml            Tag-triggered Linux (.deb/AppImage/tar.gz), Arch, macOS and Windows builds
+  docs.yml               Builds and deploys the MkDocs Material docs site to GitHub Pages on main
 ```
 
 ---
@@ -348,7 +422,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 75 tests: 48 library unit tests + 27 UI integration tests
+cargo test          # 108 tests: 61 library unit tests + 47 UI integration tests
 cargo test --release
 cargo build --release
 ```
@@ -357,9 +431,10 @@ The suite covers XM/MOD/WAV parsing and round-trips, pattern loops/delays/
 breaks/jumps, envelope and panning/volume behavior, ping-pong playback, pattern
 editing and block operations, playback follow, dual-engine toggle, FX Assist
 mapping and UI flow, instrument/sample editing, Live Jam, Arranger lanes and
-`.loomtrak` projects, pause/resume, Song Info, guided tutorial, interactive
-scrollbars, background WAV export progress/cancel, aspect-fit mouse mapping
-for resized windows, every screen/dialog render, and application-icon decoding.
+`.loomtrak` projects, pause/resume, Song Info, guided tutorial, contextual help
+topics/maps/dialog `?` navigation, interactive scrollbars, background WAV export
+progress/cancel, aspect-fit mouse mapping for resized windows, every
+screen/dialog render, and application-icon decoding.
 
 Detailed compatibility cross-checks performed during development (libopenmpt /
 ffmpeg decode checks, ProTracker MOD comparisons against libxmp test modules,
