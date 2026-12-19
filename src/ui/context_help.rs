@@ -272,11 +272,11 @@ static PATTERN_ITEMS: &[HelpItem] = &[
     i("Top bar / transport", "F5 song, F6 pattern, F7 from cursor, F8 stop, P pause; REC arms live record; ? HELP opens this overlay."),
     i("Deck", "Current instrument/sample, waveform and deck order list; pattern, speed, BPM, global volume, engine and scope."),
     i("Tabs", "Switch editors: F2 Pattern, F3 Instrument, F4 Sample, F12 Orders, MATRIX arranger, JAM clip launcher."),
-    i("Pattern grid", "Rows x channels: note, instrument, volume, effect columns. Amber border = EDIT, red = REC. Click or arrows/Tab."),
-    i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP copy scope, CHORD, EDIT; < > and thumb scroll up to 32 channels."),
+    i("Pattern grid", "Rows x channels: note, instrument, volume, effect columns. Amber border = EDIT, red = REC. Click/drag cells to select; arrows/Tab move."),
+    i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP, CHORD, EDIT, UNDO/REDO; channel bar scrolls up to 32 channels."),
     i("Sidebar Instruments", "All 128 slots with names/sample counts; click or wheel selects one (author messages live here)."),
     i("Sidebar Mixer", "Per-channel volume number/fader 0-200% (click number resets 100%), VU, M mute, S solo; MSTR sets master."),
-    i("Inspector", "Live state: order/pattern/row/channel, current cell, selection, clipboard, undo depth, follow and tools."),
+    i("Inspector", "Live state, selection, clipboard, follow and tools, plus always-visible UNDO/REDO buttons with counts."),
     i("Status bar", "Hints/messages on the left; octave, channel, instrument, edit step, EDIT/REC and copy scope on the right."),
 ];
 static PATTERN_KEYS: &[HelpKey] = &[
@@ -286,9 +286,9 @@ static PATTERN_KEYS: &[HelpKey] = &[
     k("P / Esc", "Pause-resume / stop"),
     k("Arrows / Tab", "Move cell / channel"),
     k("Ctrl+1-9/0", "Edit step rows (0 = stay)"),
-    k("Shift+Arrows", "Select block"),
+    k("Shift+Arrows", "Select block / drag mouse"),
     k("Enter", "FX Assist on current cell"),
-    k("Ctrl+Z / Y", "Undo / redo"),
+    k("Ctrl+Z / Y", "Undo / redo (Shift+Z redo)"),
 ];
 
 static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
@@ -319,7 +319,7 @@ static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Sample list & actions", "Up to 16 samples per instrument: select, Import WAV, New, Delete, Name, Sound Lab and Starter Kit."),
     i("Sample properties", "Selected sample volume, finetune, panning, relative note, loop mode, start/length and 8/16-bit storage."),
     i("Sample preview", "Live preview: PLAY/Space starts or stops; moving playhead, shaded loop region; piano keys also preview."),
-    i("Sidebar", "Persistent Instruments list (click/wheel selects), Mixer faders/MSTR and Inspector; help sits above."),
+    i("Sidebar", "Instruments, Mixer faders/MSTR and Inspector with Undo/Redo buttons; help sits above."),
     i("Status bar", "Context hints and messages; right side shows instrument/sample counts and active envelope."),
 ];
 static INSTRUMENT_KEYS: &[HelpKey] = &[
@@ -384,7 +384,7 @@ static SAMPLE_ITEMS: &[HelpItem] = &[
     i("Edit operations", "Normalize, Reverse, Crop, Silence, Fade In/Out, Amp +/-, LoopSel and LoopOff act on the selection."),
     i("Sample parameters", "Name, Volume, Finetune, Panning, Relative Note, Loop mode and 8/16-bit Bits. Click a field and type digits."),
     i("Stats strip", "Frames, duration at C-4, peak/RMS/DC, zero crossings, loop details and selection percentage."),
-    i("Sidebar", "Persistent Instruments list, Mixer faders/M/S/MSTR and Sample Inspector; help overlays without losing edits."),
+    i("Sidebar", "Instruments, Mixer faders/M/S/MSTR and Inspector with Undo/Redo; help overlays without losing edits."),
     i("Status bar", "Live playhead on waveform; Space/PLAY previews selected sample; piano keys audition; loop/sel stats."),
 ];
 static SAMPLE_KEYS: &[HelpKey] = &[
@@ -396,6 +396,7 @@ static SAMPLE_KEYS: &[HelpKey] = &[
     k("Space", "Play / stop sample preview"),
     k("Ctrl+I", "Import WAV sample"),
     k("F3 / F4", "Instrument / Sample screen"),
+    k("Ctrl+Z / Y", "Undo / redo any edit"),
 ];
 
 static ORDERS_BLOCKS: &[HelpBlock] = &[

@@ -109,7 +109,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Ctrl+M` | Export as ProTracker MOD |
 | `Ctrl+O` / `Ctrl+S` / `Ctrl+N` | Open / Quick save / New module |
 | `Ctrl+I` | Import a WAV sample into the current instrument |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo pattern edits |
+| `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` | Undo / Redo any module edit (pattern, instrument, sample, arranger, orders, song settings); visible UNDO/REDO buttons live in the sidebar Inspector and Pattern toolbar |
 | `Ctrl+F` | Toggle pattern-view follow during playback |
 | `Ctrl+R` | Arm / disarm live recording (`REC`); top-bar/toolbar `REC` buttons also toggle it |
 | `Ctrl+H` / `Ctrl+Shift+H` | Toggle chord mode (spread notes across channels) / cycle chord type |
@@ -317,6 +317,7 @@ applies to subsequently triggered notes and pattern effects.
 | `Insert` | Insert a blank row at the cursor in the current channel (EDIT mode; shifts down) |
 | `Shift+Delete` | Delete the cursor row in the current channel (EDIT mode; shifts up) |
 | Arrow keys | Move row and cell cursor; Left/Right walks every digit |
+| Mouse drag in grid | Select a rectangular block (press, drag across rows/channels, release; `Shift+click` extends) |
 | `Shift+Up/Down`, `Shift+PgUp/PgDn`, `Shift+Home/End` | Extend block selection by rows |
 | `Shift+Left/Right` | Extend block selection by channel |
 | `Tab` / `Shift+Tab` | Next / previous channel |
@@ -370,11 +371,13 @@ channel at the cursor (shifting rows below down and dropping the last row);
 last row). Both are undoable with `Ctrl+Z`.
 
 **Pattern toolbar:** the clickable strip under the rows shows `TOOLS`, edit
-`STEP -/+`, `WRAP`, `REC`, `CP:` copy scope, `CHORD` + chord type, and the
-current selection size. Each button triggers the same action as its shortcut.
+`STEP -/+`, `WRAP`, `REC`, `CP:` copy scope, `CHORD` + chord type, `EDIT`,
+`UNDO`/`REDO` and the current selection size. Each button triggers the same
+action as its shortcut. The sidebar Inspector also shows global Undo/Redo
+buttons with history counts on every screen.
 
 **Pattern Tools (`Ctrl+P` / `TOOLS`):** operate on the current block selection
-(`Shift+Arrows`). The modal lists FILL DOWN (repeat the selected rows down to
+(`Shift+Arrows` or mouse drag). The modal lists FILL DOWN (repeat the selected rows down to
 `End row`), REVERSE (reverse selected rows per channel), FADE OUT / FADE IN
 (write a linear set-volume ramp across selected rows using the top/bottom
 volume or 64), ECHO (repeat selected non-empty cells with `Offset` rows,
@@ -403,8 +406,9 @@ with a few rows of lead-in. Starting playback re-enables follow. Scrolling the
 pattern with the mouse wheel or clicking an order while playing pauses follow
 so you can browse freely; press `Ctrl+F` to toggle/re-enable it.
 
-**Block selection:** selected cells are highlighted in deep blue; the edit
-cursor stays visible inside the block. Copy/paste and clearing operate on whole
+**Block selection:** drag the mouse across the pattern grid (or use
+`Shift+Arrows` / `Shift+click`) to select a rectangular block; selected cells
+are highlighted in deep blue and the edit cursor stays visible inside the block. Copy/paste and clearing operate on whole
 cells (all columns: note, instrument, volume, effect/param). Paste anchors the
 block at the cursor cell/channel and clips to pattern bounds.
 
@@ -519,8 +523,8 @@ Parameter sets:
   Filter 5–100%, Seed 0–255.
 
 All parameters/clamping and generation are deterministic for a given seed.
-Sample operations are not part of pattern undo. `--dialog soundlab` opens the
-dialog for headless screenshots/tests.
+Sample operations and Sound Lab Add/Replace join the global undo stack.
+`--dialog soundlab` opens the dialog for headless screenshots/tests.
 
 ### Instrument editor
 
@@ -657,9 +661,9 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
 - **Opening XM/MOD** creates the identity layout (no arranger layer). The
   Pattern screen always edits the selected slot’s primary pattern; use *To Pat*
   to bake a mixed slot into a new editable pattern.
-- Arranger slot functions are not part of the Undo stack (they are structural
-  operations like order edits); save a `.loomtrak` project before large
-  rearrangements.
+- Arranger lane overrides, materialize (`To Pat`), order edits and song-setting
+  changes are undoable through the global Undo/Redo history (`Ctrl+Z` /
+  `Ctrl+Y` / buttons in the sidebar Inspector).
 
 ### Live Jam (`Ctrl+J` / `JAM` tab)
 
@@ -797,7 +801,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (110 tests)
+cargo test                 # library unit tests + UI integration tests (115 tests)
 cargo build --release
 ```
 
@@ -805,7 +809,7 @@ The suite covers the XM/MOD/WAV parsers, XM round-trips (16-bit, 8-bit,
 ping-pong loops, envelopes, sample maps), MOD round-trips/conversions, pattern
 machinery (loops, delays, breaks, jumps, out-of-range `Bxx`), envelope
 sustain/loop, panning/volume effects, ping-pong playback, pattern
-editing/undo/block copy/paste/transpose/interpolation, playback follow, dual
+editing/global undo/redo/mouse block selection/block copy/paste/transpose/interpolation, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
 Jam clip launch/queue/paging/scale lock, sidebar instrument list/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,

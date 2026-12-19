@@ -1072,7 +1072,11 @@ impl App {
                     return;
                 }
                 Key::Z => {
-                    self.do_undo();
+                    if shift {
+                        self.do_redo();
+                    } else {
+                        self.do_undo();
+                    }
                     self.clamp_all();
                     return;
                 }
@@ -1846,12 +1850,29 @@ impl App {
         let ins_idx = (self.selected_instrument - 1) as usize;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let can_remove = eng
+            .module
+            .instruments
+            .get(ins_idx)
+            .map(|ins| {
+                let env = match self.env_edit {
+                    EnvKind::Vol => &ins.vol_env,
+                    EnvKind::Pan => &ins.pan_env,
+                };
+                env.points.len() > 2 && idx < env.points.len()
+            })
+            .unwrap_or(false);
+        let before = if can_remove {
+            Some(eng.module.clone())
+        } else {
+            None
+        };
         if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
             let env = match self.env_edit {
                 EnvKind::Vol => &mut ins.vol_env,
                 EnvKind::Pan => &mut ins.pan_env,
             };
-            if env.points.len() > 2 && idx < env.points.len() {
+            if can_remove {
                 env.points.remove(idx);
                 let last = env.points.len().saturating_sub(1) as u8;
                 env.sustain = env.sustain.min(last);
@@ -1861,6 +1882,9 @@ impl App {
             }
         }
         drop(eng);
+        if let Some(before) = before {
+            self.record_module_undo(before);
+        }
         self.env_point_sel = None;
     }
 
@@ -3276,17 +3300,33 @@ impl App {
         if self.handle_channel_bar_mouse(x, y, down, clicked, released, channels) {
             return;
         }
-        if !self.in_pattern_grid(x, y) {
-            return;
-        }
-        if clicked {
-            let rel_x = x - PAT_GUTTER;
+        let grid_cell = |px: i32, py: i32| -> Option<(usize, usize, i32)> {
+            if px < PAT_GUTTER
+                || py < PAT_ROWS_Y
+                || px >= PAT_GUTTER + PAT_CELL_W * PAT_VISIBLE_CHANNELS as i32
+                || py >= PAT_ROWS_Y + PAT_ROW_H * PAT_VISIBLE_ROWS as i32
+            {
+                return None;
+            }
+            let rel_x = px - PAT_GUTTER;
             let ch_off = (rel_x / PAT_CELL_W) as usize;
             let col = ((rel_x % PAT_CELL_W) / 8).clamp(0, PAT_COLS - 1);
             let ch = self.scroll_channel + ch_off;
-            let row = self.scroll_row + ((y - PAT_ROWS_Y) / PAT_ROW_H) as usize;
-            if ch < channels && row < rows {
-                self.pattern_sel = None;
+            let row = self.scroll_row + ((py - PAT_ROWS_Y) / PAT_ROW_H) as usize;
+            (ch < channels && row < rows).then_some((row, ch, col))
+        };
+
+        if clicked {
+            if let Some((row, ch, col)) = grid_cell(x, y) {
+                let (anchor_row, anchor_ch, extend) = if shift {
+                    if let Some(sel) = self.pattern_sel {
+                        (sel.anchor_row, sel.anchor_ch, true)
+                    } else {
+                        (row, ch, false)
+                    }
+                } else {
+                    (row, ch, false)
+                };
                 self.cursor_channel = ch;
                 self.cursor_row = row;
                 self.cursor_pos = match col {
@@ -3299,10 +3339,53 @@ impl App {
                     8 => 6,
                     _ => 7,
                 };
-                if row < self.scroll_row {
-                    self.scroll_row = row;
+                self.pattern_sel = Some(PatternSelection {
+                    anchor_row,
+                    anchor_ch,
+                    row,
+                    ch,
+                });
+                self.pattern_drag_active = true;
+                self.pattern_drag_moved = extend && (anchor_row != row || anchor_ch != ch);
+                self.ensure_cursor_visible();
+            } else if self.pattern_drag_active {
+                self.pattern_drag_active = false;
+                self.pattern_drag_moved = false;
+            }
+            let _ = pat_idx;
+            return;
+        }
+
+        if self.pattern_drag_active {
+            if down {
+                if let Some((row, ch, _col)) = grid_cell(x, y) {
+                    if let Some(sel) = self.pattern_sel.as_mut() {
+                        sel.row = row;
+                        sel.ch = ch;
+                        if sel.row != sel.anchor_row || sel.ch != sel.anchor_ch {
+                            self.pattern_drag_moved = true;
+                        }
+                    }
+                    self.cursor_row = row;
+                    self.cursor_channel = ch;
+                    self.ensure_cursor_visible();
                 }
-                let _ = pat_idx;
+            }
+            if released {
+                if self.pattern_drag_moved {
+                    if let Some(sel) = self.pattern_sel {
+                        let (r0, r1, c0, c1) = sel.bounds();
+                        self.set_status(format!(
+                            "Selected {}x{} block (Ctrl+C copy, Ctrl+X cut)",
+                            r1 - r0 + 1,
+                            c1 - c0 + 1
+                        ));
+                    }
+                } else {
+                    self.pattern_sel = None;
+                }
+                self.pattern_drag_active = false;
+                self.pattern_drag_moved = false;
             }
         }
     }
@@ -3331,15 +3414,27 @@ impl App {
             let row = ((y - INS_MAP_Y) / INS_MAP_CH) as usize;
             let note_idx = row * 12 + col;
             if note_idx < 96 {
-                let __engine_arc = Arc::clone(&self.engine);
-                let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                    let count = ins.samples.len();
-                    if count > 0 {
-                        let cur = ins.sample_map[note_idx] as usize;
-                        ins.sample_map[note_idx] = ((cur + 1) % count) as u8;
-                        eng.module.modified = true;
+                let before = {
+                    let __engine_arc = Arc::clone(&self.engine);
+                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut before = None;
+                    if let Some(ins) = eng.module.instruments.get(ins_idx) {
+                        if !ins.samples.is_empty() {
+                            before = Some(eng.module.clone());
+                        }
                     }
+                    if before.is_some() {
+                        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                            let count = ins.samples.len();
+                            let cur = ins.sample_map[note_idx] as usize;
+                            ins.sample_map[note_idx] = ((cur + 1) % count) as u8;
+                            eng.module.modified = true;
+                        }
+                    }
+                    before
+                };
+                if let Some(before) = before {
+                    self.record_module_undo(before);
                 }
             }
             return;
@@ -3398,43 +3493,70 @@ impl App {
                 self.env_edit = kind;
                 self.env_point_sel = Some(i);
                 self.drag = DragState::EnvPoint { env: kind, idx: i };
+                self.drag_undo_pushed = false;
             } else {
                 // Add a point to the selected envelope.
                 let kind = self.env_edit;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                let mut added = None;
-                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                    let env = match kind {
-                        EnvKind::Vol => &mut ins.vol_env,
-                        EnvKind::Pan => &mut ins.pan_env,
-                    };
-                    if env.points.is_empty() {
-                        let center = match kind {
-                            EnvKind::Vol => 64,
-                            EnvKind::Pan => 32,
+                let can_add = eng
+                    .module
+                    .instruments
+                    .get(ins_idx)
+                    .map(|ins| {
+                        let env = match kind {
+                            EnvKind::Vol => &ins.vol_env,
+                            EnvKind::Pan => &ins.pan_env,
                         };
-                        env.points = vec![(0, center), (63, center)];
-                    }
-                    if env.points.len() < MAX_ENVELOPE_POINTS {
-                        tx = tx.clamp(0, ticks);
-                        let pos = env
-                            .points
-                            .iter()
-                            .position(|p| p.0 > tx as u16)
-                            .unwrap_or(env.points.len());
-                        env.points.insert(pos, (tx as u16, val.clamp(0, 64) as u16));
-                        env.flags |= EnvelopeFlag::On as u8;
-                        added = Some(pos);
-                        if env.points.len() == 1 {
-                            env.points.push((63, 64));
+                        env.points.is_empty() || env.points.len() < MAX_ENVELOPE_POINTS
+                    })
+                    .unwrap_or(false);
+                let before = if can_add {
+                    Some(eng.module.clone())
+                } else {
+                    None
+                };
+                let mut added = None;
+                if can_add {
+                    if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                        let env = match kind {
+                            EnvKind::Vol => &mut ins.vol_env,
+                            EnvKind::Pan => &mut ins.pan_env,
+                        };
+                        if env.points.is_empty() {
+                            let center = match kind {
+                                EnvKind::Vol => 64,
+                                EnvKind::Pan => 32,
+                            };
+                            env.points = vec![(0, center), (63, center)];
                         }
-                        let last = env.points.len().saturating_sub(1) as u8;
-                        env.sustain = env.sustain.min(last);
-                        env.loop_start = env.loop_start.min(last);
-                        env.loop_end = env.loop_end.clamp(env.loop_start, last);
-                        eng.module.modified = true;
+                        if env.points.len() < MAX_ENVELOPE_POINTS {
+                            tx = tx.clamp(0, ticks);
+                            let pos = env
+                                .points
+                                .iter()
+                                .position(|p| p.0 > tx as u16)
+                                .unwrap_or(env.points.len());
+                            env.points.insert(pos, (tx as u16, val.clamp(0, 64) as u16));
+                            env.flags |= EnvelopeFlag::On as u8;
+                            added = Some(pos);
+                            if env.points.len() == 1 {
+                                env.points.push((63, 64));
+                            }
+                            let last = env.points.len().saturating_sub(1) as u8;
+                            env.sustain = env.sustain.min(last);
+                            env.loop_start = env.loop_start.min(last);
+                            env.loop_end = env.loop_end.clamp(env.loop_start, last);
+                            eng.module.modified = true;
+                        }
                     }
+                }
+                drop(eng);
+                if added.is_some() {
+                    if let Some(before) = before {
+                        self.record_module_undo(before);
+                    }
+                    self.drag_undo_pushed = true;
                 }
                 if let Some(idx) = added {
                     self.env_point_sel = Some(idx);
@@ -3468,22 +3590,52 @@ impl App {
                     );
                     let __engine_arc = Arc::clone(&self.engine);
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                    if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                        let env = match kind {
-                            EnvKind::Vol => &mut ins.vol_env,
-                            EnvKind::Pan => &mut ins.pan_env,
+                    let new_point = eng.module.instruments.get(ins_idx).and_then(|ins| {
+                        let active = match kind {
+                            EnvKind::Vol => &ins.vol_env,
+                            EnvKind::Pan => &ins.pan_env,
                         };
-                        if idx < env.points.len() {
-                            let lo = if idx == 0 { 0 } else { env.points[idx - 1].0 };
-                            let hi = if idx + 1 >= env.points.len() {
+                        if idx < active.points.len() {
+                            let lo = if idx == 0 {
+                                0
+                            } else {
+                                active.points[idx - 1].0
+                            };
+                            let hi = if idx + 1 >= active.points.len() {
                                 ticks as u16
                             } else {
-                                env.points[idx + 1].0
+                                active.points[idx + 1].0
                             };
                             let nx = (tx.clamp(0, ticks) as u16).clamp(lo, hi.max(lo));
-                            env.points[idx] = (nx, val.clamp(0, 64) as u16);
-                            eng.module.modified = true;
+                            let np = (nx, val.clamp(0, 64) as u16);
+                            (active.points[idx] != np).then_some(np)
+                        } else {
+                            None
                         }
+                    });
+                    if let Some(np) = new_point {
+                        let before = if !self.drag_undo_pushed {
+                            Some(eng.module.clone())
+                        } else {
+                            None
+                        };
+                        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                            let env = match kind {
+                                EnvKind::Vol => &mut ins.vol_env,
+                                EnvKind::Pan => &mut ins.pan_env,
+                            };
+                            if idx < env.points.len() {
+                                env.points[idx] = np;
+                                eng.module.modified = true;
+                            }
+                        }
+                        drop(eng);
+                        if let Some(before) = before {
+                            self.record_module_undo(before);
+                            self.drag_undo_pushed = true;
+                        }
+                    } else {
+                        drop(eng);
                     }
                 }
                 _ => {}
@@ -3491,6 +3643,7 @@ impl App {
         }
         if released {
             self.drag = DragState::None;
+            self.drag_undo_pushed = false;
         }
     }
 
@@ -3521,6 +3674,7 @@ impl App {
             let idx = px_to_sample(x, WAVE_X, WAVE_W, len);
             if in_loop_lane {
                 self.drag = DragState::WaveLoop { anchor: idx };
+                self.drag_undo_pushed = false;
             } else if in_body {
                 let idx = idx.min(len - 1);
                 self.drag = DragState::WaveSelect { anchor: idx };
@@ -3548,18 +3702,43 @@ impl App {
                         (c, anchor)
                     };
                     if b > a {
-                        let __engine_arc = Arc::clone(&self.engine);
-                        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                            if let Some(s) = ins.samples.get_mut(smp_idx) {
-                                let start = a.min(len);
-                                let end = b.min(len);
-                                if end >= start + 2 {
-                                    s.loop_start = start as u32;
-                                    s.loop_length = (end - start) as u32;
-                                    s.loop_type = LoopType::Forward;
-                                    eng.module.modified = true;
+                        let start = a.min(len);
+                        let end = b.min(len);
+                        if end >= start + 2 {
+                            let __engine_arc = Arc::clone(&self.engine);
+                            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                            let new_loop = (start as u32, (end - start) as u32);
+                            let changed = eng
+                                .module
+                                .instruments
+                                .get(ins_idx)
+                                .and_then(|ins| ins.samples.get(smp_idx))
+                                .map(|s| {
+                                    s.loop_type != LoopType::Forward
+                                        || (s.loop_start, s.loop_length) != new_loop
+                                })
+                                .unwrap_or(false);
+                            if changed {
+                                let before = if !self.drag_undo_pushed {
+                                    Some(eng.module.clone())
+                                } else {
+                                    None
+                                };
+                                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                                    if let Some(s) = ins.samples.get_mut(smp_idx) {
+                                        s.loop_start = new_loop.0;
+                                        s.loop_length = new_loop.1;
+                                        s.loop_type = LoopType::Forward;
+                                        eng.module.modified = true;
+                                    }
                                 }
+                                drop(eng);
+                                if let Some(before) = before {
+                                    self.record_module_undo(before);
+                                    self.drag_undo_pushed = true;
+                                }
+                            } else {
+                                drop(eng);
                             }
                         }
                     }
@@ -3576,6 +3755,7 @@ impl App {
                 }
             }
             self.drag = DragState::None;
+            self.drag_undo_pushed = false;
         }
     }
 }

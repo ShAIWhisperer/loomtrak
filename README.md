@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.4.2](https://img.shields.io/badge/version-0.4.2-informational.svg)](Cargo.toml)
-[![Tests: 110 passing](https://img.shields.io/badge/tests-110%20passing-brightgreen.svg)](#testing)
+[![Version 0.4.3](https://img.shields.io/badge/version-0.4.3-informational.svg)](Cargo.toml)
+[![Tests: 115 passing](https://img.shields.io/badge/tests-115%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -117,7 +117,7 @@ mode.
   module-author messages; deck **ORDER** list and `F12` handle song order), a
   10-channel **Mixer** with per-channel volume readouts/faders (0–200%), **M**
   (mute) and **S** (solo) buttons plus a **MSTR** master-output strip, and a
-  context **Inspector** visible on every screen. Every scrollbar supports
+  context **Inspector** visible on every screen, including always-visible **UNDO/REDO** buttons with history counts. Every scrollbar supports
   click-to-jump, thumb dragging and mouse wheel. A top-bar **`? HELP F1`**
   button opens contextual help from anywhere.
 - **Contextual visual help (`F1` / `?`)** — Bitwig-inspired overlay that
@@ -130,8 +130,8 @@ mode.
 - **Pattern editor** — 7 channels × 35 rows at a time (plus toolbar) with a horizontal channel
   scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
   edit/keyjazz modes (starts in safe JAZZ/audition; EDIT = step entry when stopped,
-  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, undo/redo, automatic playback follow,
-  block selection and copy/cut/paste, linear interpolation (`Ctrl+E`),
+  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, global undo/redo, automatic playback follow,
+  block selection with mouse drag or Shift+Arrows and copy/cut/paste, linear interpolation (`Ctrl+E`),
   transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
   `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
   and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
@@ -139,7 +139,7 @@ mode.
   Whole-track copy/cut/paste (`Ctrl+Shift+C`/`X`/`V`) and a copy scope filter
   (`Ctrl+Shift+F`: all fields, note+instrument, or note only) make reusing
   tracks fast. A clickable pattern toolbar exposes TOOLS, edit STEP, WRAP,
-  REC, copy scope and CHORD controls; **Pattern Tools** (`Ctrl+P`) add Fill
+  REC, copy scope, CHORD, EDIT and UNDO/REDO controls; **Pattern Tools** (`Ctrl+P`) add Fill
   Down, Reverse, Fade In/Out, Echo and logarithmic interpolation; pattern wrap
   continues step entry into the next order; chord mode (`Ctrl+H`) spreads
   entered/live notes across channels.
@@ -151,7 +151,8 @@ mode.
   volume and panning envelopes with mouse editing, sustain/loop flags, fade-out,
   auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
   lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
-  storage. The built-in **Starter Kit** button loads 28 procedurally synthesized
+  storage. Instrument, sample, envelope, order, arranger and song-setting edits
+  all join the global undo/redo history (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`). The built-in **Starter Kit** button loads 28 procedurally synthesized
   instruments (drums, bass, leads, pads/keys, FX) into slots 01–28; the same bank
   can be exported with `loomtrak samplepack DIR` as mono WAVs + `starter.xm`.
   **Sound Lab** (`Ctrl+Shift+D` or the header button) is an offline sample
@@ -271,7 +272,7 @@ Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 110 tests: 62 unit + 48 UI integration
+cargo test                     # 115 tests: 62 unit + 53 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -393,7 +394,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    48 integration tests for editing, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    53 integration tests for editing, mouse block selection, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and buttons, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -427,7 +428,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 110 tests: 62 library unit tests + 48 UI integration tests
+cargo test          # 115 tests: 62 library unit tests + 53 UI integration tests
 cargo test --release
 cargo build --release
 ```

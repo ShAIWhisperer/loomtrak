@@ -82,7 +82,8 @@ and **`F8`** to stop.
     controls master output (0–200%) with **−**/**+** or dragging; click its
     percentage to reset 100%. Wheel pages banks.
   - **INSPECTOR** — engine/playback state, screen context, current cell,
-    selection/clipboard, loop/envelope/lane details and quick tips.
+    selection/clipboard, loop/envelope/lane details, quick tips and always-visible
+    **UNDO**/**REDO** buttons showing history counts.
 - **Status bar (bottom, full width):** contextual hints, recent status
   messages and right-side cursor/engine information.
 
@@ -229,7 +230,7 @@ modes without remembering every shortcut:
 
 ### Pattern Tools (`Ctrl+P`)
 
-Select a block with `Shift+Arrows` (Pattern Tools operate on the selection),
+Select a block with `Shift+Arrows` or by dragging the mouse across cells (Pattern Tools operate on the selection),
 then press **`Ctrl+P`** or click **`TOOLS`**. Choose a tool with `Up`/`Down`
 (or click it), switch controls with `Tab`, adjust with `Left`/`Right` (or the
 `-`/`+` buttons), and press `Enter` to apply. `Esc` closes. Every apply is a
@@ -392,6 +393,11 @@ horizontal channel bar:
 
 ### Blocks, copy/paste, transpose and undo
 
+- **Mouse drag** — press the left button on a pattern cell and drag across
+  rows/channels to select a rectangular block; release to keep it (a single
+  click just moves the cursor). Dragging up/left works too, and `Shift+click`
+  extends from the current anchor. The status bar confirms the block size and
+  the selection is ready for `Ctrl+C`/`Ctrl+X`, Delete or Pattern Tools.
 - **`Shift+Arrows`**, **`Shift+PgUp/PgDn`**, **`Shift+Home/End`** extend a
   rectangular selection; **`Shift+Left/Right`** extend by channels.
 - **`Ctrl+C` / `Ctrl+X` / `Ctrl+V`** copy / cut / paste whole cells (note,
@@ -414,7 +420,7 @@ horizontal channel bar:
 - **`Ctrl+Shift+Up/Down`** transposes selected notes ±1 semitone;
   **`Ctrl+Shift+PgUp/PgDn`** transposes ±12. With no selection, the whole
   pattern is transposed; notes are clamped to the valid range.
-- **`Ctrl+Z` / `Ctrl+Y`** undo/redo pattern edits and block operations.
+- **Global undo/redo** — **`Ctrl+Z`** / **`Ctrl+Y`** (or **`Ctrl+Shift+Z`** to redo) and the **UNDO**/**REDO** buttons in the sidebar Inspector (also on the Pattern toolbar) undo/redo every edit: pattern cells, blocks, tools, live recording, envelopes, sample map, numeric fields, sample operations (normalize/reverse/crop/fade/loop), sample add/delete/import, Sound Lab Add/Replace, Starter Kit, orders, arranger lanes/To Pat, song settings, module/instrument/sample renames and engine toggle. One mouse drag or numeric-field typing session is a single undo step.
 
 ---
 
@@ -541,7 +547,8 @@ snapshot.
 
   Generated samples are ordinary mono XM samples; Add appends a sample (and
   names an empty instrument after the preset), Replace overwrites the selected
-  sample index. Sample operations are not covered by pattern undo.
+  sample index. Sample operations and Sound Lab Add/Replace are undoable
+  with the global undo/redo history.
 - The bottom **SAMPLE PREVIEW** panel is a live audition view: **PLAY [Space]** or clicking the waveform starts/stops the selected sample, the loop region is shaded, and a moving playhead shows the position with a frame/percent readout. The **SAMPLE STATS** strip on F4 lists frames/duration, peak/RMS/DC, zero crossings, loop and selection details.
 
 ### Sample editor
@@ -613,8 +620,8 @@ Notes:
   lanes read as empty rows, longer ones are clipped.
 - `To Pat` is the fast "make unique": it combines the primary pattern with the
   slot's effective lanes into a new pattern and assigns it to that slot.
-- Slot/lane operations are structural (like order edits) and are not part of
-  the pattern undo stack.
+- Slot/lane operations (including To Pat) are undoable with the global
+  undo/redo history (`Ctrl+Z` / `Ctrl+Y` or sidebar buttons).
 
 ---
 
@@ -795,7 +802,7 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+M` | Export ProTracker MOD |
 | `Ctrl+I` | Import WAV sample |
 | `Ctrl+O`/`Ctrl+S`/`Ctrl+N` | Open / Quick save / New |
-| `Ctrl+Z`/`Ctrl+Y` | Undo / Redo |
+| `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z` | Undo / Redo (global edits; Shift+Z redoes) |
 | `Ctrl+F` | Toggle playback follow |
 | `I` | Song Info |
 | `Esc` | Cancel / stop / back to Pattern |

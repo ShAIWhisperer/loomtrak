@@ -4302,3 +4302,324 @@ fn instrument_sample_preview_toggle_playhead_and_space() {
     app.handle_keys(&[Key::Space], false, false);
     assert!(!app.sample_preview_active);
 }
+
+#[test]
+fn global_undo_redo_buttons_and_mixed_pattern_module_history() {
+    let mut m = build_demo_song();
+    let mut alt = m.instruments[0].samples[0].clone();
+    alt.name = "Alt".into();
+    m.instruments[0].samples.push(alt);
+    let mut app = make_app(m);
+    app.undo.clear();
+    app.redo.clear();
+
+    // Pattern edit -> pattern-level snapshot.
+    app.screen = Screen::Pattern;
+    app.edit_mode = true;
+    app.cursor_row = 0;
+    app.cursor_channel = 0;
+    app.cursor_pos = 0;
+    app.octave = 4;
+    app.handle_keys(&[Key::Z], false, false);
+    let channels = app.lock().module.channels;
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, channels).note, 49);
+    assert_eq!(app.undo.len(), 1);
+
+    // Sample-map click -> module-level snapshot.
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    assert_eq!(app.lock().module.instruments[0].sample_map[0], 0);
+    let mx = loomtrak::ui::layout::INS_MAP_X + 4;
+    let my = loomtrak::ui::layout::INS_MAP_Y + 4;
+    app.handle_mouse(mx, my, true, false, None);
+    app.handle_mouse(mx, my, false, false, None);
+    assert_eq!(app.lock().module.instruments[0].sample_map[0], 1);
+    assert_eq!(app.undo.len(), 2);
+
+    // Sidebar Undo/Redo buttons are always visible on every screen.
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let undo_spot = spots
+        .iter()
+        .find(|h| h.action == Action::Undo && h.x >= 640)
+        .cloned()
+        .expect("sidebar Undo button");
+    assert!(spots.iter().any(|h| h.action == Action::Redo && h.x >= 640));
+    app.hotspots = spots;
+    let (ux, uy) = (undo_spot.x + undo_spot.w / 2, undo_spot.y + undo_spot.h / 2);
+    app.handle_mouse(ux, uy, true, false, None);
+    app.handle_mouse(ux, uy, false, false, None);
+    assert_eq!(app.lock().module.instruments[0].sample_map[0], 0);
+    assert_eq!(app.undo.len(), 1);
+
+    // Ctrl+Z reaches the older pattern snapshot; Ctrl+Shift+Z redoes both.
+    app.handle_keys(&[Key::Z], false, true);
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, channels).note, 0);
+    app.handle_keys(&[Key::Z], true, true);
+    assert_eq!(app.lock().module.patterns[0].get(0, 0, channels).note, 49);
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let redo_spot = spots
+        .iter()
+        .find(|h| h.action == Action::Redo && h.x >= 640)
+        .cloned()
+        .expect("sidebar Redo button after undo");
+    app.hotspots = spots;
+    let (rx, ry) = (redo_spot.x + redo_spot.w / 2, redo_spot.y + redo_spot.h / 2);
+    app.handle_mouse(rx, ry, true, false, None);
+    app.handle_mouse(rx, ry, false, false, None);
+    assert_eq!(app.lock().module.instruments[0].sample_map[0], 1);
+
+    // Pattern toolbar also exposes Undo/Redo buttons on the Pattern screen.
+    app.screen = Screen::Pattern;
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert!(spots.iter().any(|h| h.action == Action::Undo && h.x < 640));
+    assert!(spots.iter().any(|h| h.action == Action::Redo && h.x < 640));
+
+    // Destructive sample operation is undoable and redoable.
+    app.screen = Screen::Sample;
+    let before_data = app.lock().module.instruments[0].samples[0].data.clone();
+    app.execute_action(Action::SampleReverse);
+    assert_eq!(
+        app.lock().module.instruments[0].samples[0].data[0],
+        *before_data.last().unwrap()
+    );
+    app.handle_keys(&[Key::Z], false, true);
+    assert_eq!(
+        app.lock().module.instruments[0].samples[0].data,
+        before_data
+    );
+    // Envelope flag toggle undo.
+    app.undo.clear();
+    app.redo.clear();
+    app.screen = Screen::Instrument;
+    let flags_before = app.lock().module.instruments[0].vol_env.flags;
+    app.execute_action(Action::EnvToggle(EnvKind::Vol, EnvelopeFlag::On as u8));
+    assert_ne!(app.lock().module.instruments[0].vol_env.flags, flags_before);
+    app.do_undo();
+    assert_eq!(app.lock().module.instruments[0].vol_env.flags, flags_before);
+}
+
+#[test]
+fn global_undo_covers_orders_arranger_song_params_and_renames() {
+    let mut app = make_app(build_demo_song());
+    app.undo.clear();
+    app.redo.clear();
+
+    // Order list structural edits.
+    let orders_before = app.lock().module.orders.clone();
+    app.execute_action(Action::OrderAdd);
+    assert_eq!(app.lock().module.orders.len(), orders_before.len() + 1);
+    app.do_undo();
+    assert_eq!(app.lock().module.orders, orders_before);
+    app.do_redo();
+    assert_eq!(app.lock().module.orders.len(), orders_before.len() + 1);
+
+    // Arranger lane override.
+    app.execute_action(Action::Tab(Screen::Arranger));
+    app.set_arranger_lane(0, 1, LaneRef::Off);
+    assert_eq!(app.lock().module.lane_ref(0, 1), LaneRef::Off);
+    app.do_undo();
+    assert_eq!(app.lock().module.lane_ref(0, 1), LaneRef::Primary);
+
+    // Song tempo / pattern rows.
+    let bpm_before = app.lock().module.bpm;
+    app.adjust_song_param("bpm", 5);
+    assert_eq!(app.lock().module.bpm, bpm_before + 5);
+    app.do_undo();
+    assert_eq!(app.lock().module.bpm, bpm_before);
+    let pat_idx = {
+        let eng = app.lock();
+        app.current_pattern_index(&eng.module)
+    };
+    let rows_before = app.lock().module.patterns[pat_idx].rows;
+    app.adjust_song_param("rows", 4);
+    assert_eq!(app.lock().module.patterns[pat_idx].rows, rows_before + 4);
+    app.do_undo();
+    assert_eq!(app.lock().module.patterns[pat_idx].rows, rows_before);
+
+    // Prompt rename is undoable.
+    let old_name = app.lock().module.name.clone();
+    app.dialog = Some(Dialog::Prompt {
+        title: "Module name".into(),
+        value: "Undo Test".into(),
+        action: PromptAction::RenameModule,
+        max_len: 20,
+        help: String::new(),
+    });
+    app.commit_prompt();
+    assert_eq!(app.lock().module.name, "Undo Test");
+    app.do_undo();
+    assert_eq!(app.lock().module.name, old_name);
+
+    // Starter Kit load restores the previous instrument bank on undo.
+    app.undo.clear();
+    app.redo.clear();
+    let ins28_before = app.lock().module.instruments[27].name.clone();
+    app.load_starter_kit();
+    assert_eq!(app.lock().module.instruments[27].name, "Impact");
+    app.do_undo();
+    assert_eq!(app.lock().module.instruments[27].name, ins28_before);
+}
+
+#[test]
+fn numeric_field_edit_is_one_undo_step() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Sample;
+    let orig = app.lock().module.instruments[0].samples[0].volume;
+    app.undo.clear();
+    app.redo.clear();
+    assert!(click_spot(
+        &mut app,
+        Action::NumFieldSelect(NumField::SmpVolume)
+    ));
+    app.handle_keys(&[Key::Key4, Key::Key8], false, false);
+    assert_eq!(app.lock().module.instruments[0].samples[0].volume, 48);
+    assert_eq!(app.undo.len(), 1, "one field session = one undo step");
+    app.handle_keys(&[Key::Enter], false, false);
+    app.handle_keys(&[Key::Z], false, true);
+    assert_eq!(app.lock().module.instruments[0].samples[0].volume, orig);
+    app.handle_keys(&[Key::Y], false, true);
+    assert_eq!(app.lock().module.instruments[0].samples[0].volume, 48);
+}
+
+#[test]
+fn envelope_drag_groups_into_one_undo_step() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.execute_action(Action::EnvToggle(EnvKind::Vol, EnvelopeFlag::On as u8));
+    app.undo.clear();
+    app.redo.clear();
+    let gx = loomtrak::ui::layout::INS_GRAPH_X + 160;
+    let gy = loomtrak::ui::layout::INS_GRAPH_Y + 45;
+    app.handle_mouse(gx, gy, true, false, None);
+    app.handle_mouse(gx + 8, gy - 4, true, false, None);
+    app.handle_mouse(gx + 8, gy - 4, false, false, None);
+    assert_eq!(app.lock().module.instruments[0].vol_env.points.len(), 3);
+    assert_eq!(
+        app.undo.len(),
+        1,
+        "add + drag in one gesture = one undo step"
+    );
+    app.do_undo();
+    assert_eq!(app.lock().module.instruments[0].vol_env.points.len(), 2);
+    app.do_redo();
+    assert_eq!(app.lock().module.instruments[0].vol_env.points.len(), 3);
+}
+
+#[test]
+fn pattern_mouse_drag_selects_block_for_copy() {
+    let mut app = make_app(Module::new(4));
+    app.screen = Screen::Pattern;
+    app.scroll_row = 0;
+    app.scroll_channel = 0;
+    {
+        let mut eng = app.lock();
+        let pat = &mut eng.module.patterns[0];
+        pat.set(
+            0,
+            0,
+            4,
+            Cell {
+                note: 49,
+                instrument: 1,
+                volume: 0x30,
+                effect: FX_SET_SPEED,
+                param: 6,
+            },
+        );
+        pat.set(
+            1,
+            0,
+            4,
+            Cell {
+                note: 50,
+                instrument: 1,
+                volume: 0,
+                effect: 0,
+                param: 0,
+            },
+        );
+        pat.set(
+            2,
+            1,
+            4,
+            Cell {
+                note: 51,
+                instrument: 1,
+                volume: 0,
+                effect: 0,
+                param: 0,
+            },
+        );
+    }
+    let x_at = |ch: usize| PAT_GUTTER + ch as i32 * loomtrak::ui::layout::PAT_CELL_W + 10;
+    let y_at = |row: usize| PAT_ROWS_Y + row as i32 * loomtrak::ui::layout::PAT_ROW_H + 4;
+
+    // Drag from row 0 ch 0 to row 2 ch 1.
+    app.handle_mouse(x_at(0), y_at(0), true, false, None);
+    app.handle_mouse(x_at(0), y_at(1), true, false, None);
+    app.handle_mouse(x_at(1), y_at(2), true, false, None);
+    app.handle_mouse(x_at(1), y_at(2), false, false, None);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 2, 0, 1));
+    assert_eq!((app.cursor_row, app.cursor_channel), (2, 1));
+    assert!(app
+        .status_message()
+        .unwrap_or("")
+        .contains("Selected 3x2 block"));
+
+    // Ctrl+C copies the mouse-selected block; click destination to move cursor.
+    app.handle_keys(&[Key::C], false, true);
+    {
+        let clip = app.pattern_clip.as_ref().expect("copied block");
+        assert_eq!((clip.rows, clip.cols), (3, 2));
+    }
+    app.handle_mouse(x_at(2), y_at(6), true, false, None);
+    app.handle_mouse(x_at(2), y_at(6), false, false, None);
+    assert!(
+        app.pattern_sel.is_none(),
+        "single click leaves no selection"
+    );
+    assert_eq!((app.cursor_row, app.cursor_channel), (6, 2));
+    app.handle_keys(&[Key::V], false, true);
+    {
+        let eng = app.lock();
+        let pat = &eng.module.patterns[0];
+        assert_eq!(pat.get(6, 2, 4).note, 49);
+        assert_eq!(pat.get(7, 2, 4).note, 50);
+        assert_eq!(pat.get(8, 3, 4).note, 51);
+    }
+
+    // Dragging upward/left also produces the normalized bounds.
+    app.pattern_sel = None;
+    app.handle_mouse(x_at(1), y_at(2), true, false, None);
+    app.handle_mouse(x_at(0), y_at(0), true, false, None);
+    app.handle_mouse(x_at(0), y_at(0), false, false, None);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 2, 0, 1));
+
+    // Shift+click extends from the existing anchor.
+    app.pattern_sel = Some(PatternSelection {
+        anchor_row: 0,
+        anchor_ch: 0,
+        row: 0,
+        ch: 0,
+    });
+    app.handle_mouse(x_at(1), y_at(1), true, true, None);
+    app.handle_mouse(x_at(1), y_at(1), false, true, None);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 1, 0, 1));
+
+    // Releasing outside the grid still finishes the drag and keeps the block.
+    app.pattern_sel = None;
+    app.handle_mouse(x_at(0), y_at(0), true, false, None);
+    app.handle_mouse(x_at(1), y_at(2), true, false, None);
+    app.handle_mouse(100, 500, false, false, None);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 2, 0, 1));
+}

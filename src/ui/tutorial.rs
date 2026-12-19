@@ -65,15 +65,15 @@ pub static STEPS: &[TutorialStep] = &[
     TutorialStep {
         title: "BLOCKS, COPY AND TRANSPOSE",
         body: &[
-            "Hold Shift+Arrows (or Shift+PgUp/PgDn/Home/End) to select a rectangular block; Shift+Left/Right adds whole channels. Selected cells highlight in deep blue.",
+            "Hold Shift+Arrows (or Shift+PgUp/PgDn/Home/End) to select a rectangular block; Shift+Left/Right adds whole channels. You can also drag across cells with the mouse (Shift+click extends); selected cells highlight in deep blue.",
             "Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste whole cells. Ctrl+Shift+C/X/V copy/cut/paste the whole current track. Ctrl+A selects the whole pattern; Delete clears the selection.",
             "Ctrl+Shift+F cycles the copy scope: ALL (note/instrument/volume/fx), NOTE+INS (keeps target volume/fx), or NOTE (keeps target instrument/volume/fx). The scope applies to block and track copy/cut/paste.",
             "With a block selected, press Ctrl+P (or click TOOLS in the pattern toolbar) for Pattern Tools: Fill Down, Reverse, Fade In/Out, Echo and Log Interp.",
-            "Ctrl+E interpolates set-volume or effect parameters between the first and last selected rows. Ctrl+Shift+Up/Down transposes notes by one semitone; Ctrl+Shift+PgUp/PgDn by one octave. Ctrl+Z / Ctrl+Y undo and redo.",
+            "Ctrl+E interpolates set-volume or effect parameters between the first and last selected rows. Ctrl+Shift+Up/Down transposes notes by one semitone; Ctrl+Shift+PgUp/PgDn by one octave. Ctrl+Z / Ctrl+Y (or the UNDO/REDO buttons) undo and redo edits across the whole app.",
         ],
         try_it: &[
-            "Select a few rows with Shift+Down.",
-            "Press Ctrl+C, move elsewhere and press Ctrl+V.",
+            "Drag across a few cells with the mouse (or select with Shift+Down).",
+            "Press Ctrl+C, click elsewhere and press Ctrl+V.",
             "Make a block and try Ctrl+Shift+Up to transpose it.",
         ],
         keys: &["Ctrl+C/X/V", "Ctrl+P Tools", "Ctrl+H Chord"],
@@ -101,7 +101,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "F3 edits instruments: up to 16 samples each, mouse-editable volume/panning envelopes (click to add, drag to move), ON/SUS/LOOP flags, fadeout, auto-vibrato and a 96-note sample map.",
             "F4 edits samples: drag the waveform to select, drag the top lane to create a loop, and use Norm, Reverse, Crop, Silence, FadeIn/FadeOut, Amp +/-, LoopSel and LoopOff. The bottom strip shows RMS/peak/loop stats and a live playhead while previewing. F3's SAMPLE PREVIEW has a shaded loop region, moving playhead and PLAY/Space button.",
-            "Click Starter Kit in the Instrument or Sample header to load 28 code-generated sounds (drums, bass, leads, pads/keys, FX); it asks before replacing existing instruments. Sound Lab (Ctrl+Shift+D) opens a sample designer with Synth/Drum/FX presets, live waveform preview, Space audition and Add/Replace. Ctrl+I imports a WAV.",
+            "Click Starter Kit in the Instrument or Sample header to load 28 code-generated sounds (drums, bass, leads, pads/keys, FX); it asks before replacing existing instruments. Sound Lab (Ctrl+Shift+D) opens a sample designer with Synth/Drum/FX presets, live waveform preview, Space audition and Add/Replace. Ctrl+I imports a WAV. Every instrument, sample, envelope and sample-map edit is undoable (Ctrl+Z / Redo).",
         ],
         try_it: &[
             "Press F3 and click the envelope graph to add a point.",

@@ -198,6 +198,8 @@ pub enum Action {
     Stop,
     PauseResume,
     ToggleRecord,
+    Undo,
+    Redo,
     ToggleSamplePreview,
     ToggleEditMode,
     EditStepDec,
@@ -468,6 +470,72 @@ pub struct PatternSnapshot {
     pub pattern: Pattern,
 }
 
+/// Approximate heap footprint of a full-module undo snapshot. Used only to
+/// bound undo memory for large modules; exact accounting is not needed.
+pub(crate) fn module_memory_cost(module: &Module) -> usize {
+    let mut bytes = std::mem::size_of::<Module>() * 2;
+    bytes += module.name.len() + module.tracker.len();
+    bytes += module.orders.len() * std::mem::size_of::<u16>();
+    if let Some(arr) = &module.arranger {
+        bytes += arr
+            .slots
+            .iter()
+            .map(|s| 24 + s.len() * std::mem::size_of::<LaneRef>())
+            .sum::<usize>();
+    }
+    for pat in &module.patterns {
+        bytes += std::mem::size_of::<Pattern>() + pat.cells.len() * std::mem::size_of::<Cell>();
+    }
+    for ins in &module.instruments {
+        bytes += std::mem::size_of::<Instrument>() + ins.name.len();
+        bytes += (ins.vol_env.points.capacity() + ins.pan_env.points.capacity())
+            * std::mem::size_of::<(u16, u16)>();
+        for smp in &ins.samples {
+            bytes += std::mem::size_of::<Sample>()
+                + smp.name.len()
+                + smp.data.len() * std::mem::size_of::<f32>();
+        }
+    }
+    bytes
+}
+
+/// Full-module snapshot used for edits outside the pattern data (samples,
+/// instruments, sample map, envelopes, orders, arranger, song settings).
+pub struct ModuleSnapshot {
+    pub module: Box<Module>,
+    pub bytes: usize,
+}
+
+impl ModuleSnapshot {
+    pub fn new(module: Module) -> Self {
+        let bytes = module_memory_cost(&module);
+        Self {
+            module: Box::new(module),
+            bytes,
+        }
+    }
+}
+
+/// One undo/redo history entry. Pattern edits keep a cheap per-pattern
+/// snapshot; every other module edit stores a full module snapshot so undo
+/// works uniformly across all editors.
+pub enum UndoEntry {
+    Pattern(PatternSnapshot),
+    Module(ModuleSnapshot),
+}
+
+impl UndoEntry {
+    fn memory_cost(&self) -> usize {
+        match self {
+            UndoEntry::Pattern(snap) => {
+                std::mem::size_of::<PatternSnapshot>()
+                    + snap.pattern.cells.len() * std::mem::size_of::<Cell>()
+            }
+            UndoEntry::Module(snap) => snap.bytes,
+        }
+    }
+}
+
 /// Rectangular block selection in the pattern editor. All coordinates are
 /// inclusive and stored as (anchor, active end) so the block can be extended in
 /// any direction.
@@ -683,12 +751,19 @@ pub struct App {
     /// Last guided-tutorial lesson index (persists across Ctrl+T toggles).
     pub tutorial_step: usize,
 
-    // Undo / redo
-    pub undo: Vec<PatternSnapshot>,
-    pub redo: Vec<PatternSnapshot>,
+    // Undo / redo (global module history; pattern edits use cheap snapshots)
+    pub undo: Vec<UndoEntry>,
+    pub redo: Vec<UndoEntry>,
+    /// One module snapshot per numeric-field editing session.
+    pub num_edit_undo_pushed: bool,
+    /// One module snapshot per envelope/sample-loop mouse drag.
+    pub drag_undo_pushed: bool,
 
     // Input state
     pub mouse_prev_down: bool,
+    /// Active left-button drag selecting a rectangular pattern block.
+    pub pattern_drag_active: bool,
+    pub pattern_drag_moved: bool,
     pub preview_active: bool,
     pub sample_preview_active: bool,
     pub preview_note: Option<u8>,
@@ -791,7 +866,11 @@ impl App {
             tutorial_step: 0,
             undo: Vec::new(),
             redo: Vec::new(),
+            num_edit_undo_pushed: false,
+            drag_undo_pushed: false,
             mouse_prev_down: false,
+            pattern_drag_active: false,
+            pattern_drag_moved: false,
             preview_active: false,
             sample_preview_active: false,
             preview_note: None,
@@ -1569,41 +1648,48 @@ impl App {
         let ins_idx = (self.selected_instrument.clamp(1, MAX_INSTRUMENTS as u8) - 1) as usize;
         let mut added_idx: Option<usize> = None;
         let mut error: Option<String> = None;
+        let mut before: Option<Module> = None;
         {
             let __engine_arc = Arc::clone(&self.engine);
             let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
             eng.stop_raw_preview();
-            if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                if replace {
-                    let si = self.selected_sample;
-                    if si < ins.samples.len() {
-                        ins.samples[si] = sample;
-                        if ins.name.is_empty() {
-                            ins.name = preset_name.chars().take(22).collect();
-                        }
-                        eng.module.modified = true;
-                    } else {
-                        error = Some(format!(
-                            "Instrument {:02X} has no sample {} to replace - use Add Sample",
-                            ins_idx + 1,
-                            si + 1
-                        ));
-                    }
-                } else if ins.samples.len() >= MAX_SAMPLES_PER_INSTRUMENT {
+            match eng.module.instruments.get(ins_idx).map(|i| i.samples.len()) {
+                None => error = Some("No selected instrument".into()),
+                Some(count) if replace && self.selected_sample >= count => {
+                    error = Some(format!(
+                        "Instrument {:02X} has no sample {} to replace - use Add Sample",
+                        ins_idx + 1,
+                        self.selected_sample + 1
+                    ));
+                }
+                Some(count) if !replace && count >= MAX_SAMPLES_PER_INSTRUMENT => {
                     error = Some(
                         "Instrument already has 16 samples - replace or delete one first".into(),
                     );
-                } else if let Some(idx) = ins.add_sample(sample) {
-                    if ins.name.is_empty() {
-                        ins.name = preset_name.chars().take(22).collect();
-                    }
-                    eng.module.modified = true;
-                    added_idx = Some(idx);
-                } else {
-                    error = Some("Could not add sample to instrument".into());
                 }
-            } else {
-                error = Some("No selected instrument".into());
+                Some(_) => {
+                    before = Some(eng.module.clone());
+                    if replace {
+                        let si = self.selected_sample;
+                        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                            ins.samples[si] = sample;
+                            if ins.name.is_empty() {
+                                ins.name = preset_name.chars().take(22).collect();
+                            }
+                        }
+                    } else if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                        added_idx = ins.add_sample(sample);
+                        if added_idx.is_some() && ins.name.is_empty() {
+                            ins.name = preset_name.chars().take(22).collect();
+                        }
+                    }
+                    if added_idx.is_some() || replace {
+                        eng.module.modified = true;
+                    } else {
+                        error = Some("Could not add sample to instrument".into());
+                        before = None;
+                    }
+                }
             }
         }
         if let Some(msg) = error {
@@ -1611,6 +1697,9 @@ impl App {
                 st.message = msg;
             }
             return;
+        }
+        if let Some(before) = before {
+            self.record_module_undo(before);
         }
         self.dialog = None;
         if let Some(idx) = added_idx {
@@ -2451,53 +2540,140 @@ impl App {
 
     // ---- Pattern editing ---------------------------------------------------
 
-    pub fn push_undo(&mut self, pattern_idx: usize, pattern: &Pattern) {
-        self.undo.push(PatternSnapshot {
-            pattern_idx,
-            pattern: pattern.clone(),
-        });
-        if self.undo.len() > 100 {
+    pub const UNDO_MAX_ENTRIES: usize = 100;
+    /// Approximate memory budget for stored module snapshots (64 MiB).
+    pub const UNDO_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+    fn push_undo_entry(&mut self, entry: UndoEntry) {
+        self.undo.push(entry);
+        self.redo.clear();
+        self.trim_undo_history();
+    }
+
+    fn trim_undo_history(&mut self) {
+        while self.undo.len() > Self::UNDO_MAX_ENTRIES {
             self.undo.remove(0);
         }
-        self.redo.clear();
+        let mut total: usize = self.undo.iter().map(UndoEntry::memory_cost).sum();
+        while self.undo.len() > 1 && total > Self::UNDO_MAX_BYTES {
+            let removed = self.undo.remove(0);
+            total = total.saturating_sub(removed.memory_cost());
+        }
+    }
+
+    pub fn push_undo(&mut self, pattern_idx: usize, pattern: &Pattern) {
+        self.push_undo_entry(UndoEntry::Pattern(PatternSnapshot {
+            pattern_idx,
+            pattern: pattern.clone(),
+        }));
+    }
+
+    /// Record a previously captured module snapshot as one undo step.
+    pub fn record_module_undo(&mut self, module: Module) {
+        self.push_undo_entry(UndoEntry::Module(ModuleSnapshot::new(module)));
+    }
+
+    /// Capture the current module as a module-level undo step.
+    pub fn push_module_undo(&mut self) {
+        let module = { self.lock().module.clone() };
+        self.record_module_undo(module);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    fn restore_module_snapshot(&mut self, snap: ModuleSnapshot) -> UndoEntry {
+        let __engine_arc = Arc::clone(&self.engine);
+        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        // Keep the current file path (saving is not an undoable edit), and mark
+        // the restored content as unsaved.
+        let path = eng.module.path.clone();
+        let current = ModuleSnapshot::new(eng.module.clone());
+        let mut restored = *snap.module;
+        restored.path = path;
+        restored.modified = true;
+        let transport_ok = !eng.playing
+            || (eng.song_pos < restored.orders.len()
+                && eng.pattern_index < restored.patterns.len());
+        eng.module = restored;
+        if eng.playing && !transport_ok {
+            eng.stop();
+        }
+        drop(eng);
+        UndoEntry::Module(current)
     }
 
     pub fn do_undo(&mut self) {
-        let Some(snap) = self.undo.pop() else {
+        let Some(entry) = self.undo.pop() else {
             self.set_status("Nothing to undo");
             return;
         };
-        let __engine_arc = Arc::clone(&self.engine);
-        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
-            self.redo.push(PatternSnapshot {
-                pattern_idx: snap.pattern_idx,
-                pattern: current,
-            });
-            eng.module.patterns[snap.pattern_idx] = snap.pattern;
-            eng.module.modified = true;
+        match entry {
+            UndoEntry::Pattern(snap) => {
+                let __engine_arc = Arc::clone(&self.engine);
+                let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
+                    self.redo.push(UndoEntry::Pattern(PatternSnapshot {
+                        pattern_idx: snap.pattern_idx,
+                        pattern: current,
+                    }));
+                    eng.module.patterns[snap.pattern_idx] = snap.pattern;
+                    eng.module.modified = true;
+                }
+                drop(eng);
+            }
+            UndoEntry::Module(snap) => {
+                let redo = self.restore_module_snapshot(snap);
+                self.redo.push(redo);
+                self.env_point_sel = None;
+                self.wave_sel = None;
+                self.num_edit = None;
+                self.selected_field = None;
+                self.num_edit_undo_pushed = false;
+                self.drag = DragState::None;
+            }
         }
-        drop(eng);
         self.set_status("Undo");
         self.clamp_all();
     }
 
     pub fn do_redo(&mut self) {
-        let Some(snap) = self.redo.pop() else {
+        let Some(entry) = self.redo.pop() else {
             self.set_status("Nothing to redo");
             return;
         };
-        let __engine_arc = Arc::clone(&self.engine);
-        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
-            self.undo.push(PatternSnapshot {
-                pattern_idx: snap.pattern_idx,
-                pattern: current,
-            });
-            eng.module.patterns[snap.pattern_idx] = snap.pattern;
-            eng.module.modified = true;
+        match entry {
+            UndoEntry::Pattern(snap) => {
+                let __engine_arc = Arc::clone(&self.engine);
+                let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(current) = eng.module.patterns.get(snap.pattern_idx).cloned() {
+                    self.undo.push(UndoEntry::Pattern(PatternSnapshot {
+                        pattern_idx: snap.pattern_idx,
+                        pattern: current,
+                    }));
+                    self.trim_undo_history();
+                    eng.module.patterns[snap.pattern_idx] = snap.pattern;
+                    eng.module.modified = true;
+                }
+                drop(eng);
+            }
+            UndoEntry::Module(snap) => {
+                let undo = self.restore_module_snapshot(snap);
+                self.undo.push(undo);
+                self.trim_undo_history();
+                self.env_point_sel = None;
+                self.wave_sel = None;
+                self.num_edit = None;
+                self.selected_field = None;
+                self.num_edit_undo_pushed = false;
+                self.drag = DragState::None;
+            }
         }
-        drop(eng);
         self.set_status("Redo");
         self.clamp_all();
     }
@@ -3239,7 +3415,21 @@ impl App {
         };
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let old = self.num_field_value(&eng, field);
+        let before = if !self.num_edit_undo_pushed {
+            Some(eng.module.clone())
+        } else {
+            None
+        };
         self.set_num_field(&mut eng, field, value);
+        let changed = self.num_field_value(&eng, field) != old;
+        drop(eng);
+        if changed {
+            self.num_edit_undo_pushed = true;
+            if let Some(before) = before {
+                self.record_module_undo(before);
+            }
+        }
         true
     }
 
@@ -3269,7 +3459,21 @@ impl App {
                     };
                     let __engine_arc = Arc::clone(&self.engine);
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                    let old = self.num_field_value(&eng, field);
+                    let before = if !self.num_edit_undo_pushed {
+                        Some(eng.module.clone())
+                    } else {
+                        None
+                    };
                     self.set_num_field(&mut eng, field, value);
+                    let changed = self.num_field_value(&eng, field) != old;
+                    drop(eng);
+                    if changed {
+                        self.num_edit_undo_pushed = true;
+                        if let Some(before) = before {
+                            self.record_module_undo(before);
+                        }
+                    }
                 }
             }
         }
@@ -3277,6 +3481,7 @@ impl App {
 
     pub fn clear_num_edit(&mut self) {
         self.num_edit = None;
+        self.num_edit_undo_pushed = false;
     }
 
     // ---- Instrument screen actions ----------------------------------------
@@ -3285,6 +3490,8 @@ impl App {
         let ins_idx = (self.selected_instrument - 1) as usize;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let before = eng.module.clone();
+        let mut changed = false;
         if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
             let env = match kind {
                 EnvKind::Vol => &mut ins.vol_env,
@@ -3311,8 +3518,12 @@ impl App {
             ins.vol_env.points.truncate(MAX_ENVELOPE_POINTS);
             ins.pan_env.points.truncate(MAX_ENVELOPE_POINTS);
             eng.module.modified = true;
+            changed = true;
         }
         drop(eng);
+        if changed {
+            self.record_module_undo(before);
+        }
         self.env_point_sel = None;
     }
 
@@ -3348,6 +3559,11 @@ impl App {
         let smp_idx = self.selected_sample;
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let before = if matches!(op, SampleOp::ClearSel) {
+            None
+        } else {
+            Some(eng.module.clone())
+        };
         let Some(ins) = eng.module.instruments.get_mut(ins_idx) else {
             return;
         };
@@ -3359,6 +3575,7 @@ impl App {
         let len = smp.data.len();
         let sel = self.wave_sel;
         let mut msg = String::new();
+        let mut changed = false;
         match op {
             SampleOp::Normalize => {
                 let peak = smp.data.iter().fold(0.0f32, |a, b| a.max(b.abs()));
@@ -3368,18 +3585,22 @@ impl App {
                         *x = (*x * gain).clamp(-1.0, 1.0);
                     }
                     msg = format!("Normalized (gain x{:.2})", gain);
+                    changed = true;
                 }
             }
             SampleOp::Reverse => {
-                smp.data.reverse();
-                if smp.loop_type != LoopType::None && smp.loop_length > 0 {
-                    let end = smp.loop_start + smp.loop_length;
-                    if end as usize <= len {
-                        smp.loop_start = (len as u32).saturating_sub(end);
+                if len > 1 {
+                    smp.data.reverse();
+                    if smp.loop_type != LoopType::None && smp.loop_length > 0 {
+                        let end = smp.loop_start + smp.loop_length;
+                        if end as usize <= len {
+                            smp.loop_start = (len as u32).saturating_sub(end);
+                        }
                     }
+                    self.wave_sel = None;
+                    msg = "Reversed sample".into();
+                    changed = true;
                 }
-                self.wave_sel = None;
-                msg = "Reversed sample".into();
             }
             SampleOp::Crop => {
                 if let Some((a, b)) = sel {
@@ -3402,6 +3623,7 @@ impl App {
                         smp.loop_length = smp.loop_length.min(new_len - smp.loop_start);
                         self.wave_sel = None;
                         msg = format!("Cropped to {} frames", new_len);
+                        changed = true;
                     } else {
                         msg = "Selection too small to crop".into();
                     }
@@ -3415,11 +3637,13 @@ impl App {
                         *x = 0.0;
                     }
                     msg = "Silenced selection".into();
+                    changed = len > 0;
                 } else {
                     for x in &mut smp.data {
                         *x = 0.0;
                     }
                     msg = "Cleared sample".into();
+                    changed = len > 0;
                 }
             }
             SampleOp::FadeIn | SampleOp::FadeOut => {
@@ -3436,18 +3660,25 @@ impl App {
                 } else {
                     "Applied fade out".into()
                 };
+                changed = b > a;
             }
             SampleOp::AmpUp => {
-                for x in &mut smp.data {
-                    *x = (*x * 1.25).clamp(-1.0, 1.0);
+                if len > 0 {
+                    for x in &mut smp.data {
+                        *x = (*x * 1.25).clamp(-1.0, 1.0);
+                    }
+                    msg = "Amplified +25%".into();
+                    changed = true;
                 }
-                msg = "Amplified +25%".into();
             }
             SampleOp::AmpDown => {
-                for x in &mut smp.data {
-                    *x *= 0.8;
+                if len > 0 {
+                    for x in &mut smp.data {
+                        *x *= 0.8;
+                    }
+                    msg = "Attenuated -20%".into();
+                    changed = true;
                 }
-                msg = "Attenuated -20%".into();
             }
             SampleOp::LoopSel => {
                 if let Some((a, b)) = sel {
@@ -3457,6 +3688,7 @@ impl App {
                         smp.loop_length = (b - a) as u32;
                         smp.loop_type = LoopType::Forward;
                         msg = format!("Loop set {}+{}", a, b - a);
+                        changed = true;
                     } else {
                         msg = "Selection too small for a loop".into();
                     }
@@ -3465,20 +3697,28 @@ impl App {
                 }
             }
             SampleOp::LoopOff => {
-                smp.loop_type = LoopType::None;
-                smp.loop_start = 0;
-                smp.loop_length = 0;
-                msg = "Loop disabled".into();
+                if smp.loop_type != LoopType::None || smp.loop_start != 0 || smp.loop_length != 0 {
+                    smp.loop_type = LoopType::None;
+                    smp.loop_start = 0;
+                    smp.loop_length = 0;
+                    msg = "Loop disabled".into();
+                    changed = true;
+                }
             }
             SampleOp::ClearSel => {
                 self.wave_sel = None;
                 msg = "Selection cleared".into();
             }
         }
-        if !msg.is_empty() {
+        if changed {
             eng.module.modified = true;
         }
         drop(eng);
+        if changed {
+            if let Some(before) = before {
+                self.record_module_undo(before);
+            }
+        }
         if !msg.is_empty() {
             self.set_status(msg);
         }
@@ -4102,20 +4342,27 @@ impl App {
     }
 
     pub fn set_arranger_lane(&mut self, slot: usize, ch: usize, lane: LaneRef) {
-        let (changed, primary, ch_count) = {
+        let (changed, primary, before) = {
             let mut eng = self.lock();
+            let will_change = eng.module.lane_ref(slot, ch) != lane;
+            let before = if will_change {
+                Some(eng.module.clone())
+            } else {
+                None
+            };
             let changed = eng.module.set_lane_ref(slot, ch, lane);
             let primary = eng.module.pattern_for_order(slot);
-            let ch_count = eng.module.channels;
             if changed {
                 eng.module.modified = true;
             }
-            (changed, primary, ch_count)
+            (changed, primary, before)
         };
-        let _ = ch_count;
         if !changed {
             self.set_status("Lane unchanged");
             return;
+        }
+        if let Some(before) = before {
+            self.record_module_undo(before);
         }
         let desc = match lane {
             LaneRef::Primary => format!("Primary (P{:02X})", primary),
@@ -4183,6 +4430,7 @@ impl App {
             self.set_status("Pattern limit reached (256)");
             return;
         }
+        let before = eng.module.clone();
         let primary = eng.module.pattern_for_order(slot);
         let rows = eng
             .module
@@ -4210,6 +4458,7 @@ impl App {
         eng.module.sanitize_arranger();
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         self.set_status(format!(
             "Slot {:02X} materialized as new pattern P{:02X}",
             slot, new_idx
@@ -4272,16 +4521,28 @@ impl App {
         let ins_idx = (self.selected_instrument - 1) as usize;
         let mut failed = false;
         let mut idx_out = 0usize;
+        let mut before: Option<Module> = None;
         {
             let __engine_arc = Arc::clone(&self.engine);
             let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-                if let Some(idx) = ins.add_sample(new_sample) {
-                    idx_out = idx;
-                    if ins.name.is_empty() {
-                        ins.name = stem.chars().take(22).collect();
+            let can_add = eng
+                .module
+                .instruments
+                .get(ins_idx)
+                .map(|i| i.samples.len() < MAX_SAMPLES_PER_INSTRUMENT)
+                .unwrap_or(false);
+            if can_add {
+                before = Some(eng.module.clone());
+                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                    if let Some(idx) = ins.add_sample(new_sample) {
+                        idx_out = idx;
+                        if ins.name.is_empty() {
+                            ins.name = stem.chars().take(22).collect();
+                        }
+                        eng.module.modified = true;
+                    } else {
+                        failed = true;
                     }
-                    eng.module.modified = true;
                 } else {
                     failed = true;
                 }
@@ -4296,6 +4557,9 @@ impl App {
                 error: true,
             });
             return;
+        }
+        if let Some(before) = before {
+            self.record_module_undo(before);
         }
         if let Some(parent) = path.parent() {
             self.last_dir = parent.to_path_buf();
@@ -4341,9 +4605,10 @@ impl App {
     pub fn load_starter_kit(&mut self) {
         let kit = starter::build_starter_instruments();
         let count = kit.len();
-        {
+        let before = {
             let __engine_arc = Arc::clone(&self.engine);
             let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            let before = eng.module.clone();
             for (i, ins) in kit.into_iter().enumerate() {
                 if i < eng.module.instruments.len() {
                     eng.module.instruments[i] = ins;
@@ -4351,7 +4616,9 @@ impl App {
             }
             eng.module.modified = true;
             eng.stop_preview();
-        }
+            before
+        };
+        self.record_module_undo(before);
         self.preview_active = false;
         self.sample_preview_active = false;
         self.preview_note = None;
@@ -4371,48 +4638,81 @@ impl App {
 
     pub fn new_blank_sample(&mut self) {
         let ins_idx = (self.selected_instrument - 1) as usize;
-        let __engine_arc = Arc::clone(&self.engine);
-        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-            let sample = Sample {
-                name: "New Sample".into(),
-                data: vec![0.0; 256],
-                volume: 64,
-                finetune: 0,
-                panning: 128,
-                rel_note: 0,
-                loop_start: 0,
-                loop_length: 0,
-                loop_type: LoopType::None,
-                bits: 16,
-            };
-            if let Some(idx) = ins.add_sample(sample) {
-                if ins.name.is_empty() {
-                    ins.name = "Instrument".into();
+        let sample = Sample {
+            name: "New Sample".into(),
+            data: vec![0.0; 256],
+            volume: 64,
+            finetune: 0,
+            panning: 128,
+            rel_note: 0,
+            loop_start: 0,
+            loop_length: 0,
+            loop_type: LoopType::None,
+            bits: 16,
+        };
+        let mut added = None;
+        let mut before = None;
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            let can_add = eng
+                .module
+                .instruments
+                .get(ins_idx)
+                .map(|i| i.samples.len() < MAX_SAMPLES_PER_INSTRUMENT)
+                .unwrap_or(false);
+            if can_add {
+                before = Some(eng.module.clone());
+                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                    if let Some(idx) = ins.add_sample(sample) {
+                        if ins.name.is_empty() {
+                            ins.name = "Instrument".into();
+                        }
+                        eng.module.modified = true;
+                        added = Some(idx);
+                    }
                 }
-                eng.module.modified = true;
-                drop(eng);
-                self.selected_sample = idx;
-                self.set_status("Added blank sample (256 frames)");
-            } else {
-                drop(eng);
-                self.set_status("Instrument already has 16 samples");
             }
+        }
+        if let Some(idx) = added {
+            if let Some(before) = before {
+                self.record_module_undo(before);
+            }
+            self.selected_sample = idx;
+            self.set_status("Added blank sample (256 frames)");
+        } else {
+            self.set_status("Instrument already has 16 samples");
         }
     }
 
     pub fn delete_selected_sample(&mut self) {
         let ins_idx = (self.selected_instrument - 1) as usize;
         let smp_idx = self.selected_sample;
-        let __engine_arc = Arc::clone(&self.engine);
-        let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
-            if smp_idx < ins.samples.len() {
-                ins.remove_sample(smp_idx);
-                eng.module.modified = true;
+        let mut before = None;
+        let mut changed = false;
+        {
+            let __engine_arc = Arc::clone(&self.engine);
+            let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+            let exists = eng
+                .module
+                .instruments
+                .get(ins_idx)
+                .map(|ins| smp_idx < ins.samples.len())
+                .unwrap_or(false);
+            if exists {
+                before = Some(eng.module.clone());
+                if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
+                    ins.remove_sample(smp_idx);
+                    eng.module.modified = true;
+                    changed = true;
+                }
             }
         }
-        drop(eng);
+        if changed {
+            if let Some(before) = before {
+                self.record_module_undo(before);
+            }
+        }
         self.wave_sel = None;
         self.clamp_selection();
         self.set_status("Deleted sample");
@@ -4435,12 +4735,14 @@ impl App {
         let source_slot = self.selected_order.min(eng.module.orders.len() - 1);
         let insert_at = (self.selected_order + 1).min(eng.module.orders.len());
         let pat = eng.module.pattern_for_order(source_slot) as u16;
+        let before = eng.module.clone();
         eng.module
             .arranger_insert_slot(insert_at, Some(source_slot));
         eng.module.orders.insert(insert_at, pat);
         eng.module.sanitize_arranger();
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         self.selected_order = insert_at;
         self.set_status("Added order");
     }
@@ -4454,6 +4756,7 @@ impl App {
             return;
         }
         let idx = self.selected_order.min(eng.module.orders.len() - 1);
+        let before = eng.module.clone();
         eng.module.arranger_remove_slot(idx);
         eng.module.orders.remove(idx);
         eng.module.sanitize_arranger();
@@ -4462,6 +4765,7 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         let new_len = {
             let __engine_arc = Arc::clone(&self.engine);
             let g = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
@@ -4487,10 +4791,12 @@ impl App {
             drop(eng);
             return;
         }
+        let before = eng.module.clone();
         eng.module.orders.swap(idx as usize, ni as usize);
         eng.module.arranger_swap_slots(idx as usize, ni as usize);
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         self.selected_order = ni as usize;
     }
 
@@ -4506,9 +4812,15 @@ impl App {
         let cur = eng.module.orders[idx] as i32;
         let np = eng.module.patterns.len() as i32;
         let next = (cur + delta).rem_euclid(np);
+        if next == cur {
+            return;
+        }
+        let before = eng.module.clone();
         eng.module.orders[idx] = next as u16;
         eng.module.sanitize_arranger();
         eng.module.modified = true;
+        drop(eng);
+        self.record_module_undo(before);
     }
 
     pub fn add_new_pattern(&mut self) {
@@ -4521,6 +4833,7 @@ impl App {
         }
         let channels = eng.module.channels;
         let idx = eng.module.patterns.len();
+        let before = eng.module.clone();
         eng.module
             .patterns
             .push(Pattern::new(DEFAULT_ROWS, channels));
@@ -4536,6 +4849,7 @@ impl App {
         }
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         self.set_status(format!("Created pattern {:02X}", idx));
         self.clamp_all();
     }
@@ -4543,19 +4857,32 @@ impl App {
     pub fn adjust_song_param(&mut self, what: &str, delta: i32) {
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let before = eng.module.clone();
+        let mut changed = false;
         match what {
             "speed" => {
-                eng.module.speed =
-                    (eng.module.speed as i32 + delta).clamp(1, MAX_SPEED as i32) as u16;
+                let next = (eng.module.speed as i32 + delta).clamp(1, MAX_SPEED as i32) as u16;
+                if next != eng.module.speed {
+                    eng.module.speed = next;
+                    changed = true;
+                }
             }
             "bpm" => {
-                eng.module.bpm =
+                let next =
                     (eng.module.bpm as i32 + delta).clamp(MIN_BPM as i32, MAX_BPM as i32) as u16;
+                if next != eng.module.bpm {
+                    eng.module.bpm = next;
+                    changed = true;
+                }
             }
             "restart" => {
                 let last = eng.module.orders.len().saturating_sub(1) as i32;
                 let cur = eng.module.restart_pos as i32;
-                eng.module.restart_pos = (cur + delta).clamp(0, last.max(0)) as u16;
+                let next = (cur + delta).clamp(0, last.max(0)) as u16;
+                if next != eng.module.restart_pos {
+                    eng.module.restart_pos = next;
+                    changed = true;
+                }
             }
             "channels" => {
                 let new_ch =
@@ -4567,6 +4894,7 @@ impl App {
                     }
                     eng.module.channels = new_ch;
                     eng.module.arranger_sync();
+                    changed = true;
                 }
             }
             "rows" => {
@@ -4576,16 +4904,22 @@ impl App {
                     let new_rows = (pat.rows as i32 + delta).clamp(1, MAX_ROWS as i32) as usize;
                     if new_rows != pat.rows {
                         pat.resize_rows(new_rows, channels);
+                        changed = true;
                     }
                 }
             }
             _ => {}
         }
-        eng.module.modified = true;
+        if changed {
+            eng.module.modified = true;
+        }
         let ch = eng.module.channels;
         let pat_idx = self.current_pattern_index(&eng.module);
         let rows = eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64);
         drop(eng);
+        if changed {
+            self.record_module_undo(before);
+        }
         if self.cursor_channel >= ch {
             self.cursor_channel = ch - 1;
         }
@@ -4611,10 +4945,12 @@ impl App {
     pub fn toggle_linear(&mut self) {
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let before = eng.module.clone();
         let new = !eng.module.linear();
         eng.module.set_linear(new);
         eng.module.modified = true;
         drop(eng);
+        self.record_module_undo(before);
         self.set_status(if new {
             "Engine: XM linear periods"
         } else {
@@ -4725,30 +5061,55 @@ impl App {
         let trimmed = value.trim().to_string();
         let __engine_arc = Arc::clone(&self.engine);
         let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+        let before = eng.module.clone();
+        let mut changed = false;
         match action {
-            PromptAction::RenameModule => eng.module.name = trimmed.chars().take(20).collect(),
+            PromptAction::RenameModule => {
+                let new_name: String = trimmed.chars().take(20).collect();
+                if eng.module.name != new_name {
+                    eng.module.name = new_name;
+                    changed = true;
+                }
+            }
             PromptAction::RenameTracker => {
-                eng.module.tracker = if trimmed.is_empty() {
+                let new_tracker = if trimmed.is_empty() {
                     format!("LoomTrak {}", env!("CARGO_PKG_VERSION"))
                 } else {
                     trimmed.chars().take(20).collect()
                 };
+                if eng.module.tracker != new_tracker {
+                    eng.module.tracker = new_tracker;
+                    changed = true;
+                }
             }
             PromptAction::RenameInstrument(n) => {
                 if let Some(ins) = eng.module.instruments.get_mut((n - 1) as usize) {
-                    ins.name = trimmed.chars().take(22).collect();
+                    let new_name: String = trimmed.chars().take(22).collect();
+                    if ins.name != new_name {
+                        ins.name = new_name;
+                        changed = true;
+                    }
                 }
             }
             PromptAction::RenameSample(n, si) => {
                 if let Some(ins) = eng.module.instruments.get_mut((n - 1) as usize) {
                     if let Some(s) = ins.samples.get_mut(si) {
-                        s.name = trimmed.chars().take(22).collect();
+                        let new_name: String = trimmed.chars().take(22).collect();
+                        if s.name != new_name {
+                            s.name = new_name;
+                            changed = true;
+                        }
                     }
                 }
             }
         }
-        eng.module.modified = true;
+        if changed {
+            eng.module.modified = true;
+        }
         drop(eng);
+        if changed {
+            self.record_module_undo(before);
+        }
         self.set_status("Renamed");
     }
 
@@ -4861,6 +5222,8 @@ impl App {
                 self.num_edit = None;
                 self.selected_field = None;
                 self.pattern_sel = None;
+                self.pattern_drag_active = false;
+                self.pattern_drag_moved = false;
                 if s == Screen::Jam {
                     self.sync_jam_page_to_focus();
                 }
@@ -4909,6 +5272,14 @@ impl App {
             }
             Action::PauseResume => self.toggle_pause(),
             Action::ToggleRecord => self.toggle_live_record(),
+            Action::Undo => {
+                self.do_undo();
+                self.clamp_all();
+            }
+            Action::Redo => {
+                self.do_redo();
+                self.clamp_all();
+            }
             Action::ToggleSamplePreview => self.toggle_sample_preview(),
             Action::ToggleEditMode => self.toggle_edit_mode(),
             Action::EditStepDec => self.adjust_edit_step(-1),
@@ -5177,6 +5548,7 @@ impl App {
             Action::EnvToggle(kind, flag) => self.env_toggle_flag(kind, flag),
             Action::NumFieldSelect(field) => {
                 self.selected_field = Some(field);
+                self.num_edit_undo_pushed = false;
                 self.num_edit = Some(NumEditState {
                     field,
                     buffer: [' '; 8],
@@ -5187,9 +5559,16 @@ impl App {
                 let ins_idx = (self.selected_instrument - 1) as usize;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                let before = eng.module.clone();
+                let mut changed = false;
                 if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                     ins.vibrato.kind = (ins.vibrato.kind + 1) & 3;
                     eng.module.modified = true;
+                    changed = true;
+                }
+                drop(eng);
+                if changed {
+                    self.record_module_undo(before);
                 }
             }
             Action::SampleSelect(i) => self.select_sample(i),
@@ -5222,9 +5601,12 @@ impl App {
                 let smp_idx = self.selected_sample;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                let before = eng.module.clone();
+                let mut changed = false;
                 if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                     if let Some(s) = ins.samples.get_mut(smp_idx) {
                         let len = s.data.len() as u32;
+                        let old_type = s.loop_type;
                         s.loop_type = match s.loop_type {
                             LoopType::None => {
                                 if s.loop_length < 2 && len >= 2 {
@@ -5254,8 +5636,15 @@ impl App {
                             s.loop_start = 0;
                             s.loop_length = 0;
                         }
-                        eng.module.modified = true;
+                        if s.loop_type != old_type {
+                            eng.module.modified = true;
+                            changed = true;
+                        }
                     }
+                }
+                drop(eng);
+                if changed {
+                    self.record_module_undo(before);
                 }
             }
             Action::SampleBitsCycle => {
@@ -5263,11 +5652,18 @@ impl App {
                 let smp_idx = self.selected_sample;
                 let __engine_arc = Arc::clone(&self.engine);
                 let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
+                let before = eng.module.clone();
+                let mut changed = false;
                 if let Some(ins) = eng.module.instruments.get_mut(ins_idx) {
                     if let Some(s) = ins.samples.get_mut(smp_idx) {
                         s.bits = if s.bits == 8 { 16 } else { 8 };
                         eng.module.modified = true;
+                        changed = true;
                     }
+                }
+                drop(eng);
+                if changed {
+                    self.record_module_undo(before);
                 }
             }
             Action::SampleNormalize => self.sample_op(SampleOp::Normalize),

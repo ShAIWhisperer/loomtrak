@@ -1261,6 +1261,8 @@ fn pat_toolbar_button(
             2 => (0x553300, 0xCC8800, YELLOW),
             _ => (CURSOR_BG, YELLOW, WHITE),
         }
+    } else if tint == 3 {
+        (0x000014, 0x182838, DGRAY)
     } else {
         (0x000044, PANEL_LINE_DIM, LGRAY)
     };
@@ -1360,6 +1362,28 @@ fn draw_pattern_toolbar(f: &mut Frame, app: &App, spots: &mut Vec<Hotspot>) {
         Action::ToggleEditMode,
     );
     x += 70;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        38,
+        "UNDO",
+        false,
+        if app.can_undo() { 0 } else { 3 },
+        Action::Undo,
+    );
+    x += 40;
+    pat_toolbar_button(
+        f,
+        spots,
+        x,
+        38,
+        "REDO",
+        false,
+        if app.can_redo() { 0 } else { 3 },
+        Action::Redo,
+    );
+    x += 40;
     let sel_txt = match app.pattern_sel {
         Some(sel) => {
             let (r0, r1, c0, c1) = sel.bounds();
@@ -3706,6 +3730,32 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     for (i, line) in tips.iter().take(5).enumerate() {
         f.text_lim(ix, iy + 77 + i as i32 * 10, line, 0x446688, 38);
     }
+    // Global Undo/Redo buttons always available at the bottom of the Inspector.
+    let uy = iy + ih - 14;
+    let undo_label = format!("UNDO {}  Ctrl+Z", app.undo.len());
+    let redo_label = format!("REDO {}  Ctrl+Y", app.redo.len());
+    f.button(
+        648,
+        uy,
+        146,
+        12,
+        &undo_label,
+        if app.can_undo() { LGRAY } else { DGRAY },
+        0x000044,
+        false,
+    );
+    spot(spots, 648, uy, 146, 12, Action::Undo);
+    f.button(
+        802,
+        uy,
+        146,
+        12,
+        &redo_label,
+        if app.can_redo() { LGRAY } else { DGRAY },
+        0x000044,
+        false,
+    );
+    spot(spots, 802, uy, 146, 12, Action::Redo);
 }
 
 /// Live sample-preview waveform: loop region shading, grid, two-tone waveform
