@@ -353,6 +353,9 @@ jobs:
 
           ## What's new
 
+          - New persistent sidebar **INSTRUMENTS** list: all 128 slots with instrument names (or first sample-name fallback), sample counts, click/wheel selection and scrollbar; makes module-author instrument and sample-name messages visible at a glance
+          - Removed the duplicate sidebar ORDERS panel: Orders stay in the deck ORDER list and the full F12 Orders screen, freeing the sidebar for instruments
+          - Updated contextual F1 help, tutorial, MANUAL reference, documentation website and screenshots for the new sidebar
           - Renoise-inspired editing: edit step (`Ctrl+1`-`9`/`0`, `Ctrl+-`/`=`), live REC with note-offs and sustain, insert/delete row, whole-track copy/cut/paste with copy scopes (`ALL`/`NOTE+INS`/`NOTE`)
           - Pattern Tools (Fill Down, Reverse, Fade In/Out, Echo, Log Interp), pattern wrap, chord mode and clickable Pattern toolbar
           - Full Novation Launchkey Mini MK3 integration: automatic DAW setup, transport/Scene/SSM buttons, Session/Drum pads with multicolor RGB LED feedback, 8 mapped knobs with Shift modifiers

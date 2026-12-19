@@ -263,18 +263,18 @@ static PATTERN_BLOCKS: &[HelpBlock] = &[
         "PATTERN TOOLBAR + CH BAR",
         Tone::Accent,
     ),
-    b(0.68, 0.11, 0.32, 0.25, "SIDE: ORDERS", Tone::Sidebar),
+    b(0.68, 0.11, 0.32, 0.25, "INSTRUMENTS", Tone::Sidebar),
     b(0.68, 0.36, 0.32, 0.34, "MIXER + MSTR", Tone::Sidebar),
     b(0.68, 0.70, 0.32, 0.18, "INSPECTOR", Tone::Sidebar),
     b(0.00, 0.90, 0.66, 0.10, "STATUS BAR", Tone::Status),
 ];
 static PATTERN_ITEMS: &[HelpItem] = &[
     i("Top bar / transport", "F5 song, F6 pattern, F7 from cursor, F8 stop, P pause; REC arms live record; ? HELP opens this overlay."),
-    i("Deck", "Current instrument/sample + waveform; order/pattern, row, speed, BPM, global volume, engine mode and scope."),
+    i("Deck", "Current instrument/sample, waveform and deck order list; pattern, speed, BPM, global volume, engine and scope."),
     i("Tabs", "Switch editors: F2 Pattern, F3 Instrument, F4 Sample, F12 Orders, MATRIX arranger, JAM clip launcher."),
     i("Pattern grid", "Rows x channels: note, instrument, volume, effect columns. Amber border = EDIT, red = REC. Click or arrows/Tab."),
     i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP copy scope, CHORD, EDIT; < > and thumb scroll up to 32 channels."),
-    i("Sidebar Orders", "Click or wheel to jump orders; * selects, > plays, ~ queues. Fast navigation on every screen."),
+    i("Sidebar Instruments", "All 128 slots with names/sample counts; click or wheel selects one (author messages live here)."),
     i("Sidebar Mixer", "Per-channel volume number/fader 0-200% (click number resets 100%), VU, M mute, S solo; MSTR sets master."),
     i("Inspector", "Live state: order/pattern/row/channel, current cell, selection, clipboard, undo depth, follow and tools."),
     i("Status bar", "Hints/messages on the left; octave, channel, instrument, edit step, EDIT/REC and copy scope on the right."),
@@ -319,7 +319,7 @@ static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Sample list & actions", "Up to 16 samples per instrument: select, Import WAV, New, Delete, Name, Sound Lab and Starter Kit."),
     i("Sample properties", "Selected sample volume, finetune, panning, relative note, loop mode, start/length and 8/16-bit storage."),
     i("Sample preview", "Bottom waveform of the selected sample with loop markers; piano keys Z-M / Q-U preview the sound."),
-    i("Sidebar", "Persistent Orders, Mixer faders/MSTR and live Instrument Inspector. The help overlay sits above them."),
+    i("Sidebar", "Persistent Instruments list (click/wheel selects), Mixer faders/MSTR and Inspector; help sits above."),
     i("Status bar", "Context hints and messages; right side shows instrument/sample counts and active envelope."),
 ];
 static INSTRUMENT_KEYS: &[HelpKey] = &[
@@ -383,7 +383,7 @@ static SAMPLE_ITEMS: &[HelpItem] = &[
     i("Edit operations", "Normalize, Reverse, Crop, Silence, Fade In/Out, Amp +/-, LoopSel and LoopOff act on the selection."),
     i("Sample parameters", "Name, Volume, Finetune, Panning, Relative Note, Loop mode and 8/16-bit Bits. Click a field and type digits."),
     i("Stats strip", "Frames, duration at C-4, peak/RMS/DC, zero crossings, loop details and selection percentage."),
-    i("Sidebar", "Persistent Orders, Mixer (faders/M/S/MSTR) and Sample Inspector; F1 help overlays without losing edits."),
+    i("Sidebar", "Persistent Instruments list, Mixer faders/M/S/MSTR and Sample Inspector; help overlays without losing edits."),
     i("Status bar", "Hints, recent messages and active numeric field info; piano keys always audition the selected sample."),
 ];
 static SAMPLE_KEYS: &[HelpKey] = &[
@@ -422,7 +422,7 @@ static ORDERS_ITEMS: &[HelpItem] = &[
     i("Order actions", "+Ord / -Ord add or remove slots; Up/Down reorder; New creates a pattern; Exp MOD / Exp WAV open exporters."),
     i("Pattern + transport", "Order pattern assigns Pxx to the selected slot; Pattern rows changes by 4; Play Song/Pattern/From Cursor."),
     i("Engine & export notes", "MOD export: 4 channels, 31 samples, 64 rows, 8-bit samples, warnings for unsupported effects; limits clamp."),
-    i("Sidebar", "Orders mirror the list; Mixer faders/M/S/MSTR and Inspector stay available on every screen."),
+    i("Sidebar", "Orders stay in the deck list and this F12 screen; sidebar shows Instruments, Mixer faders/M/S/MSTR and Inspector."),
     i("Status bar", "Hints and recent messages; right side shows selected order/pattern information."),
 ];
 static ORDERS_KEYS: &[HelpKey] = &[
@@ -464,7 +464,7 @@ static ARRANGER_ITEMS: &[HelpItem] = &[
     i("Arranger actions", "+Slot/-Slot add/remove slots; Up/Down move; Pick edits selected cell; To Pat bakes slot; Save Proj writes .loomtrak."),
     i("Matrix grid", "Row = song slot/order, column = channel. Pxx slot's primary pattern; *Pxx borrowed pattern; OFF silenced. Red = playing."),
     i("Channel bar", "< > arrows, track click and thumb drag scroll 7 visible channels of up to 32; shared with the Pattern screen."),
-    i("Sidebar", "Orders, Mixer faders/M/S/MSTR and Inspector remain available; F1 help sits above and preserves edits."),
+    i("Sidebar", "Instruments, Mixer faders/M/S/MSTR and Inspector stay available; F1 help sits above and preserves edits."),
     i("Status bar", "Hints and messages; inspector shows selected slot, primary pattern, current lane and store format."),
 ];
 static ARRANGER_KEYS: &[HelpKey] = &[
@@ -498,7 +498,7 @@ static JAM_ITEMS: &[HelpItem] = &[
     i("Clip grid", "40 clips/page = song orders/slots. Click queues the clip for the next pattern boundary; Shift+click launches now."),
     i("Jam panel", "STATE/CLIP/NEXT readout, PLAY/STOP, page << >>, scale lock/root/scale and current preview note; tips at the bottom."),
     i("Scale lock", "LOCK snaps piano-key previews to root + scale (Chromatic, Minor, Major, Dorian, Penta Min/Maj); octave is shared."),
-    i("Sidebar & status", "Orders/Mixer/Inspector stay live; status shows hints and selected clip/scale summary."),
+    i("Sidebar & status", "Instruments, Mixer and Inspector stay live; status shows hints and selected clip/scale summary."),
 ];
 static JAM_KEYS: &[HelpKey] = &[
     k("Space", "Play selected / stop Jam"),
@@ -528,7 +528,7 @@ static HELP_ITEMS: &[HelpItem] = &[
     i("Top bar / tabs", "MANUAL is this full cheat-sheet screen; click tabs or press F2-F4/F12 to return to editors."),
     i("Left columns", "Global keys, mouse/window tips, Mixer/MSTR, block tips and engine/export notes; scroll down for more sections."),
     i("Right columns", "Pattern editor keys, piano mapping, volume-column commands, effect letters, Live Jam and sample operations."),
-    i("Sidebar", "Orders, Mixer and Inspector remain visible on the manual screen too; contextual help overlays above it."),
+    i("Sidebar", "Instruments, Mixer and Inspector remain visible on the manual screen; contextual help overlays above it."),
     i("Status bar", "Hints and messages. Press F1 or `? HELP` on any screen/dialog for the visual contextual guide."),
 ];
 static HELP_KEYS: &[HelpKey] = &[
@@ -574,7 +574,7 @@ static TUTORIAL_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport and editors stay reachable; Ctrl+T returns to the tour at the same lesson."),
     i("Lesson card", "Title, explanation, TRY IT checklist and KEYS strip. OPEN jumps to the editor the lesson describes."),
     i("Footer controls", "PREV/NEXT move lessons, OPEN <screen> opens the linked editor, EXIT TOUR (Esc) returns to Pattern."),
-    i("Sidebar", "Orders, Mixer and Inspector remain live; F1 opens contextual help for this lesson."),
+    i("Sidebar", "Instruments, Mixer and Inspector remain live; F1 opens contextual help for this lesson."),
     i("Status bar", "Hints and lesson navigation reminders; tutorial progress is remembered while LoomTrak stays open."),
 ];
 static TUTORIAL_KEYS: &[HelpKey] = &[

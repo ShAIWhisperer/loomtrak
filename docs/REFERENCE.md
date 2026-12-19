@@ -122,7 +122,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Esc` | Close dialog / cancel numeric edit / clear selection / stop playback / back to pattern |
 | Help overlay `Left`/`Right`/`Up`/`Down`, `PgUp`/`PgDn`, wheel | Previous / next contextual help topic |
 | Help overlay `Esc` / `F1` | Close help and return to the screen/dialog untouched |
-| Mouse wheel over sidebar | Orders list steps selection; mixer pages 10-channel banks |
+| Mouse wheel over sidebar | Instruments list steps selection; mixer pages 10-channel banks |
 | Sidebar mixer volume bar / numeric readout | Drag channel fader 0–200%; click the number to reset that channel to 100% |
 | Sidebar `MSTR` strip | Drag master output 0–200%; `-`/`+` step 5%; click the percentage to reset 100% |
 | Window edges/corners | Resize freely; 16:9 content scales with aspect-fit letterboxing |
@@ -524,6 +524,12 @@ dialog for headless screenshots/tests.
 
 ### Instrument editor
 
+- The persistent sidebar **INSTRUMENTS** panel lists all 128 instrument slots
+  (`01`–`80` hex) with instrument names (or first sample name when unnamed) and
+  non-empty sample counts. Click or wheel to select an instrument; the list
+  scrolls to follow selection and supports scrollbar click/drag. Unused slots
+  show `--`. Instrument names include MOD sample names, making embedded module
+  author messages easy to read.
 - Click the envelope graph to add a point (envelopes switch on automatically);
   drag points to edit them. Points stay sorted by tick; `Delete` removes the
   selected point (minimum two points remain).
@@ -575,13 +581,13 @@ dialog for headless screenshots/tests.
 | Mouse buttons | `+Ord`, `-Ord`, `Up`, `Down`, `New`, `Exp MOD`, `Exp WAV`, pattern/rows steppers, speed/BPM/channels/restart steppers, engine toggle, transport |
 
 The left list shows every order with its pattern number, pattern length and
-non-empty event count; the playing order is highlighted red. Orders, the mixer
-and the inspector are also available in the persistent right sidebar on every
-screen, and the orders and mixer panels extend to the full available height.
-The sidebar mixer combines per-channel 0–200% volume readouts and draggable
-faders, Mute/Solo buttons, VU meters, and a footer **MSTR** strip for 0–200%
-master output. Default 100% master is unity gain; values above 100% boost quiet
-material while the soft limiter protects the output.
+non-empty event count; the playing order is highlighted red. On every screen
+the deck **ORDER** list provides quick order selection/jumps (click or wheel),
+so the persistent sidebar is free for the **INSTRUMENTS** list, **MIXER** and
+**INSPECTOR**. The sidebar mixer combines per-channel 0–200% volume readouts
+and draggable faders, Mute/Solo buttons, VU meters, and a footer **MSTR** strip
+for 0–200% master output. Default 100% master is unity gain; values above 100%
+boost quiet material while the soft limiter protects the output.
 
 ### Song Arranger / Pattern Matrix (`MATRIX` / `Ctrl+Shift+M`)
 
@@ -794,7 +800,7 @@ sustain/loop, panning/volume effects, ping-pong playback, pattern
 editing/undo/block copy/paste/transpose/interpolation, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
-Jam clip launch/queue/paging/scale lock, sidebar orders/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,
+Jam clip launch/queue/paging/scale lock, sidebar instrument list/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,
 FX Assist catalog/parameter mapping/BCD rows/slider dragging/keyboard flow and
 apply/undo, Guided Tutorial navigation/targets/lesson memory, Song Info metadata and author/tracker editing, pause/resume freezing and resume state, interactive scrollbars (click/drag/wheel across files, orders, pattern rows and lane picker), Song Arranger lane resolution, per-channel engine playback,
 slot insert/copy/remove/canonicalization, `.loomtrak` project round-trips,

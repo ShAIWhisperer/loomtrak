@@ -38,7 +38,7 @@ the MANUAL tab has the full reference; every dialog also has a ? help button):
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
     F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
     Ctrl+F toggles playback follow
-    Window: resizable 16:9; persistent sidebar has orders, mixer (M/S) and inspector.
+    Window: resizable 16:9; persistent sidebar has instruments, mixer (M/S/MSTR) and inspector.
     Pattern: channel bar below rows scrolls channels (drag/click/arrows, Shift+Tab prev).
     WAV export runs in the background with a progress dialog and Cancel (Esc).
     Pattern: Enter opens FX Assist (named effects, sliders, presets), Space=edit mode,

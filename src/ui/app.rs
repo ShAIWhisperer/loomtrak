@@ -229,6 +229,7 @@ pub enum Action {
     SamplePrev,
     SampleNext,
     OrderSelect(usize),
+    InstrumentSelect(usize),
     ChannelMute(usize),
     ChannelSolo(usize),
     /// Dedicated sidebar mixer buttons: never remapped by Shift.
@@ -589,7 +590,7 @@ pub enum ScrollTarget {
     PatternRows,
     FileList,
     OrdersMain,
-    SidebarOrders,
+    SidebarInstruments,
     DeckOrders,
     LanePicker,
 }
@@ -635,8 +636,8 @@ pub struct App {
     pub selected_order: usize,
     pub order_scroll: usize,
     pub deck_order_scroll: usize,
-    /// Independent viewport offset for the persistent sidebar Orders list.
-    pub side_order_scroll: usize,
+    /// Independent viewport offset for the persistent sidebar Instruments list.
+    pub side_instr_scroll: usize,
     /// When true the pattern editor follows the playing order and row.
     pub follow_playback: bool,
     /// Pattern block selection and clipboard.
@@ -758,7 +759,7 @@ impl App {
             selected_order: 0,
             order_scroll: 0,
             deck_order_scroll: 0,
-            side_order_scroll: 0,
+            side_instr_scroll: 0,
             follow_playback: true,
             pattern_sel: None,
             pattern_clip: None,
@@ -2235,6 +2236,17 @@ impl App {
             self.selected_field = None;
             self.num_edit = None;
         }
+        let total = {
+            let eng = self.lock();
+            eng.module.instruments.len().min(MAX_INSTRUMENTS).max(1)
+        };
+        let idx = (self.selected_instrument as usize - 1).min(total - 1);
+        self.side_instr_scroll = visible_scroll_offset(
+            self.side_instr_scroll,
+            idx,
+            total,
+            SIDEBAR_INSTRUMENTS_VISIBLE,
+        );
     }
 
     pub fn select_sample(&mut self, idx: usize) {
@@ -2296,15 +2308,6 @@ impl App {
         } else if self.selected_order >= self.deck_order_scroll + DECK_ORDER_VISIBLE {
             self.deck_order_scroll = self.selected_order + 1 - DECK_ORDER_VISIBLE;
         }
-        let max_side_scroll = len.saturating_sub(SIDEBAR_ORDERS_VISIBLE);
-        if self.side_order_scroll > max_side_scroll {
-            self.side_order_scroll = max_side_scroll;
-        }
-        if self.selected_order < self.side_order_scroll {
-            self.side_order_scroll = self.selected_order;
-        } else if self.selected_order >= self.side_order_scroll + SIDEBAR_ORDERS_VISIBLE {
-            self.side_order_scroll = self.selected_order + 1 - SIDEBAR_ORDERS_VISIBLE;
-        }
     }
 
     /// Apply a scrollbar offset to one of the order lists, keeping the selected
@@ -2317,7 +2320,6 @@ impl App {
         }
         let visible = match target {
             ScrollTarget::OrdersMain => ORDERS_VISIBLE,
-            ScrollTarget::SidebarOrders => SIDEBAR_ORDERS_VISIBLE,
             ScrollTarget::DeckOrders => DECK_ORDER_VISIBLE,
             _ => return,
         };
@@ -2337,7 +2339,6 @@ impl App {
         };
         match target {
             ScrollTarget::OrdersMain => self.order_scroll = s,
-            ScrollTarget::SidebarOrders => self.side_order_scroll = s,
             ScrollTarget::DeckOrders => self.deck_order_scroll = s,
             _ => {}
         }
@@ -2349,13 +2350,31 @@ impl App {
             len,
             DECK_ORDER_VISIBLE,
         );
-        self.side_order_scroll = visible_scroll_offset(
-            self.side_order_scroll,
-            self.selected_order,
-            len,
-            SIDEBAR_ORDERS_VISIBLE,
-        );
         self.clamp_selection();
+    }
+
+    /// Apply the sidebar instrument scrollbar offset, keeping the selected
+    /// instrument inside the visible window.
+    pub fn apply_instrument_scroll(&mut self, offset: usize) {
+        let total = {
+            let eng = self.lock();
+            eng.module.instruments.len().min(MAX_INSTRUMENTS).max(1)
+        };
+        let visible = SIDEBAR_INSTRUMENTS_VISIBLE;
+        let s = offset.min(total.saturating_sub(visible));
+        let last = (s + visible - 1).min(total - 1);
+        let sel = (self.selected_instrument.saturating_sub(1) as usize).min(total - 1);
+        let new_sel = if sel < s {
+            s
+        } else if sel > last {
+            last
+        } else {
+            sel
+        };
+        self.side_instr_scroll = s;
+        self.select_instrument((new_sel + 1) as u8);
+        self.side_instr_scroll =
+            visible_scroll_offset(self.side_instr_scroll, new_sel, total, visible);
     }
 
     /// Apply the pattern vertical row scrollbar offset, keeping the edit cursor
@@ -3730,7 +3749,7 @@ impl App {
                 self.selected_order = 0;
                 self.order_scroll = 0;
                 self.deck_order_scroll = 0;
-                self.side_order_scroll = 0;
+                self.side_instr_scroll = 0;
                 self.cursor_row = 0;
                 self.cursor_channel = 0;
                 self.cursor_pos = 0;
@@ -4572,7 +4591,7 @@ impl App {
         self.selected_order = 0;
         self.order_scroll = 0;
         self.deck_order_scroll = 0;
-        self.side_order_scroll = 0;
+        self.side_instr_scroll = 0;
         self.cursor_row = 0;
         self.cursor_channel = 0;
         self.cursor_pos = 0;
@@ -4931,6 +4950,10 @@ impl App {
                     };
                     let _ = pat;
                 }
+            }
+            Action::InstrumentSelect(idx) => {
+                let n = (idx.min(MAX_INSTRUMENTS - 1) + 1) as u8;
+                self.select_instrument(n);
             }
             Action::OpenContextHelp => self.open_context_help(),
             Action::ContextHelpPrev => self.cycle_context_help(-1),

@@ -16,7 +16,7 @@ pub static STEPS: &[TutorialStep] = &[
         title: "WELCOME TO LOOMTRAK",
         body: &[
             "LoomTrak is a dual-engine retro tracker for XM and ProTracker MOD modules. It opens with the built-in Neon Circuit demo so you can hear something immediately.",
-            "The top bar holds transport and the XM-LIN / PT-AMI engine badge. The right sidebar keeps Orders, Mixer and Inspector visible on every screen; the area below the deck is the active editor.",
+            "The top bar holds transport and the XM-LIN / PT-AMI engine badge. The right sidebar keeps the instrument list, Mixer and Inspector visible on every screen; the area below the deck is the active editor.",
             "This tour takes about five minutes. Move with Left/Right or the buttons below. F1 opens visual context help for whatever is on screen, the MANUAL tab has the full key reference, and Ctrl+T always brings you back here.",
         ],
         try_it: &[

@@ -109,8 +109,8 @@ Examples:
 
 The window is a 960×540 logical 16:9 canvas that scales with aspect-fit
 letterboxing to any window size. Every scrollbar supports click-to-jump, thumb
-dragging and mouse wheel; the right sidebar keeps Orders, Mixer and Inspector
-visible on every screen.
+dragging and mouse wheel; the right sidebar keeps the Instruments list, Mixer
+and Inspector visible on every screen.
 
 ---
 

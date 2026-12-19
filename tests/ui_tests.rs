@@ -18,10 +18,10 @@ use loomtrak::ui::layout::{
     LANE_PICKER_SCROLL_H, LANE_PICKER_SCROLL_X, LANE_PICKER_SCROLL_Y, LANE_PICKER_VISIBLE,
     ORDERS_SCROLL_H, ORDERS_SCROLL_X, ORDERS_SCROLL_Y, ORDERS_VISIBLE, PATTERN_ROWS_SCROLL_H,
     PATTERN_ROWS_SCROLL_X, PAT_CH_ARROW_L_X, PAT_CH_ARROW_R_X, PAT_CH_TRACK_W, PAT_CH_TRACK_X,
-    PAT_GUTTER, PAT_ROWS_Y, PAT_SCROLL_Y, PAT_VISIBLE_ROWS, SIDEBAR_MASTER_BAR_W,
-    SIDEBAR_MASTER_BAR_X, SIDEBAR_MASTER_Y, SIDEBAR_MIX_ROW_H, SIDEBAR_MIX_VOL_BAR_W,
-    SIDEBAR_MIX_VOL_BAR_X, SIDEBAR_MIX_Y, SIDEBAR_ORDERS_SCROLL_H, SIDEBAR_ORDERS_SCROLL_X,
-    SIDEBAR_ORDERS_SCROLL_Y, SIDEBAR_ORDERS_VISIBLE,
+    PAT_GUTTER, PAT_ROWS_Y, PAT_SCROLL_Y, PAT_VISIBLE_ROWS, SIDEBAR_INSTRUMENTS_SCROLL_H,
+    SIDEBAR_INSTRUMENTS_SCROLL_X, SIDEBAR_INSTRUMENTS_SCROLL_Y, SIDEBAR_INSTRUMENTS_VISIBLE,
+    SIDEBAR_MASTER_BAR_W, SIDEBAR_MASTER_BAR_X, SIDEBAR_MASTER_Y, SIDEBAR_MIX_ROW_H,
+    SIDEBAR_MIX_VOL_BAR_W, SIDEBAR_MIX_VOL_BAR_X, SIDEBAR_MIX_Y,
 };
 use loomtrak::ui::render;
 use loomtrak::ui::tutorial;
@@ -1271,7 +1271,7 @@ fn scrollbars_click_drag_for_files_orders_pattern_and_lane_picker() {
     }
     app.dialog = None;
 
-    // ---- Orders lists (sidebar, deck, Orders screen) -------------------
+    // ---- Sidebar instrument list + order lists (deck, Orders screen) ---
     let mut m = Module::new(4);
     m.orders = vec![0; 70];
     let mut app = make_app(m);
@@ -1280,25 +1280,26 @@ fn scrollbars_click_drag_for_files_orders_pattern_and_lane_picker() {
         let eng = app.lock();
         render::render(&app, &eng)
     };
-    // Sidebar orders scrollbar track jump near bottom.
-    let sx = SIDEBAR_ORDERS_SCROLL_X + 3;
+    // Sidebar instrument scrollbar track jump near bottom.
+    let sx = SIDEBAR_INSTRUMENTS_SCROLL_X + 3;
     app.handle_mouse(
         sx,
-        SIDEBAR_ORDERS_SCROLL_Y + SIDEBAR_ORDERS_SCROLL_H - 8,
+        SIDEBAR_INSTRUMENTS_SCROLL_Y + SIDEBAR_INSTRUMENTS_SCROLL_H - 8,
         true,
         false,
         None,
     );
     app.handle_mouse(
         sx,
-        SIDEBAR_ORDERS_SCROLL_Y + SIDEBAR_ORDERS_SCROLL_H - 8,
+        SIDEBAR_INSTRUMENTS_SCROLL_Y + SIDEBAR_INSTRUMENTS_SCROLL_H - 8,
         false,
         false,
         None,
     );
-    assert!(app.side_order_scroll > 0);
-    assert!(app.selected_order >= app.side_order_scroll);
-    assert!(app.selected_order < app.side_order_scroll + SIDEBAR_ORDERS_VISIBLE);
+    assert!(app.side_instr_scroll > 0);
+    let sel_idx = app.selected_instrument as usize - 1;
+    assert!(sel_idx >= app.side_instr_scroll);
+    assert!(sel_idx < app.side_instr_scroll + SIDEBAR_INSTRUMENTS_VISIBLE);
 
     // Deck order scrollbar.
     let dx = DECK_ORDER_SCROLL_X + 3;
@@ -1426,7 +1427,7 @@ fn scrollbars_click_drag_for_files_orders_pattern_and_lane_picker() {
 }
 
 #[test]
-fn sidebar_orders_mixer_and_inspector_are_interactive() {
+fn sidebar_instruments_mixer_and_inspector_are_interactive() {
     let mut m = build_demo_song();
     m.channels = 26;
     let mut app = make_app(m);
@@ -1436,34 +1437,62 @@ fn sidebar_orders_mixer_and_inspector_are_interactive() {
     };
     assert_eq!(frame.px.len(), SCREEN_W * SCREEN_H);
     app.hotspots = spots;
-    // The sidebar orders list is clickable for every visible order.
-    let order_spot = app
+    // Orders live in the deck order list + F12 screen; the sidebar is now the
+    // instrument list (no duplicate order box in the sidebar).
+    assert!(app
         .hotspots
         .iter()
-        .find(|h| h.action == Action::OrderSelect(2) && h.x >= 640)
+        .any(|h| h.action == Action::OrderSelect(2) && h.x >= 432 && h.x < 536));
+    assert!(!app
+        .hotspots
+        .iter()
+        .any(|h| matches!(h.action, Action::OrderSelect(_)) && h.x >= 640));
+    // The sidebar instrument list is clickable for every visible instrument.
+    let ins_spot = app
+        .hotspots
+        .iter()
+        .find(|h| h.action == Action::InstrumentSelect(2) && h.x >= 640)
         .cloned()
-        .expect("sidebar order hotspot");
+        .expect("sidebar instrument hotspot");
     app.handle_mouse(
-        order_spot.x + order_spot.w / 2,
-        order_spot.y + order_spot.h / 2,
+        ins_spot.x + ins_spot.w / 2,
+        ins_spot.y + ins_spot.h / 2,
         true,
         false,
         None,
     );
     app.handle_mouse(
-        order_spot.x + order_spot.w / 2,
-        order_spot.y + order_spot.h / 2,
+        ins_spot.x + ins_spot.w / 2,
+        ins_spot.y + ins_spot.h / 2,
         false,
         false,
         None,
     );
-    assert_eq!(app.selected_order, 2);
+    assert_eq!(app.selected_instrument, 3);
+    assert_eq!(app.selected_sample, 0);
 
-    // Wheel over the sidebar orders steps selection.
+    // Wheel over the sidebar instrument list steps selection.
     app.handle_mouse(700, 60, false, false, Some((0.0, -1.0)));
-    assert_eq!(app.selected_order, 3);
+    assert_eq!(app.selected_instrument, 4);
     app.handle_mouse(700, 60, false, false, Some((0.0, 1.0)));
-    assert_eq!(app.selected_order, 2);
+    assert_eq!(app.selected_instrument, 3);
+
+    // Selecting a far instrument auto-scrolls the sidebar list to expose it.
+    app.select_instrument(60);
+    assert_eq!(app.selected_instrument, 60);
+    assert!(app.side_instr_scroll > 0);
+    let sel_idx = 59usize;
+    assert!(sel_idx >= app.side_instr_scroll);
+    assert!(sel_idx < app.side_instr_scroll + SIDEBAR_INSTRUMENTS_VISIBLE);
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    app.hotspots = spots;
+    assert!(app
+        .hotspots
+        .iter()
+        .any(|h| matches!(h.action, Action::InstrumentSelect(idx) if idx == 59) && h.x >= 640));
 
     // Mixer sidebar pages channels with the wheel and shares ch_page with deck.
     assert_eq!(app.ch_page, 0);

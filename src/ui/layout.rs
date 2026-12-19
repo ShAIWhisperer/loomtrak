@@ -20,9 +20,9 @@ pub const SIDEBAR_X: i32 = 640;
 pub const SIDEBAR_Y: i32 = 16;
 pub const SIDEBAR_W: i32 = 320;
 pub const SIDEBAR_H: i32 = 508;
-pub const SIDEBAR_ORDERS_Y: i32 = 18;
-pub const SIDEBAR_ORDERS_H: i32 = 166;
-pub const SIDEBAR_ORDERS_VISIBLE: usize = 15;
+pub const SIDEBAR_INSTRUMENTS_Y: i32 = 18;
+pub const SIDEBAR_INSTRUMENTS_H: i32 = 166;
+pub const SIDEBAR_INSTRUMENTS_VISIBLE: usize = 15;
 pub const SIDEBAR_MIXER_Y: i32 = 188;
 pub const SIDEBAR_MIXER_H: i32 = 188;
 pub const SIDEBAR_MIX_CHANNELS: usize = 10;
@@ -254,7 +254,7 @@ pub fn visible_scroll_offset(
 }
 
 // Scrollbar geometry (shared by rendering and mouse hit-testing) and helpers.
-pub const SIDEBAR_ORDERS_ROW_H: i32 = 9;
+pub const SIDEBAR_INSTRUMENTS_ROW_H: i32 = 9;
 pub const PATTERN_ROWS_SCROLL_X: i32 = 632;
 pub const PATTERN_ROWS_SCROLL_W: i32 = 8;
 pub const PATTERN_ROWS_SCROLL_H: i32 = PAT_VISIBLE_ROWS as i32 * PAT_ROW_H;
@@ -269,10 +269,11 @@ pub const ORDERS_SCROLL_Y: i32 = 162;
 pub const ORDERS_SCROLL_W: i32 = 7;
 pub const ORDERS_SCROLL_H: i32 = ORDERS_VISIBLE as i32 * ORDERS_ROW_H;
 
-pub const SIDEBAR_ORDERS_SCROLL_X: i32 = SIDEBAR_X + 2 + (SIDEBAR_W - 4) - 10;
-pub const SIDEBAR_ORDERS_SCROLL_Y: i32 = SIDEBAR_ORDERS_Y + 12;
-pub const SIDEBAR_ORDERS_SCROLL_W: i32 = 7;
-pub const SIDEBAR_ORDERS_SCROLL_H: i32 = SIDEBAR_ORDERS_VISIBLE as i32 * SIDEBAR_ORDERS_ROW_H;
+pub const SIDEBAR_INSTRUMENTS_SCROLL_X: i32 = SIDEBAR_X + 2 + (SIDEBAR_W - 4) - 10;
+pub const SIDEBAR_INSTRUMENTS_SCROLL_Y: i32 = SIDEBAR_INSTRUMENTS_Y + 12;
+pub const SIDEBAR_INSTRUMENTS_SCROLL_W: i32 = 7;
+pub const SIDEBAR_INSTRUMENTS_SCROLL_H: i32 =
+    SIDEBAR_INSTRUMENTS_VISIBLE as i32 * SIDEBAR_INSTRUMENTS_ROW_H;
 
 // File browser modal (720x400 centered) inner list scrollbar.
 pub const FILE_SCROLL_X: i32 = 820;

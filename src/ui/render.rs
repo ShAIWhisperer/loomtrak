@@ -2612,7 +2612,7 @@ fn draw_orders(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
         "MOD export: 4 channels, 31 samples, 64 rows.",
         "Samples convert to 8-bit; bad FX are warned.",
         "Over-limit orders/patterns are clamped.",
-        "Sidebar ORDERS jumps fast; wheel scrolls.",
+        "Deck ORDER list jumps fast; wheel scrolls.",
     ];
     for (i, line) in notes.iter().enumerate() {
         f.text_lim(258, 412 + i as i32 * 12, line, 0x6688AA, 46);
@@ -3048,49 +3048,39 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     f.fill(SIDEBAR_X, SIDEBAR_Y, SIDEBAR_W, SIDEBAR_H, 0x00000C);
     f.vline(SIDEBAR_X, SIDEBAR_Y, SIDEBAR_H, PANEL_LINE);
 
-    // ---- Orders ---------------------------------------------------------
+    // ---- Instruments ----------------------------------------------------
     let ox = 642;
-    let oy = SIDEBAR_ORDERS_Y;
+    let oy = SIDEBAR_INSTRUMENTS_Y;
     let ow = 316;
-    let oh = SIDEBAR_ORDERS_H;
-    let total = module.orders.len();
-    f.panel(ox, oy, ow, oh, &format!("ORDERS ({:02X})", total), YELLOW);
-    let visible = SIDEBAR_ORDERS_VISIBLE;
-    let mut scroll = app.side_order_scroll.min(total.saturating_sub(visible));
-    let ensure = |s: &mut usize, idx: usize| {
-        if idx < *s {
-            *s = idx;
-        } else if idx >= *s + visible {
-            *s = idx + 1 - visible;
-        }
-    };
-    if total > 0 {
-        ensure(&mut scroll, app.selected_order.min(total - 1));
-    }
-    let playing_order = if eng.playing && matches!(eng.mode, PlayMode::Song | PlayMode::Jam) {
-        Some(eng.song_pos)
-    } else {
-        None
-    };
-    if let Some(po) = playing_order {
-        if po < total && app.follow_playback {
-            ensure(&mut scroll, po);
-        }
-    }
+    let oh = SIDEBAR_INSTRUMENTS_H;
+    let total = module.instruments.len().min(MAX_INSTRUMENTS).max(1);
+    let visible = SIDEBAR_INSTRUMENTS_VISIBLE;
+    let selected_idx = (app.selected_instrument.saturating_sub(1) as usize).min(total - 1);
+    let scroll = app.side_instr_scroll.min(total.saturating_sub(visible));
+    let first = scroll + 1;
+    let last = (scroll + visible).min(total);
+    f.panel(
+        ox,
+        oy,
+        ow,
+        oh,
+        &format!("INSTRUMENTS {:02X}-{:02X}/{:02X}", first, last, total),
+        YELLOW,
+    );
     let ly = oy + 12;
-    let rh = SIDEBAR_ORDERS_ROW_H;
+    let rh = SIDEBAR_INSTRUMENTS_ROW_H;
     for i in 0..visible {
-        let oi = scroll + i;
-        if oi >= total {
+        let idx = scroll + i;
+        if idx >= total {
             break;
         }
+        let ins = &module.instruments[idx];
+        let sel = idx == selected_idx;
         let ry = ly + i as i32 * rh;
-        let sel = oi == app.selected_order;
-        let play = playing_order == Some(oi);
-        let queued = eng.playing && eng.mode == PlayMode::Jam && eng.queued_jam_order == Some(oi);
-        let bg = if play {
-            PLAY_BG
-        } else if sel {
+        let has_any = ins.has_samples()
+            || !ins.name.is_empty()
+            || ins.samples.iter().any(|s| !s.name.is_empty());
+        let bg = if sel {
             CURSOR_BG
         } else if i % 2 == 0 {
             0x000C1C
@@ -3098,47 +3088,58 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
             PANEL_BG
         };
         f.fill(ox + 2, ry, ow - 14, rh, bg);
-        if play || queued {
-            f.fill(ox + 2, ry, 2, rh, LRED);
+        if sel {
+            f.fill(ox + 2, ry, 2, rh, YELLOW);
         }
-        let pat_idx = module.orders[oi] as usize;
-        let (rows, events) = module
-            .pattern_at(pat_idx)
-            .map(|p| (p.rows, p.cells.iter().filter(|c| !c.is_empty()).count()))
-            .unwrap_or((0, 0));
-        let marker = if play {
-            ">"
-        } else if queued {
-            "~"
-        } else if sel {
-            "*"
+        let marker = if sel { ">" } else { " " };
+        let display_name = if !ins.name.is_empty() {
+            ins.name.as_str()
+        } else if let Some(s) = ins.samples.iter().find(|s| !s.name.is_empty()) {
+            s.name.as_str()
+        } else if ins.has_samples() {
+            "(unnamed)"
         } else {
-            " "
+            "--"
+        };
+        let sc = if ins.has_samples() {
+            let n = ins.samples.iter().filter(|s| !s.data.is_empty()).count();
+            format!("{:>2}s", n)
+        } else {
+            "   ".to_string()
         };
         let txt = format!(
-            "{} {:02X} P{:02X} {:3}r {:4}ev",
-            marker, oi, pat_idx, rows, events
+            "{} {:02X} {:<22} {}",
+            marker,
+            idx + 1,
+            take_chars(display_name, 22),
+            sc
         );
-        f.text(
-            ox + 5,
+        let col = if sel {
+            YELLOW
+        } else if has_any {
+            LGRAY
+        } else {
+            DGRAY
+        };
+        f.text(ox + 5, ry, &txt, col);
+        spot(
+            spots,
+            ox + 2,
             ry,
-            &txt,
-            if play || queued || sel { YELLOW } else { LGRAY },
+            ow - 14,
+            rh,
+            Action::InstrumentSelect(idx),
         );
-        spot(spots, ox + 2, ry, ow - 14, rh, Action::OrderSelect(oi));
     }
     f.scrollbar_v(
-        SIDEBAR_ORDERS_SCROLL_X,
-        SIDEBAR_ORDERS_SCROLL_Y,
-        SIDEBAR_ORDERS_SCROLL_W,
-        SIDEBAR_ORDERS_SCROLL_H,
+        SIDEBAR_INSTRUMENTS_SCROLL_X,
+        SIDEBAR_INSTRUMENTS_SCROLL_Y,
+        SIDEBAR_INSTRUMENTS_SCROLL_W,
+        SIDEBAR_INSTRUMENTS_SCROLL_H,
         total,
         visible,
         scroll,
     );
-    if total == 0 {
-        f.text(ox + 6, ly + 2, "(no orders)", DGRAY);
-    }
 
     // ---- Mixer ----------------------------------------------------------
     let my = SIDEBAR_MIXER_Y;
@@ -3956,7 +3957,7 @@ fn draw_help(f: &mut Frame) {
         ("WINDOW & SIDEBAR", YELLOW),
         ("Drag any edge/corner to resize; 16:9.", LGRAY),
         ("Default opens 1920x1080 (960x540 x2).", LGRAY),
-        ("Orders sidebar: click or wheel.", LGRAY),
+        ("Instruments sidebar: click/wheel.", LGRAY),
         ("Mixer: drag vol bars, M/S, wheel page.", LGRAY),
         ("MSTR = master; click value resets 100%.", LGRAY),
         ("", BLACK),

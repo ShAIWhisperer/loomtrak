@@ -68,7 +68,14 @@ and **`F8`** to stop.
   tour is available from `Ctrl+T` and listed on the MANUAL screen.
 - **Main editor (left, 640 px logical):** the active screen.
 - **Persistent right sidebar:**
-  - **ORDERS** list with playing/queued/selected markers (click or wheel).
+  - **INSTRUMENTS** — scrollable list of all 128 instrument slots (`01`–`80`
+    hex) with each instrument's name (or its first sample name when unnamed)
+    and non-empty sample count. The active instrument is highlighted and marked
+    `>`; click a row or use the wheel to select it, drag the scrollbar or click
+    its track to browse. Unused slots show `--`. This is also the fastest way to
+    read instrument-name messages and credits embedded in XM/MOD modules (MOD
+    sample names appear as instrument names too). Order navigation lives in the
+    deck **ORDER** list and the full `F12 ORDERS` screen.
   - **MIXER** — 10 channels per page: channel, note, instrument, numeric
     volume + draggable fader (0–200%; click the number to reset 100%), VU,
     **M** (always mutes) and **S** (always solos). The bottom **MSTR** strip
@@ -79,10 +86,10 @@ and **`F8`** to stop.
 - **Status bar (bottom, full width):** contextual hints, recent status
   messages and right-side cursor/engine information.
 
-**Scrollbars:** every list scrollbar (file browser, Orders list, sidebar/deck
-orders, Pattern rows, Lane picker) supports clicking the track to jump,
-dragging the thumb, and the mouse wheel over the list. Pattern/Arranger channel
-bars additionally have `<`/`>` arrow buttons.
+**Scrollbars:** every list scrollbar (file browser, Orders list, sidebar
+instrument list, deck order list, Pattern rows, Lane picker) supports clicking
+the track to jump, dragging the thumb, and the mouse wheel over the list.
+Pattern/Arranger channel bars additionally have `<`/`>` arrow buttons.
 
 ### Contextual help (`F1`, `?` buttons and `MANUAL`)
 
@@ -454,8 +461,10 @@ snapshot.
 
 ### Instrument editor
 
-- 80 visible instrument slots (up to 128 in the file); `Ctrl+Up/Down` or the
-  `<` / `>` buttons change instrument. `Rename` sets the instrument name.
+- 128 instrument slots (displayed in hex `01`–`80`); `Ctrl+Up/Down`, the
+  `<` / `>` buttons, or clicking/wheeling the sidebar **INSTRUMENTS** list
+  change instrument. `Rename` sets the instrument name. The sidebar list shows
+  instrument names (falling back to the first sample name) and sample counts.
 - **Preview:** with no numeric field active, play the piano keys
   (`Z S X D C V G B H N J M` / `Q 2 W 3 E R 5 T 6 Y 7 U`, octave with `[`/`]`)
   to audition the selected instrument. Volume/panning envelopes and

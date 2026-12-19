@@ -2620,13 +2620,14 @@ impl App {
                 if self.dialog.is_some() {
                     return None;
                 }
-                let (orders, rows) = {
+                let (orders, rows, instruments) = {
                     let a = Arc::clone(&self.engine);
                     let eng = a.lock().unwrap_or_else(|p| p.into_inner());
                     let pat_idx = self.current_pattern_index(&eng.module);
                     (
                         eng.module.orders.len(),
                         eng.module.pattern_at(pat_idx).map(|p| p.rows).unwrap_or(64),
+                        eng.module.instruments.len().min(MAX_INSTRUMENTS).max(1),
                     )
                 };
                 match target {
@@ -2672,20 +2673,22 @@ impl App {
                             offset,
                         ))
                     }
-                    ScrollTarget::SidebarOrders => {
-                        let visible = SIDEBAR_ORDERS_VISIBLE;
+                    ScrollTarget::SidebarInstruments => {
+                        let visible = SIDEBAR_INSTRUMENTS_VISIBLE;
+                        let sel = (self.selected_instrument.saturating_sub(1) as usize)
+                            .min(instruments.saturating_sub(1));
                         let offset = visible_scroll_offset(
-                            self.side_order_scroll,
-                            self.selected_order,
-                            orders,
+                            self.side_instr_scroll,
+                            sel,
+                            instruments,
                             visible,
                         );
                         Some((
-                            SIDEBAR_ORDERS_SCROLL_X,
-                            SIDEBAR_ORDERS_SCROLL_Y,
-                            SIDEBAR_ORDERS_SCROLL_W,
-                            SIDEBAR_ORDERS_SCROLL_H,
-                            orders,
+                            SIDEBAR_INSTRUMENTS_SCROLL_X,
+                            SIDEBAR_INSTRUMENTS_SCROLL_Y,
+                            SIDEBAR_INSTRUMENTS_SCROLL_W,
+                            SIDEBAR_INSTRUMENTS_SCROLL_H,
+                            instruments,
                             visible,
                             offset,
                         ))
@@ -2724,7 +2727,7 @@ impl App {
             ScrollTarget::LanePicker,
             ScrollTarget::PatternRows,
             ScrollTarget::OrdersMain,
-            ScrollTarget::SidebarOrders,
+            ScrollTarget::SidebarInstruments,
             ScrollTarget::DeckOrders,
         ] {
             if let Some((rx, ry, rw, rh, total, visible, offset)) = self.scrollbar_geometry(target)
@@ -2748,8 +2751,11 @@ impl App {
                 };
                 self.set_pattern_rows_scroll_from_bar(offset, rows);
             }
-            ScrollTarget::OrdersMain | ScrollTarget::SidebarOrders | ScrollTarget::DeckOrders => {
+            ScrollTarget::OrdersMain | ScrollTarget::DeckOrders => {
                 self.apply_order_scroll(target, offset);
+            }
+            ScrollTarget::SidebarInstruments => {
+                self.apply_instrument_scroll(offset);
             }
             ScrollTarget::FileList => {
                 if let Some(Dialog::File(st)) = self.dialog.as_mut() {
@@ -3076,16 +3082,15 @@ impl App {
         }
         // Persistent sidebar: orders list steps selection; mixer pages channels.
         if x >= SIDEBAR_X && y >= SIDEBAR_Y && y < SIDEBAR_Y + SIDEBAR_H {
-            if y >= SIDEBAR_ORDERS_Y && y < SIDEBAR_ORDERS_Y + SIDEBAR_ORDERS_H {
-                let len = self.lock().module.orders.len();
-                if len > 0 {
-                    if self.lock().playing && self.follow_playback {
-                        self.follow_playback = false;
-                        self.set_status("Playback follow paused (Ctrl+F to resume)");
-                    }
-                    let n = (self.selected_order as i32 + dir).clamp(0, len as i32 - 1) as usize;
-                    self.select_order(n);
-                }
+            if y >= SIDEBAR_INSTRUMENTS_Y && y < SIDEBAR_INSTRUMENTS_Y + SIDEBAR_INSTRUMENTS_H {
+                let total = {
+                    let eng = self.lock();
+                    eng.module.instruments.len().min(MAX_INSTRUMENTS).max(1)
+                };
+                let cur =
+                    (self.selected_instrument.saturating_sub(1) as i32).clamp(0, total as i32 - 1);
+                let next = (cur + dir).clamp(0, total as i32 - 1) as u8 + 1;
+                self.select_instrument(next);
             } else if y >= SIDEBAR_MIXER_Y && y < SIDEBAR_MIXER_Y + SIDEBAR_MIXER_H {
                 let channels = self.lock().module.channels.max(1);
                 let pages = channels.div_ceil(SIDEBAR_MIX_CHANNELS).max(1);

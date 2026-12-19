@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-informational.svg)](Cargo.toml)
+[![Version 0.4.1](https://img.shields.io/badge/version-0.4.1-informational.svg)](Cargo.toml)
 [![Tests: 108 passing](https://img.shields.io/badge/tests-108%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
@@ -112,12 +112,14 @@ mode.
   gain with 0–200% master and per-channel mixer faders.
 - **FullHD-ready resizable VGA UI** — a 960×540 logical 16:9 canvas that opens
   at 1920×1080 and scales with aspect-fit letterboxing to any window size. A
-  persistent right sidebar keeps playable **Orders**, a 10-channel **Mixer**
-  with per-channel volume readouts/faders (0–200%), **M** (mute) and **S**
-  (solo) buttons plus a **MSTR** master-output strip, and a context
-  **Inspector** visible on every screen. Every scrollbar supports click-to-jump,
-  thumb dragging and mouse wheel. A top-bar **`? HELP F1`** button opens
-  contextual help from anywhere.
+  persistent right sidebar keeps a scrollable **INSTRUMENTS** list (all 128
+  slots with names and sample counts, click/wheel to select — handy for reading
+  module-author messages; deck **ORDER** list and `F12` handle song order), a
+  10-channel **Mixer** with per-channel volume readouts/faders (0–200%), **M**
+  (mute) and **S** (solo) buttons plus a **MSTR** master-output strip, and a
+  context **Inspector** visible on every screen. Every scrollbar supports
+  click-to-jump, thumb dragging and mouse wheel. A top-bar **`? HELP F1`**
+  button opens contextual help from anywhere.
 - **Contextual visual help (`F1` / `?`)** — Bitwig-inspired overlay that
   explains exactly what is on screen: an annotated schematic with numbered
   pins, a plain-language legend for every region, and key/mouse shortcuts.

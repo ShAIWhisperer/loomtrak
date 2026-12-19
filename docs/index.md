@@ -26,7 +26,7 @@ export to XM, MOD and WAV.
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v0.4.0</span>
+<span class="lt-pill">v0.4.1</span>
 </div>
 
 </div>
@@ -86,6 +86,8 @@ discoverable.
     Design mono samples offline with Synth, Drum and FX models, preview them
     raw or from MIDI, and Add/Replace them into instruments. The 28-instrument
     Starter Kit provides drums, basses, leads, pads and FX — all procedural.
+    The sidebar **INSTRUMENTS** list shows all 128 slots with names and sample
+    counts, so instrument-name credits and MOD sample names are always visible.
 
     [:octicons-arrow-right-24: Instruments & samples](USER_GUIDE.md#6-instruments-f3-and-samples-f4)
 
