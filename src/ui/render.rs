@@ -23,7 +23,7 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
         Screen::Pattern => draw_pattern(&mut f, app, eng, &mut spots),
         Screen::Instrument => {
             draw_instrument(&mut f, app, eng, &mut spots);
-            draw_instrument_bottom(&mut f, app, eng);
+            draw_instrument_bottom(&mut f, app, eng, &mut spots);
         }
         Screen::Sample => {
             draw_sample(&mut f, app, eng, &mut spots);
@@ -710,8 +710,8 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
     f.hline(0, STATUS_Y, SCREEN_W as i32, PANEL_LINE);
     let default_hint = match app.screen {
         Screen::Pattern => "Enter FX  Space Edit  Ctrl+1-9 Step  Ctrl+R Rec  Ins=Line",
-        Screen::Instrument => "Piano keys preview. Starter Kit / Sound Lab buttons.",
-        Screen::Sample => "Piano keys preview. Drag wave=select; top lane=loop.",
+        Screen::Instrument => "Piano keys/Space preview. Starter Kit / Sound Lab.",
+        Screen::Sample => "Piano keys/Space preview. Drag wave=select; top lane=loop.",
         Screen::Orders => "Up/Dn order  Left/Right pattern  Ins/Del add/remove",
         Screen::Arranger => "Enter pick  Del prim  O off  Ins +slot  U new pat  Ctrl+Del -slot",
         Screen::Jam => "Space play/stop  Enter launch  Click=queue  Shift+click=now",
@@ -2171,6 +2171,12 @@ fn draw_sample(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
                     f.pixel(x0, yy, LCYAN);
                     f.pixel(x1, yy, LCYAN);
                 }
+            }
+            // Live playhead while this sample is previewing (piano keys/Space/PLAY).
+            if let Some(pos) = eng.preview_sample_pos(ins_num, app.selected_sample) {
+                let px = sample_to_px(pos.round() as usize, len, wx + 1, ww - 2);
+                f.vline(px, body_y, body_h - 1, YELLOW);
+                f.fill(px - 1, body_y, 3, 2, WHITE);
             }
         } else {
             f.text_center(wx + ww / 2, wy + wh / 2, "SAMPLE IS EMPTY", DGRAY);
@@ -3702,7 +3708,121 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     }
 }
 
-fn draw_instrument_bottom(f: &mut Frame, app: &App, eng: &Engine) {
+/// Live sample-preview waveform: loop region shading, grid, two-tone waveform
+/// and an animated playhead. Used by the Instrument screen bottom preview.
+#[allow(clippy::too_many_arguments)]
+fn draw_preview_waveform(
+    f: &mut Frame,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    smp: &Sample,
+    selection: Option<(usize, usize)>,
+    play_frame: Option<f64>,
+) {
+    if w <= 0 || h <= 0 || smp.data.is_empty() {
+        return;
+    }
+    let len = smp.data.len();
+    f.fill(x, y, w, h, 0x000810);
+    // Loop region background.
+    if smp.has_valid_loop() {
+        let x0 = sample_to_px(smp.loop_start as usize, len, x, w).clamp(x, x + w - 1);
+        let x1 = sample_to_px(smp.loop_end(), len, x, w).clamp(x, x + w - 1);
+        let (a, b) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        f.fill(a, y, (b - a).max(1), h, 0x0A2038);
+    }
+    // Selection background (normally empty on F3, kept in sync with F4).
+    if let Some((a, b)) = selection {
+        if b > a && b <= len {
+            let x0 = sample_to_px(a, len, x, w).clamp(x, x + w - 1);
+            let x1 = sample_to_px(b, len, x, w).clamp(x, x + w - 1);
+            f.fill(x0.min(x1), y, (x1 - x0).abs().max(1), h, 0x272600);
+        }
+    }
+    // Subtle grid + center/quarter lines.
+    for k in 1..8 {
+        f.vline(x + k * w / 8, y, h, 0x0E1E32);
+    }
+    let cy = y + h / 2;
+    f.hline(x, cy, w, 0x183654);
+    f.hline(x, y + h / 4, w, 0x0A182A);
+    f.hline(x, y + 3 * h / 4, w, 0x0A182A);
+
+    // Two-tone min/max waveform: muted teal body with bright cyan peak edges.
+    let amp = (h as f32 / 2.0 - 2.0).max(1.0);
+    for px in 0..w {
+        let start = px as usize * len / w as usize;
+        let mut end = (px as usize + 1) * len / w as usize;
+        if end <= start {
+            end = (start + 1).min(len);
+        }
+        if start >= len {
+            break;
+        }
+        let mut mn = f32::INFINITY;
+        let mut mx = f32::NEG_INFINITY;
+        for &v in &smp.data[start..end.min(len)] {
+            if v < mn {
+                mn = v;
+            }
+            if v > mx {
+                mx = v;
+            }
+        }
+        if !mn.is_finite() {
+            continue;
+        }
+        let y0 = cy - (mx.clamp(-1.0, 1.0) * amp).round() as i32;
+        let y1 = cy - (mn.clamp(-1.0, 1.0) * amp).round() as i32;
+        let (ya, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        if yb - ya >= 2 {
+            f.vline(x + px, ya + 1, yb - ya - 1, 0x187E8E);
+            f.pixel(x + px, ya, LCYAN);
+            f.pixel(x + px, yb, LCYAN);
+        } else {
+            f.vline(x + px, ya, yb - ya + 1, LCYAN);
+        }
+    }
+
+    // Loop boundary markers (dashed) on top of waveform.
+    if smp.has_valid_loop() {
+        let x0 = sample_to_px(smp.loop_start as usize, len, x, w).clamp(x, x + w - 1);
+        let x1 = sample_to_px(smp.loop_end(), len, x, w).clamp(x, x + w - 1);
+        for yy in (y..y + h).step_by(3) {
+            f.pixel(x0, yy, LBLUE);
+            f.pixel(x1, yy, LBLUE);
+        }
+        f.fill(x0.saturating_sub(1).max(x), y, 3, 3, LBLUE);
+        f.fill(x1.saturating_sub(1).max(x), y, 3, 3, LBLUE);
+    }
+
+    // Selection edges.
+    if let Some((a, b)) = selection {
+        if b > a && b <= len {
+            let x0 = sample_to_px(a, len, x, w).clamp(x, x + w - 1);
+            let x1 = sample_to_px(b, len, x, w).clamp(x, x + w - 1);
+            f.vline(x0, y, h, YELLOW);
+            f.vline(x1, y, h, YELLOW);
+        }
+    }
+
+    // Animated playhead.
+    if let Some(pos) = play_frame {
+        let frac = (pos / len as f64).clamp(0.0, 0.999_999);
+        let px = x + (frac * (w - 1) as f64).round() as i32;
+        let px = px.clamp(x, x + w - 1);
+        // Dark 1px shadow, then bright line and a top cap.
+        if px + 1 < x + w {
+            f.vline(px + 1, y, h, 0x4A3D00);
+        }
+        f.vline(px, y, h, YELLOW);
+        f.fill((px - 2).max(x), y, 5.min(x + w - (px - 2).max(x)), 3, WHITE);
+    }
+}
+
+fn draw_instrument_bottom(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     let module = &eng.module;
     let ins_num = app.current_instrument_number();
     let ins = &module.instruments[(ins_num - 1) as usize];
@@ -3710,44 +3830,105 @@ fn draw_instrument_bottom(f: &mut Frame, app: &App, eng: &Engine) {
     let y = BOTTOM_PANEL_Y;
     let w = MAIN_W - 8;
     let h = BOTTOM_PANEL_H;
+    let smp = ins.samples.get(app.selected_sample);
+    let title_name = smp
+        .map(|s| {
+            if s.name.is_empty() {
+                "(unnamed)"
+            } else {
+                s.name.as_str()
+            }
+        })
+        .unwrap_or("(no sample)");
     f.panel(
         x,
         y,
         w,
         h,
-        &format!("SAMPLE PREVIEW  SMP {:02X}", app.selected_sample),
+        &format!(
+            "SAMPLE PREVIEW  SMP {:02X}  {}",
+            app.selected_sample,
+            take_chars(title_name, 22)
+        ),
         YELLOW,
     );
     let wx = x + 6;
-    let wy = y + 14;
     let ww = w - 12;
-    let wh = h - 20;
-    f.fill(wx, wy, ww, wh, 0x000810);
-    f.rect(wx, wy, ww, wh, PANEL_LINE_DIM);
-    match ins.samples.get(app.selected_sample) {
+    match smp {
         Some(s) if !s.data.is_empty() => {
             let len = s.data.len();
             let sel = app.wave_sel.filter(|(a, b)| *b <= len && b > a);
-            draw_waveform_view(f, wx + 1, wy + 1, ww - 2, wh - 2, &s.data, sel, LCYAN, true);
-            if s.has_valid_loop() {
-                let x0 = sample_to_px(s.loop_start as usize, len, wx + 1, ww - 2);
-                let x1 = sample_to_px(s.loop_end(), len, wx + 1, ww - 2);
-                for yy in (wy + 2..wy + wh - 1).step_by(4) {
-                    f.pixel(wx + 1 + x0, yy, LCYAN);
-                    f.pixel(wx + 1 + x1, yy, LCYAN);
-                }
-            }
-            let nm = if s.name.is_empty() {
-                "(unnamed)"
+            let play_pos = eng.preview_sample_pos(ins_num, app.selected_sample);
+            let playing = play_pos.is_some();
+            let loop_txt = if s.has_valid_loop() {
+                format!(
+                    "LOOP {} {}+{}",
+                    s.loop_type.label(),
+                    s.loop_start,
+                    s.loop_length
+                )
             } else {
-                s.name.as_str()
+                "ONE-SHOT".to_string()
             };
-            f.text_bg(wx + 4, wy + 4, &take_chars(nm, 28), WHITE, Some(0x000810));
+            let info = if let Some(pos) = play_pos {
+                let pct = ((pos / len as f64) * 100.0).round() as i32;
+                format!(
+                    "PLAY  FRAME {:05}/{} ({:3}%)  {}",
+                    pos.round() as usize,
+                    len,
+                    pct,
+                    loop_txt
+                )
+            } else {
+                let secs = len as f64 / 8363.0;
+                format!("READY  LEN {} fr  {:.2}s  {}", len, secs, loop_txt)
+            };
+            let bw = 100;
+            let bx = wx + ww - bw;
+            let by = y + 12;
+            f.text_lim(
+                wx,
+                y + 14,
+                &info,
+                if playing { YELLOW } else { LGRAY },
+                ((bx - 8 - wx) / 8).max(8) as usize,
+            );
+            f.button(
+                bx,
+                by,
+                bw,
+                13,
+                if playing {
+                    "STOP [Space]"
+                } else {
+                    "PLAY [Space]"
+                },
+                WHITE,
+                0x000066,
+                playing,
+            );
+            spot(spots, bx, by, bw, 13, Action::ToggleSamplePreview);
+
+            let wy = y + 28;
+            let wh = h - 34;
+            f.fill(wx, wy, ww, wh, 0x000810);
+            draw_preview_waveform(f, wx + 1, wy + 1, ww - 2, wh - 2, s, sel, play_pos);
+            f.rect(wx, wy, ww, wh, PANEL_LINE_DIM);
+            // Clicking the waveform itself toggles preview too.
+            spot(spots, wx, wy, ww, wh, Action::ToggleSamplePreview);
         }
         Some(_) => {
+            let wy = y + 14;
+            let wh = h - 20;
+            f.fill(wx, wy, ww, wh, 0x000810);
+            f.rect(wx, wy, ww, wh, PANEL_LINE_DIM);
             f.text_center(wx + ww / 2, wy + wh / 2 - 4, "EMPTY SAMPLE", DGRAY);
         }
         None => {
+            let wy = y + 14;
+            let wh = h - 20;
+            f.fill(wx, wy, ww, wh, 0x000810);
+            f.rect(wx, wy, ww, wh, PANEL_LINE_DIM);
             f.text_center(wx + ww / 2, wy + wh / 2 - 8, "NO SAMPLE SELECTED", DGRAY);
             f.text_center(
                 wx + ww / 2,
@@ -3981,7 +4162,7 @@ fn draw_help(f: &mut Frame) {
         ("SAMPLE EDITOR OPS", YELLOW),
         ("Drag wave=select; loop lane=loop.", LGRAY),
         ("Norm Reverse Crop Silence Fade Amp.", LGRAY),
-        ("LoopSel=selection; LoopOff=off.", LGRAY),
+        ("Space=preview; LoopSel=sel LoopOff=off", LGRAY),
         ("", BLACK),
         ("FILES & CLI", YELLOW),
         ("Enter confirm; Backspace parent; Tab.", LGRAY),

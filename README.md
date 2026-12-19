@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.4.1](https://img.shields.io/badge/version-0.4.1-informational.svg)](Cargo.toml)
-[![Tests: 108 passing](https://img.shields.io/badge/tests-108%20passing-brightgreen.svg)](#testing)
+[![Version 0.4.2](https://img.shields.io/badge/version-0.4.2-informational.svg)](Cargo.toml)
+[![Tests: 110 passing](https://img.shields.io/badge/tests-110%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -156,7 +156,10 @@ mode.
   can be exported with `loomtrak samplepack DIR` as mono WAVs + `starter.xm`.
   **Sound Lab** (`Ctrl+Shift+D` or the header button) is an offline sample
   designer with Synth, Drum and FX presets, waveform preview, live raw-sample
-  audition, and Add/Replace into the selected instrument.
+  audition, and Add/Replace into the selected instrument. On `F3`, the bottom
+  **SAMPLE PREVIEW** panel has a shaded loop region, two-tone waveform, live
+  moving playhead and **PLAY/STOP [Space]** (click the waveform too); `F4`
+  shows the same live playhead on its waveform editor.
 - **MIDI keyboard input** — USB/MIDI keyboards are detected automatically at
   startup (all available input ports). Notes preview the selected instrument or
   sample, apply envelopes/auto-vibrato, and step-record into the pattern when
@@ -268,7 +271,7 @@ Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 108 tests: 61 unit + 47 UI integration
+cargo test                     # 110 tests: 62 unit + 48 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -390,7 +393,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    47 integration tests for editing, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    48 integration tests for editing, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, Launchkey mapping/LEDs, edit/record modes, live recording, transport, mixer volume/master controls, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -424,7 +427,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 108 tests: 61 library unit tests + 47 UI integration tests
+cargo test          # 110 tests: 62 library unit tests + 48 UI integration tests
 cargo test --release
 cargo build --release
 ```

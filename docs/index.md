@@ -26,7 +26,7 @@ export to XM, MOD and WAV.
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v0.4.1</span>
+<span class="lt-pill">v0.4.2</span>
 </div>
 
 </div>

@@ -614,6 +614,53 @@ impl Engine {
         self.raw_preview = None;
     }
 
+    /// Effective frame position of a playing sample preview, for drawing a
+    /// live playhead in the sample preview/editor. Returns `None` when that
+    /// instrument/sample is not currently previewing or a one-shot ended.
+    pub fn preview_sample_pos(&self, instrument: u8, sample_idx: usize) -> Option<f64> {
+        let pv = self.preview.as_ref()?;
+        if pv.instrument != instrument || pv.sample_idx != sample_idx {
+            return None;
+        }
+        let smp = self
+            .module
+            .instrument(instrument)?
+            .samples
+            .get(sample_idx)?;
+        let len = smp.data.len() as f64;
+        if len <= 0.0 || pv.pos < 0.0 {
+            return None;
+        }
+        let mut pos = pv.pos;
+        if smp.has_valid_loop() {
+            let ls = smp.loop_start as f64;
+            let ll = smp.loop_length as f64;
+            match smp.loop_type {
+                LoopType::Forward => {
+                    if pos >= ls + ll {
+                        pos = ls + (pos - ls).rem_euclid(ll);
+                    }
+                }
+                LoopType::PingPong => {
+                    let period = 2.0 * ll;
+                    if pos >= ls + period {
+                        pos = ls + (pos - ls).rem_euclid(period);
+                    }
+                    if pos >= ls {
+                        let u = pos - ls;
+                        if u >= ll {
+                            pos = ls + period - 1.0 - u;
+                        }
+                    }
+                }
+                LoopType::None => {}
+            }
+        } else if pos >= len {
+            return None;
+        }
+        Some(pos.clamp(0.0, (len - 1.0).max(0.0)))
+    }
+
     /// Preview an in-memory sample directly (Sound Lab preview) without
     /// modifying the module instrument/sample list.
     pub fn preview_raw_sample(&mut self, sample: Sample, note: u8) {
@@ -902,7 +949,7 @@ impl Engine {
         let mut ch = self.channels[ch_idx];
         let linear = self.module.linear();
         let ins_idx = ch.instrument.saturating_sub(1) as usize;
-        let ins = self.module.instruments.get(ins_idx).cloned();
+        let ins = self.module.instruments.get(ins_idx);
 
         let mut vol_env_factor = 1.0f32;
         let mut pan_env_value: Option<i32> = None;
@@ -2598,6 +2645,56 @@ mod tests {
         assert!(rms > 0.005, "rms too low: {rms}");
         assert!(peak <= 1.0, "output must stay clipped: {peak}");
         assert!(out.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn preview_sample_pos_tracks_and_wraps_loops() {
+        let mut m = Module::new(1);
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: vec![0.25, -0.25, 0.25, -0.25],
+                volume: 64,
+                loop_start: 0,
+                loop_length: 4,
+                loop_type: LoopType::None,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        // One-shot: position advances and disappears after the sample ends.
+        let mut e = Engine::new(m.clone(), 8363);
+        e.preview_sample_on(1, 0, 49);
+        assert_eq!(e.preview_sample_pos(1, 0), Some(0.0));
+        let mut buf = [0.0f32; 4];
+        e.render(&mut buf); // 2 frames -> pos 2
+        let p = e.preview_sample_pos(1, 0).expect("one-shot preview active");
+        assert!((p - 2.0).abs() < 0.01, "one-shot pos was {p}");
+        let mut buf = [0.0f32; 2 * 8];
+        e.render(&mut buf);
+        assert_eq!(e.preview_sample_pos(1, 0), None);
+
+        // Forward loop wraps the playhead inside the loop region.
+        m.instruments[0].samples[0].loop_type = LoopType::Forward;
+        let mut e = Engine::new(m.clone(), 8363);
+        e.preview_sample_on(1, 0, 49);
+        let mut buf = vec![0.0f32; 2 * 6];
+        e.render(&mut buf); // raw pos 6 -> 6 mod 4 = 2
+        let p = e.preview_sample_pos(1, 0).expect("forward loop active");
+        assert!((p - 2.0).abs() < 0.01, "forward loop pos was {p}");
+
+        // Ping-pong loop bounces back inside the loop region.
+        m.instruments[0].samples[0].loop_type = LoopType::PingPong;
+        let mut e = Engine::new(m, 8363);
+        e.preview_sample_on(1, 0, 49);
+        let mut buf = vec![0.0f32; 2 * 6];
+        e.render(&mut buf); // raw pos 6 -> bounce 1
+        let p = e
+            .preview_sample_pos(1, 0)
+            .expect("ping-pong preview active");
+        assert!((p - 1.0).abs() < 0.01, "ping-pong pos was {p}");
+        assert_eq!(e.preview_sample_pos(2, 0), None);
     }
 
     #[test]

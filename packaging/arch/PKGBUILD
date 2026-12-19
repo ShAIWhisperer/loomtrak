@@ -6,7 +6,7 @@
 # (pkgver is updated automatically by the release workflow to match the tag.)
 
 pkgname=loomtrak
-pkgver=0.4.1
+pkgver=0.4.2
 pkgrel=1
 pkgdesc="Dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules"
 arch=('x86_64')

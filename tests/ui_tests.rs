@@ -4263,3 +4263,42 @@ fn every_context_help_topic_renders_and_dialogs_expose_help_button() {
     app.dialog = Some(Dialog::WavExport);
     check(&mut app, HelpTarget::WavExport);
 }
+
+#[test]
+fn instrument_sample_preview_toggle_playhead_and_space() {
+    let mut app = make_app(build_demo_song());
+    app.screen = Screen::Instrument;
+    // The F3 preview panel exposes the PLAY/STOP button + clickable waveform.
+    assert!(click_spot(&mut app, Action::ToggleSamplePreview));
+    assert!(app.sample_preview_active);
+    let p0 = app
+        .lock()
+        .preview_sample_pos(1, 0)
+        .expect("sample preview active");
+    let mut buf = vec![0.0f32; 2 * 1000];
+    app.lock().render(&mut buf);
+    let p1 = app
+        .lock()
+        .preview_sample_pos(1, 0)
+        .expect("sample preview still active");
+    assert!(p1 > p0, "playhead should advance: {p0} -> {p1}");
+
+    // Space stops and restarts the selected sample preview.
+    app.handle_keys(&[Key::Space], false, false);
+    assert!(!app.sample_preview_active);
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+    app.handle_keys(&[Key::Space], false, false);
+    assert!(app.sample_preview_active);
+    assert!(app.lock().preview_sample_pos(1, 0).is_some());
+
+    // Switching screens stops the looping sample audition.
+    app.execute_action(Action::Tab(Screen::Sample));
+    assert!(!app.sample_preview_active);
+    assert!(app.lock().preview_sample_pos(1, 0).is_none());
+
+    // Space works on the Sample screen too.
+    app.handle_keys(&[Key::Space], false, false);
+    assert!(app.sample_preview_active);
+    app.handle_keys(&[Key::Space], false, false);
+    assert!(!app.sample_preview_active);
+}

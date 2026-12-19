@@ -217,7 +217,17 @@ impl App {
         if !still_keyboard {
             self.release_live_recorded(LiveNoteSource::Keyboard);
         }
-        if self.preview_active && self.midi_active_note.is_none() && !still_keyboard {
+        if self.sample_preview_active {
+            let still_active = {
+                let eng = self.lock();
+                eng.preview_sample_pos(self.selected_instrument, self.selected_sample)
+                    .is_some()
+            };
+            if !still_active {
+                self.lock().stop_preview();
+                self.sample_preview_active = false;
+            }
+        } else if self.preview_active && self.midi_active_note.is_none() && !still_keyboard {
             self.lock().stop_preview();
             self.preview_active = false;
             self.preview_note = None;
@@ -225,9 +235,10 @@ impl App {
     }
 
     fn stop_preview_if_active(&mut self) {
-        if self.preview_active {
+        if self.preview_active || self.sample_preview_active {
             self.lock().stop_preview();
             self.preview_active = false;
+            self.sample_preview_active = false;
             self.preview_note = None;
         }
         self.midi_active_note = None;
@@ -800,6 +811,7 @@ impl App {
                 eng.preview_note_on(self.selected_instrument, note);
             }
         }
+        self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
     }
@@ -841,6 +853,7 @@ impl App {
                 eng.preview_note_on(self.selected_instrument, note);
             }
         }
+        self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
         true
@@ -1153,6 +1166,7 @@ impl App {
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                     eng.preview_note_on(self.selected_instrument, note);
                 }
+                self.sample_preview_active = false;
                 self.preview_active = true;
                 self.preview_note = Some(note);
                 self.record_live_note(note, LiveNoteSource::Keyboard);
@@ -1359,6 +1373,7 @@ impl App {
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                     eng.preview_note_on(self.selected_instrument, note);
                 }
+                self.sample_preview_active = false;
                 self.preview_active = true;
                 self.preview_note = Some(note);
                 if self.edit_mode {
@@ -1770,6 +1785,10 @@ impl App {
             }
             return;
         }
+        if key == Key::Space {
+            self.toggle_sample_preview();
+            return;
+        }
         // Piano keys preview the selected instrument; envelope shortcuts use Shift
         // because plain S/V/E (and others) are musical keys.
         if shift {
@@ -1871,6 +1890,10 @@ impl App {
                     }
                 }
             }
+            return;
+        }
+        if key == Key::Space {
+            self.toggle_sample_preview();
             return;
         }
         if self.preview_sample_piano_key(key) {

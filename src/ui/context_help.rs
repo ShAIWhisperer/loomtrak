@@ -318,7 +318,7 @@ static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Sample map", "96-note map: each note points to a sample slot; click a cell to cycle which sample that note plays."),
     i("Sample list & actions", "Up to 16 samples per instrument: select, Import WAV, New, Delete, Name, Sound Lab and Starter Kit."),
     i("Sample properties", "Selected sample volume, finetune, panning, relative note, loop mode, start/length and 8/16-bit storage."),
-    i("Sample preview", "Bottom waveform of the selected sample with loop markers; piano keys Z-M / Q-U preview the sound."),
+    i("Sample preview", "Live preview: PLAY/Space starts or stops; moving playhead, shaded loop region; piano keys also preview."),
     i("Sidebar", "Persistent Instruments list (click/wheel selects), Mixer faders/MSTR and Inspector; help sits above."),
     i("Status bar", "Context hints and messages; right side shows instrument/sample counts and active envelope."),
 ];
@@ -331,6 +331,7 @@ static INSTRUMENT_KEYS: &[HelpKey] = &[
     k("Shift+E/S/L", "Toggle ON / SUS / LOOP"),
     k("Ctrl+I", "Import WAV sample"),
     k("Ctrl+Up/Down", "Prev / next instrument"),
+    k("Space", "Play / stop sample preview"),
 ];
 
 static SAMPLE_BLOCKS: &[HelpBlock] = &[
@@ -384,7 +385,7 @@ static SAMPLE_ITEMS: &[HelpItem] = &[
     i("Sample parameters", "Name, Volume, Finetune, Panning, Relative Note, Loop mode and 8/16-bit Bits. Click a field and type digits."),
     i("Stats strip", "Frames, duration at C-4, peak/RMS/DC, zero crossings, loop details and selection percentage."),
     i("Sidebar", "Persistent Instruments list, Mixer faders/M/S/MSTR and Sample Inspector; help overlays without losing edits."),
-    i("Status bar", "Hints, recent messages and active numeric field info; piano keys always audition the selected sample."),
+    i("Status bar", "Live playhead on waveform; Space/PLAY previews selected sample; piano keys audition; loop/sel stats."),
 ];
 static SAMPLE_KEYS: &[HelpKey] = &[
     k("Left / Right", "Previous / next sample"),
@@ -392,6 +393,7 @@ static SAMPLE_KEYS: &[HelpKey] = &[
     k("Delete", "Clear waveform selection"),
     k("Mouse drag", "Select range / drag loop lane"),
     k("Piano keys", "Preview selected sample"),
+    k("Space", "Play / stop sample preview"),
     k("Ctrl+I", "Import WAV sample"),
     k("F3 / F4", "Instrument / Sample screen"),
 ];

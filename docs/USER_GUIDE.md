@@ -470,6 +470,14 @@ snapshot.
   to audition the selected instrument. Volume/panning envelopes and
   auto-vibrato apply to the preview; fade-out runs after key-off during
   playback. In `F4` the keys preview the selected sample directly.
+- **Live sample preview (bottom panel):** `F3`'s **SAMPLE PREVIEW** shows the
+  selected sample with a shaded loop region, subtle grid, two-tone waveform,
+  frame/time/loop readout and a **moving playhead** while it sounds. Click
+  **PLAY [Space]** (or the waveform itself) or press `Space` to start/stop
+  auditioning the selected sample at C-4; the button switches to **STOP** while
+  playing and shows live frame/percentage. Looped samples wrap/bounce the
+  playhead inside the loop range. Piano-key/MIDI previews also move the
+  playhead when they sound the displayed sample.
 - **MIDI keyboard:** connect any USB/MIDI keyboard **before** launching
   LoomTrak — all available MIDI input ports are scanned and opened at startup
   (restart to detect newly plugged devices; use `--no-midi` to disable). Play
@@ -534,12 +542,14 @@ snapshot.
   Generated samples are ordinary mono XM samples; Add appends a sample (and
   names an empty instrument after the preset), Replace overwrites the selected
   sample index. Sample operations are not covered by pattern undo.
-- The bottom strip previews the selected sample's waveform with loop markers.
+- The bottom **SAMPLE PREVIEW** panel is a live audition view: **PLAY [Space]** or clicking the waveform starts/stops the selected sample, the loop region is shaded, and a moving playhead shows the position with a frame/percent readout. The **SAMPLE STATS** strip on F4 lists frames/duration, peak/RMS/DC, zero crossings, loop and selection details.
 
 ### Sample editor
 
 - Drag in the waveform body to select a range; the selection lane shows
   `start..end (frames)`.
+- Press `Space` to start/stop previewing the selected sample at C-4; the waveform
+  body shows a moving playhead while it sounds (piano keys preview it too).
 - Drag in the top **loop lane** to set loop start/length directly (forward
   loop); handles show the loop.
 - Operations: `Norm`, `Reverse`, `Crop` (to selection), `Silence`, `FadeIn`,

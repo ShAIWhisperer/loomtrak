@@ -100,7 +100,7 @@ pub static STEPS: &[TutorialStep] = &[
         title: "INSTRUMENTS AND SAMPLES",
         body: &[
             "F3 edits instruments: up to 16 samples each, mouse-editable volume/panning envelopes (click to add, drag to move), ON/SUS/LOOP flags, fadeout, auto-vibrato and a 96-note sample map.",
-            "F4 edits samples: drag the waveform to select, drag the top lane to create a loop, and use Norm, Reverse, Crop, Silence, FadeIn/FadeOut, Amp +/-, LoopSel and LoopOff. The bottom strip previews the sample and shows RMS/peak/loop stats.",
+            "F4 edits samples: drag the waveform to select, drag the top lane to create a loop, and use Norm, Reverse, Crop, Silence, FadeIn/FadeOut, Amp +/-, LoopSel and LoopOff. The bottom strip shows RMS/peak/loop stats and a live playhead while previewing. F3's SAMPLE PREVIEW has a shaded loop region, moving playhead and PLAY/Space button.",
             "Click Starter Kit in the Instrument or Sample header to load 28 code-generated sounds (drums, bass, leads, pads/keys, FX); it asks before replacing existing instruments. Sound Lab (Ctrl+Shift+D) opens a sample designer with Synth/Drum/FX presets, live waveform preview, Space audition and Add/Replace. Ctrl+I imports a WAV.",
         ],
         try_it: &[

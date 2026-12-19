@@ -15,14 +15,18 @@ pub struct AudioOutput {
     pub device_name: String,
 }
 
-/// Build stream configs to try in order: a low-latency fixed buffer first
-/// (256 frames ≈ 5 ms, then 512 frames ≈ 11 ms, clamped to the device's
+/// Build stream configs to try in order: a balanced fixed buffer first
+/// (1024 frames ≈ 23 ms, then 512 frames ≈ 11 ms, clamped to the device's
 /// advertised range), falling back to the platform default buffer.
+///
+/// CPAL's ALSA backend splits a fixed buffer into four periods, so 1024 gives
+/// a 256-frame period (≈ 5.8 ms at 44.1 kHz) instead of a tiny period that
+/// makes the callback easy to starve under CPU load.
 fn preferred_configs(supported: &SupportedStreamConfig) -> Vec<StreamConfig> {
     let base: StreamConfig = supported.config();
     let mut configs = Vec::new();
     if let SupportedBufferSize::Range { min, max } = *supported.buffer_size() {
-        for preferred in [256u32, 512u32] {
+        for preferred in [1024u32, 512u32] {
             let frames = preferred.clamp(min, max);
             if frames == 0 {
                 continue;
@@ -50,9 +54,10 @@ fn audio_err(err: cpal::StreamError) {
 /// Open the default output device and stream the engine in real time.
 ///
 /// The engine's mix rate is updated to the device sample rate before the
-/// stream starts. A small fixed buffer is requested first to keep keyboard
-/// auditioning responsive; if the backend rejects it, larger/default buffers
-/// are tried automatically.
+/// stream starts. A balanced fixed buffer (~23 ms) is requested first so the
+/// callback has enough slack to survive UI work and CPU contention while
+/// keeping keyboard auditioning responsive; if the backend rejects it, a
+/// 512-frame buffer and then the default buffer are tried automatically.
 pub fn start_audio(engine: Arc<Mutex<Engine>>) -> Result<AudioOutput, String> {
     let host = cpal::default_host();
     let device = host
@@ -250,7 +255,7 @@ mod tests {
             max: 4096,
         }));
         assert_eq!(configs.len(), 3);
-        assert_eq!(configs[0].buffer_size, BufferSize::Fixed(256));
+        assert_eq!(configs[0].buffer_size, BufferSize::Fixed(1024));
         assert_eq!(configs[1].buffer_size, BufferSize::Fixed(512));
         assert_eq!(configs[2].buffer_size, BufferSize::Default);
 
@@ -259,9 +264,9 @@ mod tests {
             min: 300,
             max: 400,
         }));
-        assert_eq!(configs[0].buffer_size, BufferSize::Fixed(300));
-        assert_eq!(configs[1].buffer_size, BufferSize::Fixed(400));
-        assert_eq!(configs[2].buffer_size, BufferSize::Default);
+        assert_eq!(configs.len(), 2);
+        assert_eq!(configs[0].buffer_size, BufferSize::Fixed(400));
+        assert_eq!(configs[1].buffer_size, BufferSize::Default);
 
         // Unknown range falls straight back to the backend default.
         let configs = preferred_configs(&fake_supported(SupportedBufferSize::Unknown));

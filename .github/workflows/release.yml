@@ -353,6 +353,8 @@ jobs:
 
           ## What's new
 
+          - Live **SAMPLE PREVIEW** redesign: moving playhead, shaded loop regions, two-tone waveform and grid, live frame/percentage/loop readout, clickable **PLAY/STOP [Space]** button, and matching live playhead in the F4 sample editor
+          - Audio underrun/click fixes: safer 1024-frame output buffer (four 256-frame ALSA periods, ~23 ms at 44.1 kHz) with 512-frame/default fallbacks, disk I/O moved out of the audio engine lock, and no per-tick allocation in the channel update path
           - New persistent sidebar **INSTRUMENTS** list: all 128 slots with instrument names (or first sample-name fallback), sample counts, click/wheel selection and scrollbar; makes module-author instrument and sample-name messages visible at a glance
           - Removed the duplicate sidebar ORDERS panel: Orders stay in the deck ORDER list and the full F12 Orders screen, freeing the sidebar for instruments
           - Updated contextual F1 help, tutorial, MANUAL reference, documentation website and screenshots for the new sidebar
@@ -363,7 +365,7 @@ jobs:
           - Procedural 28-instrument Starter Kit, `loomtrak samplepack` CLI exporter, and Sound Lab offline sample designer (Synth/Drum/FX)
           - Master volume (0-200%, unity default) and per-channel mixer faders, captured by background WAV export
           - Bitwig-inspired contextual visual help (`F1` / dialog `?`), annotated screen maps, `MANUAL` reference tab and updated guided tutorial
-          - Low-latency audio buffer request with fallback
+          - Balanced audio buffer (~23 ms) with fallback for responsive preview and fewer dropouts
           - Public documentation website (MkDocs Material on GitHub Pages) with a complete MIDI & Launchkey guide
           - Linux `.deb`/AppImage/tar.gz, Arch `.pkg.tar.zst`, macOS universal `.dmg`/`.zip`, and Windows installer/zip builds
 

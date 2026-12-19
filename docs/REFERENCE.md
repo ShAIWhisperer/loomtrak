@@ -538,6 +538,12 @@ dialog for headless screenshots/tests.
   sample map. Hold a key to sustain a looped sample; releasing stops it.
   Volume/panning envelopes and auto-vibrato are applied to previews; fade-out
   runs when a note is keyed off (`OFF`/`1`/`Kxx`) during pattern/song playback.
+- **Live sample preview (bottom panel):** shows the selected sample with loop
+  region shading, grid, two-tone min/max waveform, frame/duration/loop readout
+  and a moving playhead. Click **PLAY/STOP [Space]**, click the waveform, or
+  press `Space` to audition the selected sample at C-4; looped samples wrap
+  (forward) or bounce (ping-pong) the playhead inside the loop; one-shot
+  playheads disappear when the sample ends.
 - `Tab` switches between volume and panning envelopes. The `VOL`/`PAN` buttons
   select the active envelope; `ON`, `SUS`, `LOOP` toggle flags. Keyboard
   shortcuts when no field is selected: `Shift+V`/`Shift+P` select envelope,
@@ -567,7 +573,9 @@ dialog for headless screenshots/tests.
 - Numeric fields for volume, finetune, panning, rel. note, loop start and loop
   length work like the instrument-editor fields.
 - With no field selected, piano keys preview the currently selected sample
-  directly (rather than following the instrument's sample map).
+  directly (rather than following the instrument's sample map); `Space`
+  starts/stops a C-4 preview of the selected sample. The waveform body draws a
+  moving playhead while the sample sounds.
 
 ### Orders & song settings (`F12`)
 
@@ -789,7 +797,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (108 tests)
+cargo test                 # library unit tests + UI integration tests (110 tests)
 cargo build --release
 ```
 

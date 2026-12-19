@@ -201,9 +201,11 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 
 - **Audio backend:** CPAL opens an output stream; on Linux this uses ALSA
   (PipeWire systems normally provide the ALSA compatibility layer). LoomTrak
-  requests a low-latency buffer with fallback to the device default, which can
-  produce harmless ALSA `underrun occurred` warnings on some setups. If no
-  audio device is available it runs in silent clock mode.
+  requests a 1024-frame fixed buffer (~23 ms at 44.1 kHz, or four 256-frame
+  ALSA periods) with a 512-frame buffer and then the device default as
+  fallbacks. This keeps keyboard preview responsive while giving the audio
+  callback enough slack to avoid underrun clicks under CPU load. If no audio
+  device is available it runs in silent clock mode.
 - **MIDI input:** all MIDI input ports are opened at startup unless
   `--no-midi` is passed; Launchkey ports are configured automatically. See
   [MIDI & Launchkey](MIDI_AND_LAUNCHKEY.md).
@@ -216,7 +218,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 ## Testing
 
 ```bash
-cargo test               # 108 tests: 61 library unit + 47 UI integration
+cargo test               # 110 tests: 62 library unit + 48 UI integration
 cargo test --release
 cargo build --release
 ```

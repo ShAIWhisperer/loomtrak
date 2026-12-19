@@ -198,6 +198,7 @@ pub enum Action {
     Stop,
     PauseResume,
     ToggleRecord,
+    ToggleSamplePreview,
     ToggleEditMode,
     EditStepDec,
     EditStepInc,
@@ -689,6 +690,7 @@ pub struct App {
     // Input state
     pub mouse_prev_down: bool,
     pub preview_active: bool,
+    pub sample_preview_active: bool,
     pub preview_note: Option<u8>,
 
     // MIDI keyboard input state
@@ -791,6 +793,7 @@ impl App {
             redo: Vec::new(),
             mouse_prev_down: false,
             preview_active: false,
+            sample_preview_active: false,
             preview_note: None,
             midi_keys_down: Vec::new(),
             midi_sustained: Vec::new(),
@@ -840,6 +843,7 @@ impl App {
         let target = self.current_help_target();
         self.lock().stop_preview();
         self.preview_active = false;
+        self.sample_preview_active = false;
         self.preview_note = None;
         self.midi_active_note = None;
         self.mixer_drag = None;
@@ -854,6 +858,50 @@ impl App {
     pub fn cycle_context_help(&mut self, delta: i32) {
         if let Some(state) = self.context_help.as_mut() {
             state.step(delta);
+        }
+    }
+
+    /// Toggle one-shot/looped audition of the currently selected sample at
+    /// C-4 (used by the F3 sample preview PLAY button, waveform click and
+    /// Space on F3/F4). The live playhead reads the engine preview position.
+    pub fn toggle_sample_preview(&mut self) {
+        let ins = self.current_instrument_number();
+        let sample_idx = self.selected_sample;
+        let active = {
+            let eng = self.lock();
+            eng.preview_sample_pos(ins, sample_idx).is_some()
+        };
+        if active {
+            self.lock().stop_preview();
+            self.sample_preview_active = false;
+            self.preview_active = false;
+            self.preview_note = None;
+            self.set_status("Sample preview stopped");
+            return;
+        }
+        let has_sample = {
+            let eng = self.lock();
+            eng.module
+                .instrument(ins)
+                .and_then(|i| i.samples.get(sample_idx))
+                .map(|s| !s.data.is_empty())
+                .unwrap_or(false)
+        };
+        if !has_sample {
+            self.set_status("No sample to preview");
+            return;
+        }
+        let started = {
+            let mut eng = self.lock();
+            eng.preview_sample_on(ins, sample_idx, 49);
+            eng.preview_sample_pos(ins, sample_idx).is_some()
+        };
+        if started {
+            self.sample_preview_active = true;
+            self.preview_active = false;
+            self.preview_note = None;
+            self.midi_active_note = None;
+            self.set_status("Sample preview playing - PLAY/Space stops");
         }
     }
 
@@ -1440,6 +1488,7 @@ impl App {
             eng.stop_preview();
         }
         self.preview_active = false;
+        self.sample_preview_active = false;
         self.preview_note = None;
         self.midi_keys_down.clear();
         self.midi_sustained.clear();
@@ -3783,16 +3832,13 @@ impl App {
     pub fn perform_save(&mut self, path: PathBuf, mode: FileMode) {
         match mode {
             FileMode::SaveProject => {
-                let result = {
-                    let __engine_arc = Arc::clone(&self.engine);
-                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                    let r = crate::project::write_project(&path, &eng.module);
-                    if r.is_ok() {
-                        eng.module.path = Some(path.clone());
-                        eng.module.modified = false;
-                    }
-                    r
-                };
+                let module = { self.lock().module.clone() };
+                let result = crate::project::write_project(&path, &module);
+                if result.is_ok() {
+                    let mut eng = self.lock();
+                    eng.module.path = Some(path.clone());
+                    eng.module.modified = false;
+                }
                 match result {
                     Ok(()) => {
                         if let Some(parent) = path.parent() {
@@ -3812,17 +3858,16 @@ impl App {
                 }
             }
             FileMode::SaveModule => {
-                let (result, flattened) = {
-                    let __engine_arc = Arc::clone(&self.engine);
-                    let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                    let had_arranger = eng.module.has_arranger_overrides();
-                    let r = save_module(&path, &eng.module);
-                    if r.is_ok() {
-                        eng.module.path = Some(path.clone());
-                        eng.module.modified = false;
-                    }
-                    (r, had_arranger)
+                let (module, flattened) = {
+                    let eng = self.lock();
+                    (eng.module.clone(), eng.module.has_arranger_overrides())
                 };
+                let result = save_module(&path, &module);
+                if result.is_ok() {
+                    let mut eng = self.lock();
+                    eng.module.path = Some(path.clone());
+                    eng.module.modified = false;
+                }
                 match result {
                     Ok(()) => {
                         if let Some(parent) = path.parent() {
@@ -4308,6 +4353,7 @@ impl App {
             eng.stop_preview();
         }
         self.preview_active = false;
+        self.sample_preview_active = false;
         self.preview_note = None;
         self.selected_instrument = 1;
         self.selected_sample = 0;
@@ -4795,6 +4841,7 @@ impl App {
         let mut eng = a.lock().unwrap_or_else(|p| p.into_inner());
         eng.preview_note_on(self.selected_instrument, note);
         drop(eng);
+        self.sample_preview_active = false;
         self.preview_active = true;
         self.preview_note = Some(note);
     }
@@ -4804,6 +4851,12 @@ impl App {
     pub fn execute_action(&mut self, action: Action) {
         match action {
             Action::Tab(s) => {
+                if self.sample_preview_active && s != self.screen {
+                    self.lock().stop_preview();
+                    self.sample_preview_active = false;
+                    self.preview_active = false;
+                    self.preview_note = None;
+                }
                 self.screen = s;
                 self.num_edit = None;
                 self.selected_field = None;
@@ -4856,6 +4909,7 @@ impl App {
             }
             Action::PauseResume => self.toggle_pause(),
             Action::ToggleRecord => self.toggle_live_record(),
+            Action::ToggleSamplePreview => self.toggle_sample_preview(),
             Action::ToggleEditMode => self.toggle_edit_mode(),
             Action::EditStepDec => self.adjust_edit_step(-1),
             Action::EditStepInc => self.adjust_edit_step(1),
@@ -4887,6 +4941,7 @@ impl App {
                 self.lock().stop();
                 self.clear_live_record_state();
                 self.preview_active = false;
+                self.sample_preview_active = false;
                 self.preview_note = None;
                 self.set_status("Stopped");
             }
