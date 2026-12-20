@@ -2165,6 +2165,25 @@ impl App {
                     self.open_rename_tracker();
                 }
             }
+            Dialog::AudioMonitor => match key {
+                Key::Escape | Key::Enter => {
+                    self.dialog = None;
+                    self.set_status("Audio monitor closed");
+                }
+                Key::L => self.toggle_audio_limiter(),
+                Key::Left => {
+                    let idx = self.lock().limiter_ceiling_preset();
+                    self.set_audio_limiter_ceiling(idx.saturating_sub(1));
+                }
+                Key::Right => {
+                    let idx = self.lock().limiter_ceiling_preset();
+                    let max = crate::engine::LIMITER_CEILING_PRESETS.len() - 1;
+                    self.set_audio_limiter_ceiling((idx + 1).min(max));
+                }
+                Key::R => self.reset_audio_counters(),
+                Key::M => self.lower_master_five(),
+                _ => {}
+            },
         }
     }
 
@@ -3200,7 +3219,7 @@ impl App {
             return;
         }
         // Wheel over the deck's channel panel pages through 10-channel banks.
-        if x >= 536 && x < 640 && y >= DECK_Y && y < DECK_Y + DECK_H {
+        if x >= 536 && x < MAIN_W && y >= DECK_Y && y < DECK_Y + DECK_H {
             let channels = self.lock().module.channels.max(1);
             let pages = channels.div_ceil(DECK_CH_VISIBLE).max(1);
             let new_page = (self.ch_page as i32 + dir).clamp(0, pages as i32 - 1) as usize;
@@ -3385,7 +3404,7 @@ impl App {
 
         if clicked {
             if let Some((row, ch, col)) = pattern_grid_cell(
-                self.scroll_row,
+                self.pattern_view_top_row(),
                 self.pattern_scroll_offset(),
                 self.scroll_channel,
                 rows,
@@ -3434,7 +3453,7 @@ impl App {
         if self.pattern_drag_active {
             if down {
                 if let Some((row, ch, _col)) = pattern_grid_cell(
-                    self.scroll_row,
+                    self.pattern_view_top_row(),
                     self.pattern_scroll_offset(),
                     self.scroll_channel,
                     rows,
@@ -4001,7 +4020,7 @@ pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
 }
 
 fn pattern_grid_cell(
-    scroll_row: usize,
+    view_top: i32,
     scroll_offset_px: i32,
     scroll_channel: usize,
     rows: usize,
@@ -4021,8 +4040,12 @@ fn pattern_grid_cell(
     let col = ((rel_x % PAT_CELL_W) / 8).clamp(0, PAT_COLS - 1);
     let ch = scroll_channel + ch_off;
     let rel_y = (py - PAT_ROWS_Y) + scroll_offset_px.clamp(0, PAT_ROW_H - 1);
-    let row = scroll_row + (rel_y / PAT_ROW_H) as usize;
-    (ch < channels && row < rows).then_some((row, ch, col))
+    let row_i = view_top + (rel_y / PAT_ROW_H) as i32;
+    if row_i < 0 || row_i >= rows as i32 {
+        return None;
+    }
+    let row = row_i as usize;
+    (ch < channels).then_some((row, ch, col))
 }
 
 /// Convert a fader click x-coordinate into a 0..=max percentage value.

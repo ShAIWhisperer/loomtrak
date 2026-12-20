@@ -6,6 +6,7 @@
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::model::*;
 
@@ -19,9 +20,14 @@ pub const MAX_MASTER_VOLUME: u8 = 200;
 pub const DEFAULT_CHANNEL_VOLUME: u8 = 100;
 /// Highest per-channel mixer fader gain (percent).
 pub const MAX_CHANNEL_VOLUME: u8 = 200;
-/// Output ceiling of the lookahead limiter, leaving a tiny margin for
+/// Default output ceiling of the lookahead limiter, leaving a tiny margin for
 /// integer device conversion without waveshaping below the ceiling.
 const LIMITER_CEILING: f32 = 0.98;
+/// Preset limiter ceilings (linear gain) matching the UI labels
+/// `-0.2 dB`, `-1 dB`, `-3 dB`, `-6 dB`. The first value keeps the historic
+/// default ceiling of 0.98.
+pub const LIMITER_CEILING_PRESETS: [f32; 4] =
+    [LIMITER_CEILING, 0.891_250_9, 0.707_945_8, 0.501_187_2];
 /// Lookahead window of the output limiter in seconds. Two milliseconds is
 /// short enough to feel instantaneous while giving gain reduction time to
 /// ramp smoothly for every over-ceiling peak.
@@ -33,7 +39,7 @@ const LIMITER_RELEASE_SECS: f32 = 0.08;
 ///
 /// The old waveshaping soft limiter started compressing every sample above
 /// 0.8, which coloured ordinary multi-channel tracker sums. This limiter
-/// leaves anything below `LIMITER_CEILING` bit-exact and only lowers gain
+/// leaves anything below its ceiling bit-exact and only lowers gain
 /// smoothly (over the lookahead window) when a peak would exceed the ceiling,
 /// then recovers with a short exponential release. Audio is delayed by the
 /// lookahead window (about 2 ms), which is inaudible for tracker playback.
@@ -48,6 +54,8 @@ struct LookaheadLimiter {
     attack_step: f32,
     release_coeff: f32,
     lookahead: usize,
+    enabled: bool,
+    ceiling: f32,
 }
 
 impl LookaheadLimiter {
@@ -62,6 +70,8 @@ impl LookaheadLimiter {
             attack_step: 1.0,
             release_coeff: 0.0,
             lookahead: 1,
+            enabled: true,
+            ceiling: LIMITER_CEILING,
         };
         limiter.configure(sample_rate);
         limiter
@@ -90,9 +100,13 @@ impl LookaheadLimiter {
 
     #[inline]
     fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
+        if !self.enabled {
+            self.gain = 1.0;
+            return (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
+        }
         let peak = l.abs().max(r.abs());
-        let desired = if peak > LIMITER_CEILING {
-            LIMITER_CEILING / peak
+        let desired = if peak > self.ceiling {
+            self.ceiling / peak
         } else {
             1.0
         };
@@ -118,8 +132,8 @@ impl LookaheadLimiter {
         self.delay_r[self.delay_pos] = r;
         self.delay_pos = (self.delay_pos + 1) % self.delay_l.len();
         (
-            out_l.clamp(-LIMITER_CEILING, LIMITER_CEILING),
-            out_r.clamp(-LIMITER_CEILING, LIMITER_CEILING),
+            out_l.clamp(-self.ceiling, self.ceiling),
+            out_r.clamp(-self.ceiling, self.ceiling),
         )
     }
 }
@@ -517,6 +531,25 @@ pub struct Engine {
     pub scope: [f32; SCOPE_LEN],
     pub scope_pos: usize,
     limiter: LookaheadLimiter,
+    // Audio diagnostics / protection metrics
+    /// Smoothed engine render load (render time / audio buffer duration).
+    pub dsp_load: f32,
+    /// Slow-release hold envelope of the stereo peak measured before the
+    /// limiter/hard clamp (linear).
+    meter_peak: f32,
+    /// Throttled dBFS snapshot of `meter_peak` for calm UI readouts.
+    peak_display_db: f32,
+    /// Cumulative stereo frames that exceeded the limiter ceiling while the
+    /// limiter was enabled.
+    pub limiter_hits: u64,
+    /// Cumulative stereo frames above 0 dBFS that were hard-clamped because
+    /// the limiter was bypassed.
+    pub hard_clip_frames: u64,
+    /// Throttled counter snapshots for UI readouts (avoid spinning digits).
+    limiter_hits_display: u64,
+    hard_clip_frames_display: u64,
+    /// Frames accumulated toward the next 8 Hz display refresh.
+    audio_display_frames: u64,
 }
 
 impl Engine {
@@ -564,6 +597,14 @@ impl Engine {
             scope: [0.0; SCOPE_LEN],
             scope_pos: 0,
             limiter: LookaheadLimiter::new(mix_rate),
+            dsp_load: 0.0,
+            meter_peak: 0.0,
+            peak_display_db: -120.0,
+            limiter_hits: 0,
+            hard_clip_frames: 0,
+            limiter_hits_display: 0,
+            hard_clip_frames_display: 0,
+            audio_display_frames: 0,
         }
     }
 
@@ -573,6 +614,154 @@ impl Engine {
         for i in 0..self.module.channels {
             self.update_channel(i);
         }
+    }
+
+    /// Record how long the last engine render took relative to its audio
+    /// buffer duration. Called by the audio callback and silent-clock loop.
+    pub fn note_render_time(&mut self, elapsed: Duration, frames: usize) {
+        if frames == 0 || self.mix_rate == 0 {
+            return;
+        }
+        let budget = frames as f64 / self.mix_rate as f64;
+        let ratio = (elapsed.as_secs_f64() / budget.max(1e-9)) as f32;
+        if !ratio.is_finite() {
+            return;
+        }
+        let sample = ratio.clamp(0.0, 9.99);
+        // Exponential smoothing keeps the gauge readable across uneven
+        // callback sizes without hiding sustained load.
+        self.dsp_load = self.dsp_load * 0.9 + sample * 0.1;
+    }
+
+    /// Whether the lookahead limiter is currently active.
+    pub fn limiter_enabled(&self) -> bool {
+        self.limiter.enabled
+    }
+
+    /// Configured limiter ceiling (linear gain, 0..=1).
+    pub fn limiter_ceiling(&self) -> f32 {
+        self.limiter.ceiling
+    }
+
+    /// Configured limiter ceiling in dBFS (always <= 0).
+    pub fn limiter_ceiling_db(&self) -> f32 {
+        20.0 * self.limiter.ceiling.max(1e-6).log10()
+    }
+
+    /// Nearest matching ceiling preset index for UI highlighting.
+    pub fn limiter_ceiling_preset(&self) -> usize {
+        LIMITER_CEILING_PRESETS
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                (self.limiter.ceiling - **a)
+                    .abs()
+                    .total_cmp(&(self.limiter.ceiling - **b).abs())
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    /// Live limiter gain reduction in positive dB (0.0 = no reduction).
+    pub fn limiter_reduction_db(&self) -> f32 {
+        if !self.limiter.enabled {
+            return 0.0;
+        }
+        (-20.0 * self.limiter.gain.clamp(1e-6, 1.0).log10()).max(0.0)
+    }
+
+    /// Slow-release stereo peak measured before the limiter (linear).
+    pub fn meter_peak(&self) -> f32 {
+        self.meter_peak
+    }
+
+    /// Throttled/slow-release pre-limiter peak in dBFS for UI display
+    /// (-120.0 means silence / "-inf"). Refreshed at 8 Hz.
+    pub fn meter_peak_db(&self) -> f32 {
+        self.peak_display_db
+    }
+
+    /// Throttled limiter-hit counter for calm UI readouts.
+    pub fn limiter_hits_display(&self) -> u64 {
+        self.limiter_hits_display
+    }
+
+    /// Throttled hard-clip counter for calm UI readouts.
+    pub fn hard_clip_frames_display(&self) -> u64 {
+        self.hard_clip_frames_display
+    }
+
+    /// Enable or bypass the lookahead limiter. Bypassed output is hard-clamped
+    /// at 0 dBFS and any over-range frames are counted in `hard_clip_frames`.
+    pub fn set_limiter_enabled(&mut self, enabled: bool) {
+        if self.limiter.enabled != enabled {
+            self.limiter.enabled = enabled;
+            self.limiter.reset();
+        }
+    }
+
+    /// Set the limiter ceiling (linear gain, clamped to 0.05..=1.0).
+    pub fn set_limiter_ceiling(&mut self, ceiling: f32) {
+        let ceiling = ceiling.clamp(0.05, 1.0);
+        if (self.limiter.ceiling - ceiling).abs() > 1e-6 {
+            self.limiter.ceiling = ceiling;
+            self.limiter.reset();
+        }
+    }
+
+    /// Clear cumulative limiter-hit and hard-clip counters.
+    pub fn reset_audio_counters(&mut self) {
+        self.limiter_hits = 0;
+        self.hard_clip_frames = 0;
+        self.limiter_hits_display = 0;
+        self.hard_clip_frames_display = 0;
+    }
+
+    /// Process one stereo frame through the limiter/clamp while updating
+    /// peak and counter diagnostics.
+    #[inline]
+    fn process_output(&mut self, l: f32, r: f32, block_peak: &mut f32) -> (f32, f32) {
+        let peak = l.abs().max(r.abs());
+        if peak > *block_peak {
+            *block_peak = peak;
+        }
+        if self.limiter.enabled {
+            if peak > self.limiter.ceiling {
+                self.limiter_hits = self.limiter_hits.saturating_add(1);
+            }
+        } else if peak > 1.0 {
+            self.hard_clip_frames = self.hard_clip_frames.saturating_add(1);
+        }
+        self.limiter.process(l, r)
+    }
+
+    /// Advance throttled display snapshots. The peak readout and counters are
+    /// refreshed at 8 Hz so digits stay calm instead of flickering at the
+    /// audio callback rate while still feeling responsive.
+    fn advance_audio_display(&mut self, frames: usize) {
+        if frames == 0 || self.mix_rate == 0 {
+            return;
+        }
+        self.audio_display_frames = self.audio_display_frames.saturating_add(frames as u64);
+        let interval = (self.mix_rate as u64 / 8).max(1);
+        if self.audio_display_frames >= interval {
+            self.audio_display_frames %= interval;
+            self.peak_display_db = if self.meter_peak > 1e-5 {
+                20.0 * self.meter_peak.log10()
+            } else {
+                -120.0
+            };
+            self.limiter_hits_display = self.limiter_hits;
+            self.hard_clip_frames_display = self.hard_clip_frames;
+        }
+    }
+
+    fn finish_audio_block(&mut self, block_peak: f32, frames: usize) {
+        // Peak-hold with a moderate slow release while music is sounding;
+        // fall quickly once the output is truly silent.
+        let decay = if block_peak <= 1e-6 { 0.88 } else { 0.99 };
+        self.meter_peak = block_peak.max(self.meter_peak * decay);
+        self.advance_audio_display(frames);
     }
 
     /// Replace the module and stop playback. User mixer state (mute/solo,
@@ -623,6 +812,9 @@ impl Engine {
         self.scope = [0.0; SCOPE_LEN];
         self.scope_pos = 0;
         self.limiter.reset();
+        self.meter_peak = 0.0;
+        self.peak_display_db = -120.0;
+        self.audio_display_frames = 0;
     }
 
     fn current_rows(&self) -> usize {
@@ -2392,7 +2584,7 @@ impl Engine {
             for s in out.iter_mut().take(frames * 2) {
                 *s = 0.0;
             }
-            self.decay_meters();
+            self.decay_meters(frames);
             return;
         }
         if self.playing && self.paused {
@@ -2404,24 +2596,27 @@ impl Engine {
                     out[f * 2] = 0.0;
                     out[f * 2 + 1] = 0.0;
                 }
-                self.decay_meters();
+                self.decay_meters(frames);
                 return;
             }
+            let mut block_peak = 0.0f32;
             for f in 0..frames {
                 let mut l = 0.0f32;
                 let mut r = 0.0f32;
                 self.mix_preview(&mut l, &mut r);
                 self.mix_raw_preview(&mut l, &mut r);
                 let master = self.master_gain();
-                let (l, r) = self.limiter.process(l * master, r * master);
+                let (l, r) = self.process_output(l * master, r * master, &mut block_peak);
                 out[f * 2] = l;
                 out[f * 2 + 1] = r;
             }
-            self.decay_meters();
+            self.decay_vu();
+            self.finish_audio_block(block_peak, frames);
             return;
         }
         self.peak_l = [0.0; MAX_CHANNELS];
         self.peak_r = [0.0; MAX_CHANNELS];
+        let mut block_peak = 0.0f32;
         for f in 0..frames {
             if self.playing {
                 if self.frames_left <= 0.0 {
@@ -2430,7 +2625,7 @@ impl Engine {
                 }
                 if self.playing {
                     let (l, r) = self.mix_frame();
-                    let (l, r) = self.limiter.process(l, r);
+                    let (l, r) = self.process_output(l, r, &mut block_peak);
                     out[f * 2] = l;
                     out[f * 2 + 1] = r;
                     self.scope[self.scope_pos] = (l + r) * 0.5;
@@ -2446,7 +2641,7 @@ impl Engine {
             self.mix_preview(&mut l, &mut r);
             self.mix_raw_preview(&mut l, &mut r);
             let master = self.master_gain();
-            let (l, r) = self.limiter.process(l * master, r * master);
+            let (l, r) = self.process_output(l * master, r * master, &mut block_peak);
             out[f * 2] = l;
             out[f * 2 + 1] = r;
         }
@@ -2454,13 +2649,30 @@ impl Engine {
             self.vu_l[i] = self.vu_l[i] * 0.78 + self.peak_l[i] * 0.22;
             self.vu_r[i] = self.vu_r[i] * 0.78 + self.peak_r[i] * 0.22;
         }
+        self.finish_audio_block(block_peak, frames);
     }
 
-    fn decay_meters(&mut self) {
+    fn decay_vu(&mut self) {
         for i in 0..MAX_CHANNELS {
             self.vu_l[i] *= 0.8;
             self.vu_r[i] *= 0.8;
         }
+    }
+
+    fn decay_meters(&mut self, frames: usize) {
+        self.decay_vu();
+        self.meter_peak *= 0.8;
+        self.advance_audio_display(frames);
+    }
+
+    /// Slow display decay for the UI silent-clock loop when no audio callback
+    /// is running (60 Hz loop, roughly matching one-block decay per ~8 frames).
+    pub fn idle_meter_tick(&mut self) {
+        self.decay_vu();
+        self.meter_peak *= 0.94;
+        self.dsp_load *= 0.98;
+        let tick_frames = (self.mix_rate / 60).max(1) as usize;
+        self.advance_audio_display(tick_frames);
     }
 }
 
@@ -2883,6 +3095,157 @@ mod tests {
         assert!(
             max_ratio / min_ratio < 1.02,
             "limiter should not waveshape the waveform: ratio {min_ratio}..{max_ratio}"
+        );
+    }
+
+    #[test]
+    fn audio_monitor_tracks_peak_counters_and_limiter_settings() {
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0];
+        m.patterns[0] = Pattern::new(1, 1);
+        let data: Vec<f32> = (0..64)
+            .map(|i| (i as f32 * std::f32::consts::TAU / 64.0).sin())
+            .collect();
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data,
+                volume: 64,
+                loop_start: 0,
+                loop_length: 64,
+                loop_type: LoopType::Forward,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let rendered = |enabled: bool, ceiling: Option<f32>| -> (Engine, Vec<f32>) {
+            let mut e = Engine::new(m.clone(), 44100);
+            e.set_master_volume(200);
+            e.set_limiter_enabled(enabled);
+            if let Some(c) = ceiling {
+                e.set_limiter_ceiling(c);
+            }
+            e.reset_audio_counters();
+            e.play_song(0, 0);
+            let mut buf = vec![0.0f32; 2 * 4096];
+            e.render(&mut buf);
+            (e, buf)
+        };
+
+        // Default limiter: pre-limiter peak is visible, hits are counted, no
+        // hard clips reach the output, and the ceiling is respected.
+        let (eng, buf) = rendered(true, None);
+        assert!(eng.limiter_enabled());
+        assert!(
+            eng.limiter_hits > 0,
+            "limiter should report hits on overdrive"
+        );
+        assert_eq!(eng.hard_clip_frames, 0);
+        assert!(
+            eng.meter_peak() > 1.0,
+            "pre-limiter peak should expose overdrive: {}",
+            eng.meter_peak()
+        );
+        let out_peak = buf.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(out_peak <= LIMITER_CEILING + 1e-5, "peak {out_peak}");
+        assert_eq!(eng.limiter_ceiling_preset(), 0);
+        assert!((eng.limiter_ceiling_db() - (-0.2)).abs() < 0.05);
+
+        // Bypassed limiter: output is hard-clamped and over-range frames are
+        // counted as hard clips instead of limiter hits.
+        let (mut bypassed, buf) = rendered(false, None);
+        assert!(!bypassed.limiter_enabled());
+        assert_eq!(bypassed.limiter_hits, 0);
+        assert!(bypassed.hard_clip_frames > 0);
+        let bypass_peak = buf.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(bypass_peak <= 1.0 + 1e-6 && bypass_peak > 0.99);
+
+        // Ceiling presets change the limiter threshold and UI selection.
+        let (mut quiet, buf) = rendered(true, Some(LIMITER_CEILING_PRESETS[3]));
+        assert_eq!(quiet.limiter_ceiling_preset(), 3);
+        assert!((quiet.limiter_ceiling_db() - (-6.0)).abs() < 0.05);
+        let quiet_peak = buf.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(quiet_peak <= LIMITER_CEILING_PRESETS[3] + 1e-5);
+        assert!(quiet.limiter_hits > 0);
+        assert_eq!(quiet.hard_clip_frames, 0);
+
+        quiet.reset_audio_counters();
+        assert_eq!(quiet.limiter_hits, 0);
+        assert_eq!(quiet.hard_clip_frames, 0);
+
+        // Limiter settings survive rate reconfiguration and song restart.
+        quiet.set_mix_rate(48000);
+        quiet.play_song(0, 0);
+        assert!(quiet.limiter_enabled());
+        assert!((quiet.limiter_ceiling() - LIMITER_CEILING_PRESETS[3]).abs() < 1e-6);
+        bypassed.set_mix_rate(48000);
+        bypassed.play_song(0, 0);
+        assert!(!bypassed.limiter_enabled());
+    }
+
+    #[test]
+    fn dsp_load_tracks_render_time_against_buffer_budget() {
+        let mut e = Engine::new(Module::new(1), 44100);
+        assert_eq!(e.dsp_load, 0.0);
+        // 10 ms of work for a 1 s buffer (44100 frames) = 1% sample; first
+        // EMA step is 20% of that.
+        e.note_render_time(Duration::from_millis(10), 44100);
+        assert!(e.dsp_load > 0.0 && e.dsp_load < 0.01);
+        for _ in 0..40 {
+            e.note_render_time(Duration::from_millis(10), 44100);
+        }
+        let steady = e.dsp_load;
+        assert!((steady - 0.01).abs() < 0.002, "steady load {steady}");
+        e.note_render_time(Duration::from_secs(1), 44100);
+        assert!(e.dsp_load > steady, "heavy render should raise load");
+        assert!(e.dsp_load <= 9.99 + 1e-4);
+        // Zero-frame reports are ignored.
+        let before = e.dsp_load;
+        e.note_render_time(Duration::from_secs(1), 0);
+        assert_eq!(e.dsp_load, before);
+    }
+
+    #[test]
+    fn audio_monitor_peak_display_is_held_and_throttled() {
+        let mut e = Engine::new(dc_module(), 44100);
+        assert!(e.meter_peak_db() <= -99.0);
+        e.play_song(0, 0);
+        let mut buf = vec![0.0f32; 2 * 4096];
+        e.render(&mut buf);
+        assert!(
+            e.meter_peak_db() <= -99.0,
+            "display should wait for the 8 Hz refresh interval"
+        );
+        e.render(&mut buf);
+        let db = e.meter_peak_db();
+        assert!(db < -10.0 && db > -20.0, "held peak dB={db}");
+        // A short block between refresh ticks must leave the readout untouched.
+        let mut tiny = vec![0.0f32; 2 * 128];
+        e.render(&mut tiny);
+        assert_eq!(e.meter_peak_db(), db);
+        // After stopping, the readout refreshes and falls quickly.
+        e.stop();
+        let mut silence = vec![0.0f32; 2 * 5000];
+        e.render(&mut silence);
+        e.render(&mut silence);
+        assert!(
+            e.meter_peak_db() < db,
+            "stopped peak should decay on the next refresh: {db} -> {}",
+            e.meter_peak_db()
         );
     }
 

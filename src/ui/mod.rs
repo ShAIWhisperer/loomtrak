@@ -81,7 +81,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help)"
+                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|help)"
                             .into(),
                     );
                 }
@@ -198,6 +198,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             }
             "prompt" => app.open_rename_module(),
             "info" | "songinfo" => app.open_song_info(),
+            "audio" | "audiomonitor" | "monitor" => app.open_audio_monitor(),
             "tools" | "patterntools" => {
                 app.screen = Screen::Pattern;
                 app.open_pattern_tools();
@@ -370,10 +371,14 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 if frames > 0 {
                     let mut buf = vec![0.0f32; frames * 2];
                     let mut eng = app.lock();
+                    let started = Instant::now();
                     eng.render(&mut buf);
+                    eng.note_render_time(started.elapsed(), frames);
                 }
             } else {
                 clock_carry = 0.0;
+                // Keep the peak meter decaying when no audio callback is running.
+                app.lock().idle_meter_tick();
             }
         }
 

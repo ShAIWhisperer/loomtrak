@@ -1,6 +1,7 @@
 //! Real-time audio output using CPAL (ALSA on Linux).
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -176,7 +177,11 @@ fn render_stereo(engine: &Arc<Mutex<Engine>>, frames: usize, temp: &mut Vec<f32>
     }
     let buf = &mut temp[..need];
     match engine.lock() {
-        Ok(mut eng) => eng.render(buf),
+        Ok(mut eng) => {
+            let started = Instant::now();
+            eng.render(buf);
+            eng.note_render_time(started.elapsed(), frames);
+        }
         Err(_) => buf.fill(0.0),
     }
 }

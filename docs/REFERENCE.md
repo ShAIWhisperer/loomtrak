@@ -46,7 +46,7 @@ GUI options (mainly for testing and documentation):
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -131,6 +131,8 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | Mouse wheel over sidebar | Instruments list steps selection; mixer pages 10-channel banks |
 | Sidebar mixer volume bar / numeric readout | Drag channel fader 0–200%; click the number to reset that channel to 100% |
 | Sidebar `MSTR` strip | Drag master output 0–200%; `-`/`+` step 5%; click the percentage to reset 100% |
+| Sidebar `AUDIO` strip | Smoothed DSP load bar, held/slow-release pre-limiter peak (`-inf`/whole dBFS, 8 Hz refresh), limiter-hit `L` and hard-clip `C` counts; click to open **Audio Monitor & Limiter** |
+| Audio Monitor & Limiter dialog | `L` toggle limiter, `Left`/`Right` ceiling preset (-0.2/-1/-3/-6 dBFS), `M` lower MSTR by 5%, `R` reset counters, `Esc`/`Enter`/CLOSE |
 | Window edges/corners | Resize freely; 16:9 content scales with aspect-fit letterboxing |
 
 ### MIDI keyboard input
@@ -410,25 +412,28 @@ keyboard/MIDI step entry, note-off entry and live recording; notes outside
 C-0..B-7 or beyond the last channel are skipped, and live note-offs cover the
 same chord channels.
 
-**Playback follow:** while playing, the pattern view automatically follows the
-playing order/pattern and scrolls so the playhead row stays visible with a few
-rows of lead-in. The whole grid scrolls continuously pixel-by-pixel using the
-engine's sub-row progress rather than jumping one full row at a time, and the
-soft translucent red playhead band glides smoothly between rows (staying at the
-lead row while the grid scrolls; musical row events remain row-quantized).
-Rows and notes also illuminate softly as they pass through the playhead band:
-row numbers blend smoothly toward yellow and note/instrument/volume/effect
-glyphs warm strongly toward pale golden-cream light by their overlap with the
-band (including the normally-yellow instrument digits), so every column lights
-up clearly and smoothly without flipping abruptly or bouncing on row switches.
-During playback, text on rows outside the playhead band is dimmed 20% (not
-shown as strongly) so the currently active row stands out more clearly; when
-stopped, editing text returns to full brightness. Pausing snaps the view to the exact paused row; pausing/stopping
-restores the yellow row-number highlight (paused playhead row, or the cursor's
-selected row when stopped) so the line is clear when motion stops.
-Starting playback re-enables follow. Scrolling the pattern with the mouse wheel
-or clicking an order while playing pauses follow so you can browse freely;
-press `Ctrl+F` to toggle/re-enable it.
+**Playback follow:** while playing, the pattern view automatically keeps the
+active row centered vertically and scrolls the pattern stream continuously
+pixel-by-pixel using the engine's sub-row progress rather than jumping one full
+row at a time (musical row events remain row-quantized). Rows from the previous
+and next order/pattern are shown dimmed above and below the current pattern so
+the grid rotates continuously through the playhead; on a looping song or
+repeated/looped pattern those neighbours wrap around and the rows flow across
+pattern and order boundaries without snapping. The soft translucent red
+playhead band stays centered while the pattern scrolls through it. Rows and
+notes illuminate softly as they pass through the band: row numbers blend
+smoothly toward yellow and note/instrument/volume/effect glyphs warm strongly
+toward pale golden-cream light by their overlap with the band (including the
+normally-yellow instrument digits), so every column lights up clearly and
+smoothly without flipping abruptly or bouncing on row switches. During
+playback, text on rows outside the playhead band is dimmed 20% (not shown as
+strongly) so the currently active row stands out more clearly; when stopped,
+editing text returns to full brightness. Pausing snaps the centered view to the
+exact paused row; pausing/stopping restores the yellow row-number highlight
+(paused playhead row, or the cursor's selected row when stopped) so the line is
+clear when motion stops. Starting playback re-enables follow. Scrolling the
+pattern with the mouse wheel or clicking an order while playing pauses follow
+so you can browse freely; press `Ctrl+F` to toggle/re-enable it.
 
 **Block selection:** drag the mouse across the pattern grid (or use
 `Shift+Arrows` / `Shift+click`) to select a rectangular block; dragging past
@@ -449,8 +454,10 @@ copy time and applies to both block and track operations: pasting merges only
 the fields in scope, leaving target instrument/volume/fx untouched as
 appropriate, and cutting clears only those fields.
 
-**Channel navigation:** the pattern editor shows 7 channels at a time. The
-strip under the rows (`< CH 01-07/16 [thumb] >`) is a live horizontal channel
+**Channel navigation:** the pattern editor shows 8 channels at a time, with
+alternating subtle background shading on even-numbered lanes (CH02, CH04, ...)
+while odd lanes stay darker so columns are easier to distinguish. The
+strip under the rows (`< CH 01-08/16 [thumb] >`) is a live horizontal channel
 scrollbar: click the arrows to step one channel, click the track to jump,
 drag the thumb, or use a horizontal wheel/trackpad swipe over the pattern grid.
 Scrolling brings the cursor into the visible window so you can keep editing
@@ -642,13 +649,24 @@ so the persistent sidebar is free for the **INSTRUMENTS** list, **MIXER** and
 **INSPECTOR**. The sidebar mixer combines per-channel 0–200% volume readouts
 and draggable faders, Mute/Solo buttons, VU meters, and a footer **MSTR** strip
 for 0–200% master output. Default 100% master is unity gain; values above 100%
-boost quiet material while the lookahead peak limiter protects the output
-without waveshaping peaks below its 0.98 ceiling.
+boost quiet material while the transparent lookahead peak limiter protects the
+output without waveshaping peaks below its ceiling (default -0.2 dBFS; presets
+-1/-3/-6 dBFS in the Audio dialog). The clickable **AUDIO** strip between
+Instruments and Mixer shows smoothed engine DSP load (render time vs. audio
+buffer), the stereo peak measured *before* the limiter (peak-hold with slow
+release and an 8 Hz display refresh), cumulative limiter-hit frames (`L`) and
+hard-clip frames (`C`, counted when the limiter is bypassed), and opens the
+**Audio Monitor & Limiter** dialog. The peak readout stays green while the
+limiter protects the output, turns yellow when the limiter is bypassed, and
+red only when hard clipping is counted. There you can toggle the
+limiter, choose a ceiling preset, lower MSTR by 5% manually (no hidden
+auto-gain), or reset both counters. Session settings apply to live playback;
+offline WAV export uses the default limiter ceiling.
 
 ### Song Arranger / Pattern Matrix (`MATRIX` / `Ctrl+Shift+M`)
 
 The Arranger screen is a bird’s-eye grid of **song slots** (rows, one per order)
-against **channels** (7 columns at a time with the shared horizontal channel
+against **channels** (8 columns at a time with the shared horizontal channel
 scrollbar). Each cell is a channel lane and shows where that channel’s data
 comes from in that slot:
 
@@ -771,10 +789,14 @@ bookkeeping, pattern-delay repeats without re-reading notes, note delay/cut
 tick timing, retrigger counting, key-off handling, envelope sustain/loop
 initialization, and linear vs. Amiga period tables with 96-note × 16-finetune
 resolution. The mixer uses 4-point cubic interpolation, constant-power panning
-and a transparent stereo-linked lookahead peak limiter: signals below its 0.98
-ceiling stay fully linear, and over-ceiling peaks are turned down smoothly over
-a 2 ms lookahead with an 80 ms release instead of being waveshaped. This keeps
-busy multi-channel tracker mixes clean while still preventing hard clipping.
+and a transparent stereo-linked lookahead peak limiter: signals below its
+ceiling (default 0.98, configurable from -0.2 to -6 dBFS in the Audio dialog)
+stay fully linear, and over-ceiling peaks are turned down smoothly over a 2 ms
+lookahead with an 80 ms release instead of being waveshaped. This keeps busy
+multi-channel tracker mixes clean while still preventing hard clipping. The
+sidebar **AUDIO** strip and the **Audio Monitor & Limiter** dialog report DSP
+load, pre-limiter peak and limiter/clip frame counters; bypassing the limiter
+hard-clamps at 0 dBFS and increments the hard-clip counter.
 User master gain (0–200%, default 100% = unity) and per-channel faders
 (0–200%, default 100%) multiply on top of XM sample, volume column and
 global-volume levels without modifying pattern data.
@@ -849,7 +871,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (127 tests)
+cargo test                 # library unit tests + UI integration tests (132 tests)
 cargo build --release
 ```
 
@@ -857,7 +879,7 @@ The suite covers the XM/MOD/WAV parsers, XM round-trips (16-bit, 8-bit,
 ping-pong loops, envelopes, sample maps), MOD round-trips/conversions, pattern
 machinery (loops, delays, breaks, jumps, out-of-range `Bxx`), envelope
 sustain/loop, panning/volume effects, ping-pong playback, pattern
-editing/global undo/redo labeled actions/mouse block selection/edge auto-scroll/channel-header track selection/block copy/paste/transpose/interpolation, sample-map click/paint/MAP ALL, instrument/sample new-duplicate-move workflow, single-pattern WAV export, MIDI rescan request, transparent lookahead limiter response/ceiling, soft full-width pattern play-row tint, continuous smooth follow scroll/row progress, pause/stop row-line snap and static row-number highlight, playback follow, dual
+editing/global undo/redo labeled actions/mouse block selection/edge auto-scroll/channel-header track selection/block copy/paste/transpose/interpolation, sample-map click/paint/MAP ALL, instrument/sample new-duplicate-move workflow, single-pattern WAV export, MIDI rescan request, transparent lookahead limiter response/ceiling, audio monitor peak/counters/DSP load/limiter settings, alternating channel-lane shading and eight-channel demo coverage, soft full-width pattern play-row tint, centered continuous follow rotation with neighbouring pattern context/row progress, pause/stop row-line snap and static row-number highlight, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
 Jam clip launch/queue/paging/scale lock, sidebar instrument list/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,
@@ -904,7 +926,7 @@ reconstruction of either 1990s binary:
   vibrato/auto-vibrato rounding or interpolation remain possible.
 - The UI is an original 960×540 logical pixel-art layout (16:9, opened at
   1920×1080 and freely resizable), not a pixel-identical copy of either
-  DOS/Amiga tracker UI. Seven channels × 35 rows are shown at once (plus a clickable toolbar) with
+  DOS/Amiga tracker UI. Eight channels × 35 rows are shown at once (plus a clickable toolbar) with
   horizontal row scrolling and a draggable channel scrollbar under the rows;
   the pattern and Jam grids extend down to the status bar, and the deck/sidebar
   mixer pages through 10-channel banks.

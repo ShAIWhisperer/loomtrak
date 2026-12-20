@@ -1,8 +1,9 @@
 //! Shared pixel geometry constants and small layout helpers.
 
-/// Width of the classic main workspace (deck, tabs, pattern view). The rest of
-/// the 960x540 logical screen is a persistent sidebar.
-pub const MAIN_W: i32 = 640;
+/// Width of the main workspace (deck, tabs, pattern view). The rest of the
+/// 960x540 logical screen is a persistent sidebar. Sized so the pattern grid
+/// shows 8 channels with 2px gaps plus the row scrollbar.
+pub const MAIN_W: i32 = 686;
 pub const TOP_H: i32 = 16;
 pub const DECK_Y: i32 = 16;
 pub const DECK_H: i32 = 112;
@@ -16,42 +17,45 @@ pub const STATUS_Y: i32 = 524;
 pub const STATUS_H: i32 = 16;
 
 // Persistent right sidebar (shown on every screen).
-pub const SIDEBAR_X: i32 = 640;
+pub const SIDEBAR_X: i32 = 686;
 pub const SIDEBAR_Y: i32 = 16;
-pub const SIDEBAR_W: i32 = 320;
+pub const SIDEBAR_W: i32 = 274;
 pub const SIDEBAR_H: i32 = 508;
 pub const SIDEBAR_INSTRUMENTS_Y: i32 = 18;
-pub const SIDEBAR_INSTRUMENTS_H: i32 = 166;
+pub const SIDEBAR_INSTRUMENTS_H: i32 = 150;
 pub const SIDEBAR_INSTRUMENTS_VISIBLE: usize = 15;
+/// Compact clickable DSP/peak/limiter strip between Instruments and Mixer.
+pub const SIDEBAR_AUDIO_Y: i32 = 170;
+pub const SIDEBAR_AUDIO_H: i32 = 16;
 pub const SIDEBAR_MIXER_Y: i32 = 188;
 pub const SIDEBAR_MIXER_H: i32 = 188;
 pub const SIDEBAR_MIX_CHANNELS: usize = 10;
 pub const SIDEBAR_MIX_ROW_H: i32 = 16;
 pub const SIDEBAR_MIX_Y: i32 = 202;
 /// Sidebar mixer inner x origin (matches the 2px panel inset).
-pub const SIDEBAR_MIX_OX: i32 = 642;
+pub const SIDEBAR_MIX_OX: i32 = SIDEBAR_X + 2;
 pub const SIDEBAR_MIX_CH_X: i32 = SIDEBAR_MIX_OX + 4;
-pub const SIDEBAR_MIX_NOTE_X: i32 = SIDEBAR_MIX_OX + 22;
+pub const SIDEBAR_MIX_NOTE_X: i32 = SIDEBAR_MIX_OX + 24;
 pub const SIDEBAR_MIX_INS_X: i32 = SIDEBAR_MIX_OX + 48;
 pub const SIDEBAR_MIX_VOL_TEXT_X: i32 = SIDEBAR_MIX_OX + 76;
 pub const SIDEBAR_MIX_VOL_TEXT_W: i32 = 24;
 pub const SIDEBAR_MIX_VOL_BAR_X: i32 = SIDEBAR_MIX_OX + 104;
-pub const SIDEBAR_MIX_VOL_BAR_W: i32 = 60;
-pub const SIDEBAR_MIX_VU_X: i32 = SIDEBAR_MIX_OX + 168;
-pub const SIDEBAR_MIX_VU_W: i32 = 56;
-pub const SIDEBAR_MIX_MUTE_X: i32 = SIDEBAR_MIX_OX + 228;
-pub const SIDEBAR_MIX_SOLO_X: i32 = SIDEBAR_MIX_OX + 272;
-pub const SIDEBAR_MIX_BTN_W: i32 = 42;
+pub const SIDEBAR_MIX_VOL_BAR_W: i32 = 46;
+pub const SIDEBAR_MIX_VU_X: i32 = SIDEBAR_MIX_OX + 154;
+pub const SIDEBAR_MIX_VU_W: i32 = 36;
+pub const SIDEBAR_MIX_MUTE_X: i32 = SIDEBAR_MIX_OX + 194;
+pub const SIDEBAR_MIX_SOLO_X: i32 = SIDEBAR_MIX_OX + 232;
+pub const SIDEBAR_MIX_BTN_W: i32 = 34;
 /// Master volume strip in the mixer panel footer.
 pub const SIDEBAR_MASTER_Y: i32 = SIDEBAR_MIXER_Y + SIDEBAR_MIXER_H - 14;
 pub const SIDEBAR_MASTER_H: i32 = 12;
 pub const SIDEBAR_MASTER_DEC_X: i32 = SIDEBAR_MIX_OX + 38;
-pub const SIDEBAR_MASTER_VAL_X: i32 = SIDEBAR_MIX_OX + 56;
+pub const SIDEBAR_MASTER_VAL_X: i32 = SIDEBAR_MIX_OX + 54;
 pub const SIDEBAR_MASTER_VAL_W: i32 = 32;
-pub const SIDEBAR_MASTER_INC_X: i32 = SIDEBAR_MIX_OX + 90;
+pub const SIDEBAR_MASTER_INC_X: i32 = SIDEBAR_MIX_OX + 88;
 pub const SIDEBAR_MASTER_STEP_W: i32 = 14;
-pub const SIDEBAR_MASTER_BAR_X: i32 = SIDEBAR_MIX_OX + 108;
-pub const SIDEBAR_MASTER_BAR_W: i32 = 198;
+pub const SIDEBAR_MASTER_BAR_X: i32 = SIDEBAR_MIX_OX + 106;
+pub const SIDEBAR_MASTER_BAR_W: i32 = 160;
 pub const SIDEBAR_INSPECTOR_Y: i32 = 380;
 pub const SIDEBAR_INSPECTOR_H: i32 = 142;
 
@@ -61,14 +65,30 @@ pub const BOTTOM_PANEL_H: i32 = 136;
 
 // Pattern editor geometry.
 pub const PAT_GUTTER: i32 = 24;
-pub const PAT_CELL_W: i32 = 88;
+pub const PAT_CELL_W: i32 = 82;
 pub const PAT_COLS: i32 = 10; // 3 note + 2 instrument + 2 volume + 3 effect/param
-pub const PAT_VISIBLE_CHANNELS: usize = 7;
+pub const PAT_VISIBLE_CHANNELS: usize = 8;
 pub const PAT_HEADER_Y: i32 = 144;
 pub const PAT_HEADER_H: i32 = 10;
 pub const PAT_ROWS_Y: i32 = 154;
 pub const PAT_ROW_H: i32 = 10;
 pub const PAT_VISIBLE_ROWS: usize = 35;
+/// Row index (within the 35 visible rows) where the active playback row is
+/// kept centered during smooth follow.
+pub const PAT_CENTER_ROW: i32 = (PAT_VISIBLE_ROWS as i32) / 2;
+
+/// Compute the signed top row index and sub-row pixel offset for a centered
+/// follow viewport at `play_row + progress`.
+pub fn centered_scroll_origin(play_row: usize, progress: f32) -> (i32, i32) {
+    let top_f = play_row as f32 + progress.clamp(0.0, 1.0) - PAT_CENTER_ROW as f32;
+    let mut top = top_f.floor() as i32;
+    let mut offset = ((top_f - top as f32) * PAT_ROW_H as f32).round() as i32;
+    if offset >= PAT_ROW_H {
+        top += 1;
+        offset = 0;
+    }
+    (top, offset.clamp(0, PAT_ROW_H - 1))
+}
 /// Clickable Pattern toolbar (tools, edit step, wrap, record, copy scope, chord).
 pub const PAT_TOOLBAR_Y: i32 = PAT_ROWS_Y + PAT_VISIBLE_ROWS as i32 * PAT_ROW_H;
 pub const PAT_TOOLBAR_H: i32 = 10;
@@ -79,8 +99,8 @@ pub const PAT_CH_ARROW_L_X: i32 = 2;
 pub const PAT_CH_ARROW_W: i32 = 14;
 pub const PAT_CH_LABEL_X: i32 = 20;
 pub const PAT_CH_TRACK_X: i32 = 120;
-pub const PAT_CH_TRACK_W: i32 = 498;
-pub const PAT_CH_ARROW_R_X: i32 = 622;
+pub const PAT_CH_TRACK_W: i32 = MAIN_W - PAT_CH_TRACK_X - 22;
+pub const PAT_CH_ARROW_R_X: i32 = MAIN_W - 18;
 
 /// Thumb `(x, width)` of the pattern channel scrollbar.
 pub fn pat_channel_thumb(scroll_channel: usize, total_channels: usize) -> (i32, i32) {
@@ -125,14 +145,14 @@ pub const INS_MAP_CW: i32 = 16;
 pub const INS_MAP_CH: i32 = 8;
 pub const INS_LIST_X: i32 = 324;
 pub const INS_LIST_Y: i32 = 160;
-pub const INS_LIST_COL_W: i32 = 154;
+pub const INS_LIST_COL_W: i32 = 174;
 pub const INS_LIST_ROWS: usize = 8;
 pub const INS_LIST_ROW_H: i32 = 14;
 
 // Sample editor.
 pub const WAVE_X: i32 = 8;
 pub const WAVE_Y: i32 = 176;
-pub const WAVE_W: i32 = 624;
+pub const WAVE_W: i32 = MAIN_W - 16;
 pub const WAVE_H: i32 = 110;
 pub const WAVE_LOOP_LANE_H: i32 = 16;
 pub const WAVE_SEL_LANE_H: i32 = 12;
@@ -212,20 +232,20 @@ pub const JAM_GRID_X: i32 = 6;
 pub const JAM_GRID_Y: i32 = 166;
 pub const JAM_COLS: usize = 4;
 pub const JAM_ROWS: usize = 10;
-pub const JAM_CELL_W: i32 = 122;
+pub const JAM_CELL_W: i32 = 132;
 pub const JAM_CELL_H: i32 = 28;
 pub const JAM_GAP_X: i32 = 6;
 pub const JAM_GAP_Y: i32 = 4;
 pub const JAM_PER_PAGE: usize = JAM_COLS * JAM_ROWS;
-pub const JAM_PANEL_X: i32 = 518;
+pub const JAM_PANEL_X: i32 = 558;
 pub const JAM_PANEL_Y: i32 = 150;
-pub const JAM_PANEL_W: i32 = 118;
+pub const JAM_PANEL_W: i32 = 122;
 pub const JAM_PANEL_H: i32 = 290;
 
 // Song Arranger screen.
 pub const ARR_GUTTER: i32 = 30;
-pub const ARR_CELL_W: i32 = 86;
-pub const ARR_VIEW_CHANNELS: usize = 7;
+pub const ARR_CELL_W: i32 = 81;
+pub const ARR_VIEW_CHANNELS: usize = 8;
 pub const ARR_HEADER_Y: i32 = 144;
 pub const ARR_COLHEAD_Y: i32 = 160;
 pub const ARR_ROWS_Y: i32 = 170;
@@ -255,7 +275,7 @@ pub fn visible_scroll_offset(
 
 // Scrollbar geometry (shared by rendering and mouse hit-testing) and helpers.
 pub const SIDEBAR_INSTRUMENTS_ROW_H: i32 = 9;
-pub const PATTERN_ROWS_SCROLL_X: i32 = 632;
+pub const PATTERN_ROWS_SCROLL_X: i32 = MAIN_W - 8;
 pub const PATTERN_ROWS_SCROLL_W: i32 = 8;
 pub const PATTERN_ROWS_SCROLL_H: i32 = PAT_VISIBLE_ROWS as i32 * PAT_ROW_H;
 

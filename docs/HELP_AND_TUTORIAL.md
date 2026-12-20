@@ -78,6 +78,7 @@ Manual, Guided Tutorial.
 - Exporting WAV progress dialog
 - Lane Source picker
 - Song Info
+- Audio Monitor & Limiter
 - Confirm, Text Prompt and Message dialogs
 
 Each dialog's top-right **`?`** button uses the same hot-corner convention, so

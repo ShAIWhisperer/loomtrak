@@ -219,6 +219,33 @@ fn make_riser() -> Sample {
     }
 }
 
+fn make_chime() -> Sample {
+    // Soft bell-like pluck with a few inharmonic partials, authored at C-4.
+    let dur = 0.28f32;
+    let n = (SR * dur) as usize;
+    let mut data = Vec::with_capacity(n);
+    let f = 261.63f32;
+    for i in 0..n {
+        let t = i as f32 / SR;
+        let env = (-t * 11.0).exp() * (1.0 - t / dur).max(0.0);
+        let p = std::f32::consts::TAU * f * t;
+        let x = (p.sin() * 0.62
+            + (p * 2.76).sin() * 0.24
+            + (p * 5.40).sin() * 0.12
+            + (p * 8.93).sin() * 0.05)
+            * env;
+        data.push((x * 0.8).clamp(-1.0, 1.0));
+    }
+    Sample {
+        name: "Chime".into(),
+        data,
+        volume: 44,
+        panning: 146,
+        bits: 16,
+        ..Sample::default()
+    }
+}
+
 fn single_sample_instrument(name: &str, sample: Sample) -> Instrument {
     let mut ins = Instrument::default();
     ins.name = name.into();
@@ -260,9 +287,9 @@ fn put(
     );
 }
 
-/// Build the built-in seven-channel demo tune.
+/// Build the built-in eight-channel demo tune.
 pub fn build_demo_song() -> Module {
-    let channels = 7usize;
+    let channels = 8usize;
     let mut m = Module::new(channels);
     m.name = "Neon Circuit".into();
     m.tracker = format!("LoomTrak {}", env!("CARGO_PKG_VERSION"));
@@ -272,7 +299,7 @@ pub fn build_demo_song() -> Module {
     m.orders = vec![0, 1, 2, 1, 3, 1];
     m.restart_pos = 0;
 
-    // ---- Instruments (1..8) --------------------------------------------
+    // ---- Instruments (1..9) --------------------------------------------
     m.instruments[0] = single_sample_instrument("Kick", make_kick());
     m.instruments[1] = single_sample_instrument("Snare", make_snare());
     m.instruments[2] = single_sample_instrument("Closed Hat", make_hat(false));
@@ -290,7 +317,8 @@ pub fn build_demo_song() -> Module {
     arp.fadeout = 640;
     m.instruments[6] = arp;
     m.instruments[7] = single_sample_instrument("Riser", make_riser());
-    for ins in m.instruments.iter_mut().take(8) {
+    m.instruments[8] = single_sample_instrument("Chime", make_chime());
+    for ins in m.instruments.iter_mut().take(9) {
         // All 96 notes default to the instrument's first sample.
         ins.sample_map = [0; 96];
     }
@@ -332,6 +360,53 @@ pub fn build_demo_song() -> Module {
                     arp_fx,
                 );
                 r += step;
+            }
+        }
+    }
+
+    // Chime (ch 7): soft bell counter-pluck that keeps the eighth lane active
+    // in every pattern, including the intro.
+    for (pi, pat) in patterns.iter_mut().enumerate() {
+        for bar in 0..4 {
+            let (_, arp_root, arp_fx) = blocks[bar];
+            let base = bar * 16;
+            let third = if arp_fx == 0x37 { 3 } else { 4 };
+            let root = arp_root + 12;
+            match pi {
+                0 => {
+                    put(pat, channels, base, 7, root + 12, 9, v(20), 0, 0);
+                    put(pat, channels, base + 8, 7, root + 7, 9, v(18), 0, 0);
+                }
+                2 => {
+                    put(pat, channels, base + 4, 7, root + 12, 9, v(18), 0, 0);
+                    put(
+                        pat,
+                        channels,
+                        base + 12,
+                        7,
+                        root + 12 + third,
+                        9,
+                        v(20),
+                        0,
+                        0,
+                    );
+                }
+                _ => {
+                    put(pat, channels, base, 7, root + 12, 9, v(22), 0, 0);
+                    put(pat, channels, base + 4, 7, root + 7, 9, v(20), 0, 0);
+                    put(
+                        pat,
+                        channels,
+                        base + 8,
+                        7,
+                        root + 12 + third,
+                        9,
+                        v(22),
+                        0,
+                        0,
+                    );
+                    put(pat, channels, base + 12, 7, root + 7, 9, v(20), 0, 0);
+                }
             }
         }
     }
@@ -383,8 +458,9 @@ pub fn build_demo_song() -> Module {
             let pos = row % 16;
             match pi {
                 0 => {
-                    // Intro: drums only enter in the second half.
-                    if row >= 32 {
+                    // Intro: drums enter in the second quarter so all eight
+                    // lanes have visible events on the startup pattern.
+                    if row >= 16 {
                         if pos % 4 == 0 {
                             put(pat, channels, row, 0, n(4, 0), 1, v(46), 0, 0);
                         }
@@ -574,12 +650,12 @@ pub fn build_demo_song() -> Module {
                 put(pat, channels, 56, 5, n(5, 4), 6, v(28), FX_VIBRATO, 0x46);
             }
         }
-        // Riser in the second half of the break and finale.
-        if pi == 2 || pi == 3 {
+        // Riser: lay it down in the intro (inside the startup viewport), break
+        // and finale so the seventh lane is clearly part of the demo too.
+        if pi == 0 {
+            put(pat, channels, 32, 6, n(4, 0), 8, v(30), 0, 0);
+        } else if pi == 2 || pi == 3 {
             put(pat, channels, 48, 6, n(4, 0), 8, v(34), 0, 0);
-            if pi == 2 {
-                // Pattern break from a repeated 64-row pattern? Keep the flow simple.
-            }
         }
     }
 
@@ -596,10 +672,20 @@ mod tests {
     #[test]
     fn demo_is_valid() {
         let m = build_demo_song();
-        assert_eq!(m.channels, 7);
+        assert_eq!(m.channels, 8);
         assert_eq!(m.patterns.len(), 4);
         assert!(m.instruments[0].has_samples());
         assert!(m.instruments[4].samples[0].has_valid_loop());
+        assert!(m.instruments[8].has_samples(), "eighth lane needs Chime");
+        // All eight lanes should visibly carry notes in the startup viewport.
+        let startup_rows = 35.min(m.patterns[0].rows);
+        for ch in 0..8 {
+            assert!(
+                (0..startup_rows).any(|row| m.patterns[0].get(row, ch, 8).note != 0),
+                "channel {} has no notes in startup pattern view",
+                ch + 1
+            );
+        }
         let mut notes = 0;
         for p in &m.patterns {
             for c in &p.cells {

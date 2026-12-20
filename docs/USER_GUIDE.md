@@ -46,8 +46,9 @@ automatically. To get a desktop-menu/dock launcher—and an icon under Wayland,
 where compositors read it from the installed entry—install
 `assets/loomtrak.desktop` and `assets/icons/` as shown in the README.
 
-The demo song starts stopped. Press **`F5`** to play it, **`P`** to pause/resume,
-and **`F8`** to stop.
+The built-in eight-channel demo song starts stopped, with all eight lanes
+populated in the initial pattern view. Press **`F5`** to play it, **`P`** to
+pause/resume, and **`F8`** to stop.
 
 ---
 
@@ -69,7 +70,7 @@ and **`F8`** to stop.
 - **Tabs:** `F2 PATTERN`, `F3 INST`, `F4 SAMPLE`, `F12 ORDERS`, `MATRIX`
   (Song Arranger), `JAM` (Live Jam), `MANUAL` (full key reference). The guided
   tour is available from `Ctrl+T` and listed on the MANUAL screen.
-- **Main editor (left, 640 px logical):** the active screen.
+- **Main editor (left, 686 px logical):** the active screen.
 - **Persistent right sidebar:**
   - **INSTRUMENTS** — scrollable list of all 128 instrument slots (`01`–`80`
     hex) with each instrument's name (or its first sample name when unnamed)
@@ -79,6 +80,11 @@ and **`F8`** to stop.
     read instrument-name messages and credits embedded in XM/MOD modules (MOD
     sample names appear as instrument names too). Order navigation lives in the
     deck **ORDER** list and the full `F12 ORDERS` screen.
+  - **AUDIO strip** — compact always-visible monitor between Instruments and
+    Mixer: smoothed DSP load bar/percent, held pre-limiter peak (`-inf`/whole
+    dB, slowly released and refreshed 8×/sec so digits stay calm), `L`
+    limiter-hit count and `C` hard-clip count. Click anywhere on it to open
+    **Audio Monitor & Limiter**.
   - **MIXER** — 10 channels per page: channel, note, instrument, numeric
     volume + draggable fader (0–200%; click the number to reset 100%), VU,
     **M** (always mutes) and **S** (always solos). The bottom **MSTR** strip
@@ -120,7 +126,7 @@ screen or dialog you are looking at instead of dumping a generic key list.
 - **Coverage:** Pattern, Instrument, Sample, Orders, Live Jam, Song Arranger,
   MANUAL, Tutorial, all file open/save/project/WAV/MOD/import dialogs, FX Assist,
   Pattern Tools, Sound Lab, WAV export progress, Lane Source picker, Song Info,
-  Confirm, Prompt and Message dialogs.
+  Audio Monitor & Limiter, Confirm, Prompt and Message dialogs.
 
 ---
 
@@ -142,20 +148,21 @@ and sample positions. While paused the audio goes silent and VU meters decay;
 piano previews can still sound. Resuming continues exactly where you stopped.
 Starting playback again or pressing Stop clears pause.
 
-When playback follow is on, the Pattern screen scrolls the playing order,
-pattern and row into view; the whole grid scrolls continuously in small pixel
-steps between rows, and a soft translucent red playhead band glides smoothly
-along (holding at the lead row while scrolling). Rows and notes light up softly
-as they overlap the band: row numbers blend toward yellow and every cell column
-(note, instrument, volume and effect) warms strongly toward pale golden-cream
-light, while rows outside the playhead band are dimmed 20% during playback so
-the active row stands out clearly. Stopping restores full-brightness editing
-text, and the highlight follows the grid smoothly without bouncing at row
-switches. Pausing snaps the view to the exact paused row; when paused or stopped
-the row number in the first column is highlighted yellow (the paused playhead
-row, or the cursor row when stopped).
-Clicking an order or scrolling rows pauses follow; press `Ctrl+F` to re-enable
-it.
+When playback follow is on, the Pattern screen keeps the playing row centered
+and scrolls the pattern stream continuously in small pixel steps between rows.
+Rows from the previous and next order/pattern appear dimmed above and below the
+current pattern, so looping songs and repeated patterns rotate seamlessly
+through the center playhead instead of jumping at pattern boundaries. A soft
+translucent red playhead band stays centered while rows pass through it; row
+numbers blend toward yellow and every cell column (note, instrument, volume and
+effect) warms strongly toward pale golden-cream light as it overlaps the band,
+while rows outside the band are dimmed 20% during playback so the active row
+stands out clearly. Stopping restores full-brightness editing text, and the
+highlight follows the grid smoothly without bouncing at row switches. Pausing
+snaps the centered view to the exact paused row; when paused or stopped the row
+number in the first column is highlighted yellow (the paused playhead row, or
+the cursor row when stopped). Clicking an order or scrolling rows pauses follow;
+press `Ctrl+F` to re-enable it.
 
 ---
 
@@ -391,11 +398,12 @@ portamento, `V` set volume.
 
 ### Channel scrollbar
 
-The pattern shows 7 channels × 35 rows, a clickable toolbar strip, then a
-horizontal channel bar:
+The pattern shows 8 channels × 35 rows (odd-numbered lanes such as CH01/CH03
+use a darker background than even-numbered lanes CH02/CH04, so columns are
+easier to follow), a clickable toolbar strip, then a horizontal channel bar:
 
 ```
-< CH 01-07/16 [========thumb========] >
+< CH 01-08/16 [========thumb========] >
 ```
 
 - Click `<` / `>` to step one channel.
@@ -617,7 +625,7 @@ snapshot.
 ### Song Arranger / Pattern Matrix (`MATRIX` tab or `Ctrl+Shift+M`)
 
 The Arranger is a grid of **song slots** (rows, one per order) × **channels**
-(7 columns at a time with the horizontal channel bar). Each cell is a channel
+(8 columns at a time with the horizontal channel bar). Each cell is a channel
 lane:
 
 - **`P00`** — **Primary**: plays that channel from the slot's primary pattern
@@ -690,13 +698,31 @@ Notes:
   builds, which had a fixed lower master gain); raise it toward 200% to boost
   quiet songs or lower it for headroom. Multi-channel tracker mixes can sum
   above full scale, so LoomTrak runs the final output through a transparent
-  lookahead peak limiter (2 ms lookahead, 0.98 ceiling, 80 ms release):
-  material below 0.98 stays linear and over-ceiling peaks are turned down
-  smoothly instead of distorting. The fader levels multiply on top of
+  lookahead peak limiter (2 ms lookahead, 80 ms release, default 0.98 ceiling):
+  material below the ceiling stays linear and over-ceiling peaks are turned
+  down smoothly instead of distorting. The fader levels multiply on top of
   XM sample/pattern volume and global volume, so they never rewrite pattern
   data. Mixer state (master, channel faders, mute/solo) is preserved when you
   load another module in the same session and is captured by GUI WAV export.
   It is live session state, not stored in XM/MOD (or `.loomtrak`).
+- **Audio monitor & limiter settings:** the sidebar **AUDIO** strip shows
+  smoothed DSP load (engine render time vs. audio buffer, with a bar), the
+  stereo peak before the limiter in dBFS, `L` (frames caught by the limiter)
+  and `C` (hard-clipped frames when the limiter is off). Peak and counters use
+  a slow-release hold and refresh 8×/sec so the readout stays easy on the eyes;
+  the peak is green while the limiter protects it, yellow if the limiter is
+  bypassed, and red only when hard clips are counted. Click the strip to open
+  **Audio Monitor & Limiter**:
+  - live meters and advice (green healthy, yellow high DSP load / limiter
+    catching peaks / bypassed, red hard clipping);
+  - **LIMITER ON/OFF** click or `L` — bypassing hard-clamps at 0 dBFS and
+    counts hard clips;
+  - ceiling presets **-0.2 / -1 / -3 / -6 dBFS** click or `Left`/`Right`
+    (lower ceilings give more headroom before limiting);
+  - **MSTR -5%** click or `M` to lower master manually (no hidden auto-gain)
+    and **RESET COUNTERS** click or `R`;
+  - `Esc`/`Enter`/CLOSE returns to the screen. `F1` or the dialog `?` opens
+    contextual help.
 - **Dual engine:** click the top-bar `XM-LIN` / `PT-AMI` badge, or use
   *Orders → Engine*.
   - **XM-LIN** (FastTracker II linear periods): even 64-unit-per-semitone
@@ -757,7 +783,7 @@ loomtrak version                                      Show version
 ```
 
 GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders|arranger|jam|help|tutorial`,
-`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help`,
+`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|help`,
 `--mute-audio`, `--scale 1|2`.
 
 ---

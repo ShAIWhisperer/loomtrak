@@ -33,7 +33,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "F5 plays the whole song, F6 loops the current pattern, F7 plays from the cursor order and row, and F8 stops. Esc also stops when playback is active.",
             "P (or the top-bar PAUSE/RESUME button) freezes playback exactly in place - row, tick, envelopes and sample positions. Press it again to continue; audio is silent while paused.",
-            "While playing, the Pattern view follows the playing order, pattern and row automatically; the whole grid scrolls continuously in smooth pixel steps with a soft red playhead band across the row. Ctrl+F toggles that follow mode; clicking an order or scrolling the rows pauses it while you browse.",
+            "While playing, the Pattern view follows the playing order, pattern and row automatically; the active row stays centered while the pattern stream rotates continuously in smooth pixel steps (dimmed neighbouring patterns above/below keep loops seamless) through a soft red playhead band. Ctrl+F toggles that follow mode; clicking an order or scrolling the rows pauses it while you browse.",
         ],
         try_it: &[
             "Press F5 to start the Neon Circuit demo.",

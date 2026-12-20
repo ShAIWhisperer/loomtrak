@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-informational.svg)](Cargo.toml)
-[![Tests: 127 passing](https://img.shields.io/badge/tests-127%20passing-brightgreen.svg)](#testing)
+[![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-informational.svg)](Cargo.toml)
+[![Tests: 132 passing](https://img.shields.io/badge/tests-132%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -119,7 +119,11 @@ mode.
   slots with names and sample counts, click/wheel to select — handy for reading
   module-author messages; deck **ORDER** list and `F12` handle song order), a
   10-channel **Mixer** with per-channel volume readouts/faders (0–200%), **M**
-  (mute) and **S** (solo) buttons plus a **MSTR** master-output strip, and a
+  (mute) and **S** (solo) buttons plus a **MSTR** master-output strip, a
+  clickable **AUDIO** strip (calm DSP load bar, held pre-limiter peak in dBFS,
+  limiter-hit `L` and hard-clip `C` counters) opening an **Audio Monitor &
+  Limiter** dialog with limiter ON/OFF, ceiling presets (-0.2/-1/-3/-6 dBFS),
+  manual `MSTR -5%` and counter reset, and a
   context **Inspector** visible on every screen, including always-visible **UNDO/REDO** buttons with history counts. Every scrollbar supports
   click-to-jump, thumb dragging and mouse wheel. A top-bar **`? HELP F1`**
   button opens contextual help from anywhere.
@@ -130,17 +134,17 @@ mode.
   button); opening help preserves the dialog underneath, `Esc`/`F1` returns,
   and `Left`/`Right`/wheel browse topics. The **`MANUAL`** tab keeps the full
   static key reference.
-- **Pattern editor** — 7 channels × 35 rows at a time (plus toolbar) with a horizontal channel
+- **Pattern editor** — 8 channels × 35 rows at a time (plus toolbar) with a horizontal channel
   scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
   edit/keyjazz modes (starts in safe JAZZ/audition; EDIT = step entry when stopped,
-  REC = live record while playing, with distinct toolbar/border indicators), per-channel VUs, global undo/redo, automatic playback follow with continuous pixel-smooth grid scrolling,
+  REC = live record while playing, with distinct toolbar/border indicators), subtle alternating channel-lane backgrounds, per-channel VUs, global undo/redo, automatic centered playback follow that scrolls the pattern stream continuously in pixel steps (dimmed neighbouring patterns above/below keep song loops rotating seamlessly),
   block selection with mouse drag (auto-scrolls at grid edges), clicking a channel
   header for its whole track, or `Shift+Arrows`, plus copy/cut/paste, linear interpolation (`Ctrl+E`),
   transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
   `Ctrl+-`/`=`, 0–64 rows), **insert/delete row** (`Insert`, `Shift+Delete`),
   and **live recording** (`REC` button or `Ctrl+R`) that captures MIDI and
   computer-keyboard notes at the playing row while the song or pattern plays,
-  with a soft red-tinted playhead band across the grid.
+  with a soft red-tinted playhead band centered across the grid.
   Whole-track copy/cut/paste (`Ctrl+Shift+C`/`X`/`V`) and a copy scope filter
   (`Ctrl+Shift+F`: all fields, note+instrument, or note only) make reusing
   tracks fast. A clickable pattern toolbar exposes TOOLS, edit STEP, WRAP,
@@ -204,8 +208,9 @@ mode.
   confirmation, unsaved-changes prompt and editable Song Info
   (`I` — title, author/tracker, format, counts, engine, arranger overrides and
   estimated length).
-- **Built-in demo & learning** — the procedurally synthesized *Neon Circuit*
-  demo, the 10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
+- **Built-in demo & learning** — the procedurally synthesized eight-channel
+  *Neon Circuit* demo (all eight lanes populated in the startup view), the
+  10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
   this README and the complete [Reference](docs/REFERENCE.md).
 - **CLI** — render modules to WAV, export MOD, print module info, write the
   demo song, and render UI screenshots headlessly for documentation and testing.
@@ -288,7 +293,7 @@ Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 127 tests: 66 unit + 61 UI integration
+cargo test                     # 132 tests: 69 unit + 63 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -345,7 +350,7 @@ GUI options (mainly for testing and documentation):
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -410,7 +415,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    61 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    63 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -444,7 +449,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 127 tests: 66 library unit tests + 61 UI integration tests
+cargo test          # 132 tests: 69 library unit tests + 63 UI integration tests
 cargo test --release
 cargo build --release
 ```

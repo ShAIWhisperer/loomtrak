@@ -56,6 +56,23 @@ fn hex(v: u32, digits: usize) -> String {
 /// columns as a row passes through the playhead band. It is brighter/warmer
 /// than the normal instrument yellow, so those digits visibly light up too.
 const PLAY_GLOW_COLOR: u32 = 0xFFF0B8;
+/// Strength of the row-number highlight in the first column during active
+/// playback (65% of the full highlight, i.e. 35% softer than before).
+const PLAY_ROW_NUMBER_GLOW: f32 = 0.65;
+
+/// Dim slate-grey colours for rows belonging to the previous/next pattern
+/// shown above/below the current pattern in the centered follow view.
+fn adjacent_color(ch: char, color: u32) -> u32 {
+    if color == DGRAY {
+        if ch == ' ' {
+            BLACK
+        } else {
+            0x253446
+        }
+    } else {
+        mix_rgb(mix_rgb(color, BLACK, 0.55), 0x3A4E64, 0.28)
+    }
+}
 
 /// Linear RGB interpolation for the soft playhead illumination.
 fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
@@ -66,6 +83,44 @@ fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
         (ca + (cb - ca) * t).round() as u32
     };
     (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// Subtle cool tint applied to even-numbered channel lanes (CH02, CH04, ...).
+/// Odd-numbered lanes (CH01, CH03, ...) keep the darker row base so adjacent
+/// columns are easier to tell apart at a glance.
+const LANE_EVEN_TINT: u32 = 0x6A8CAE;
+const LANE_EVEN_AMOUNT: f32 = 0.14;
+
+fn pattern_lane_bg(base: u32, ch: usize) -> u32 {
+    if ch % 2 == 0 {
+        base
+    } else {
+        mix_rgb(base, LANE_EVEN_TINT, LANE_EVEN_AMOUNT)
+    }
+}
+
+fn fill_pattern_lane_stripes(
+    f: &mut Frame,
+    scroll_channel: usize,
+    total_channels: usize,
+    y: i32,
+    h: i32,
+    base: u32,
+) {
+    if h <= 0 {
+        return;
+    }
+    let visible = total_channels
+        .saturating_sub(scroll_channel)
+        .min(PAT_VISIBLE_CHANNELS);
+    for slot in 0..visible {
+        let ch = scroll_channel + slot;
+        let col = pattern_lane_bg(base, ch);
+        if col != base {
+            let x0 = PAT_GUTTER + slot as i32 * PAT_CELL_W;
+            f.fill(x0, y, PAT_CELL_W - 2, h, col);
+        }
+    }
 }
 
 fn spot(spots: &mut Vec<Hotspot>, x: i32, y: i32, w: i32, h: i32, action: Action) {
@@ -552,7 +607,7 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
 
     // ---- Panel C right: channels / VU ----------------------------------
     let cx = 536;
-    let cw = 104;
+    let cw = MAIN_W - cx - 4;
     let total_ch = module.channels.max(1);
     let pages = total_ch.div_ceil(DECK_CH_VISIBLE).max(1);
     let page = app.ch_page.min(pages - 1);
@@ -1040,7 +1095,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         let x = PAT_GUTTER + slot as i32 * PAT_CELL_W;
         let active = ch == app.cursor_channel;
         f.text(
-            x + 4,
+            x + 3,
             PAT_HEADER_Y + 1,
             &format!("CH{:02}", ch + 1),
             if active { YELLOW } else { LBLUE },
@@ -1055,9 +1110,9 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 LaneRef::Pattern(p) => (format!("P{:02X}", p), YELLOW),
                 LaneRef::Primary => (String::new(), LGRAY),
             };
-            f.text(x + 46, PAT_HEADER_Y + 1, &label, col);
+            f.text(x + 44, PAT_HEADER_Y + 1, &label, col);
         } else if eng.mute.get(ch).copied().unwrap_or(false) {
-            f.text(x + 52, PAT_HEADER_Y + 1, "MUTE", RED);
+            f.text(x + 44, PAT_HEADER_Y + 1, "MUTE", RED);
         } else {
             let level = if eng.playing {
                 eng.vu_l[ch].max(eng.vu_r[ch])
@@ -1078,7 +1133,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                     0x224466
                 };
                 f.text(
-                    x + 52 + j * 7,
+                    x + 40 + j * 7,
                     PAT_HEADER_Y + 1,
                     if on { "█" } else { "░" },
                     c,
@@ -1097,60 +1152,148 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     let playing_here = eng.playing && eng.pattern_index == pat_idx;
     let sel_bounds = app.pattern_sel.map(|s| s.bounds());
 
-    // Continuous playhead position in screen pixels. It glides smoothly
-    // between rows (and stays fixed at the lead row while the grid scrolls).
-    let active_playback = eng.playing && !eng.paused;
-    let row_px = if active_playback {
-        app.pattern_scroll_offset().clamp(0, PAT_ROW_H - 1)
+    // Centered smooth follow: the active row stays centered while the pattern
+    // stream (including neighboring orders/patterns, drawn dimmed) rotates
+    // continuously through the playhead band.
+    let centered_follow = playing_here && app.follow_playback;
+    let progress = if eng.paused { 0.0 } else { eng.row_progress() };
+    let (view_top, row_px) = if centered_follow {
+        crate::ui::layout::centered_scroll_origin(eng.row, progress)
     } else {
-        0
+        (app.scroll_row as i32, 0)
     };
     let play_band_y = if playing_here {
-        let progress = if eng.paused { 0.0 } else { eng.row_progress() };
         let play_pos = eng.row as f32 + progress;
-        let scroll_f = app.scroll_row as f32 + row_px as f32 / PAT_ROW_H as f32;
+        let scroll_f = view_top as f32 + row_px as f32 / PAT_ROW_H as f32;
         Some(PAT_ROWS_Y + ((play_pos - scroll_f) * PAT_ROW_H as f32).round() as i32)
     } else {
         None
+    };
+    let (prev_pat_idx, next_pat_idx) = if centered_follow {
+        match eng.mode {
+            PlayMode::Pattern | PlayMode::Jam => (Some(pat_idx), Some(pat_idx)),
+            PlayMode::Song => {
+                let orders = &module.orders;
+                if orders.is_empty() {
+                    (None, None)
+                } else {
+                    let len = orders.len();
+                    let pos = eng.song_pos.min(len - 1);
+                    let restart = (module.restart_pos as usize).min(len - 1);
+                    let prev_pos = if pos > 0 {
+                        Some(pos - 1)
+                    } else if restart == 0 {
+                        Some(len - 1)
+                    } else {
+                        None
+                    };
+                    let next_pos = if pos + 1 < len {
+                        Some(pos + 1)
+                    } else {
+                        Some(restart)
+                    };
+                    let resolve = |op: Option<usize>| {
+                        op.and_then(|p| {
+                            let pi = orders[p] as usize;
+                            module.pattern_at(pi).filter(|p| p.rows > 0).map(|_| pi)
+                        })
+                    };
+                    (resolve(prev_pos), resolve(next_pos))
+                }
+            }
+        }
+    } else {
+        (None, None)
     };
     let band_active = play_band_y.is_some();
     let draw_rows = PAT_VISIBLE_ROWS + usize::from(row_px > 0);
     f.set_clip(0, PAT_ROWS_Y, MAIN_W, PAT_VISIBLE_ROWS as i32 * PAT_ROW_H);
 
     for vis in 0..draw_rows {
-        let row = app.scroll_row + vis;
-        if row >= rows {
-            break;
-        }
+        let gidx = view_top + vis as i32;
+        let (src_pat_idx, row, adjacent) = if gidx >= 0 && (gidx as usize) < rows {
+            (pat_idx, gidx as usize, false)
+        } else if gidx < 0 {
+            let Some(pp_idx) = prev_pat_idx else {
+                continue;
+            };
+            let Some(pp) = module.pattern_at(pp_idx) else {
+                continue;
+            };
+            if pp.rows == 0 {
+                continue;
+            }
+            (pp_idx, gidx.rem_euclid(pp.rows as i32) as usize, true)
+        } else {
+            let Some(np_idx) = next_pat_idx else {
+                continue;
+            };
+            let Some(np) = module.pattern_at(np_idx) else {
+                continue;
+            };
+            if np.rows == 0 {
+                continue;
+            }
+            let rel = gidx - rows as i32;
+            (np_idx, rel.rem_euclid(np.rows as i32) as usize, true)
+        };
+        let Some(src_pat) = module.pattern_at(src_pat_idx) else {
+            continue;
+        };
         let y = PAT_ROWS_Y + vis as i32 * PAT_ROW_H - row_px;
-        let is_cursor_row = row == app.cursor_row;
+        let is_cursor_row = !adjacent && row == app.cursor_row;
         if is_cursor_row {
             f.fill(0, y, MAIN_W, PAT_ROW_H, 0x001030);
             f.fill(0, y, PAT_GUTTER, PAT_ROW_H, BLACK);
         }
+        fill_pattern_lane_stripes(
+            f,
+            app.scroll_channel,
+            module.channels,
+            y,
+            PAT_ROW_H,
+            if is_cursor_row { 0x001030 } else { BLACK },
+        );
         let mut row_glow = 0.0f32;
         if let Some(band_y) = play_band_y {
             let oy0 = y.max(band_y);
             let oy1 = (y + PAT_ROW_H).min(band_y + PAT_ROW_H);
             if oy1 > oy0 {
                 f.fill(0, oy0, MAIN_W, oy1 - oy0, PLAY_ROW_BG);
+                fill_pattern_lane_stripes(
+                    f,
+                    app.scroll_channel,
+                    module.channels,
+                    oy0,
+                    oy1 - oy0,
+                    PLAY_ROW_BG,
+                );
                 // Smooth illumination: as a row passes through the playhead
                 // band it brightens gradually instead of switching abruptly.
                 row_glow = (oy1 - oy0) as f32 / PAT_ROW_H as f32;
             }
         }
-        let base_col = if row == 0 || row % 16 == 0 {
+        let base_col = if adjacent {
+            if row == 0 || row % 16 == 0 {
+                0x4E6278
+            } else if row % 4 == 0 {
+                0x3E5064
+            } else {
+                0x334253
+            }
+        } else if row == 0 || row % 16 == 0 {
             YELLOW
         } else if row % 4 == 0 {
             LGRAY
         } else {
             DGRAY
         };
-        let stopped_selected = !eng.playing && row == app.cursor_row;
-        let row_col = if stopped_selected {
+        let paused_line = playing_here && eng.paused && !adjacent && row == eng.row;
+        let stopped_selected = !eng.playing && !adjacent && row == app.cursor_row;
+        let row_col = if paused_line || stopped_selected {
             YELLOW
         } else if row_glow > 0.0 {
-            mix_rgb(base_col, YELLOW, row_glow.sqrt())
+            mix_rgb(base_col, YELLOW, row_glow.sqrt() * PLAY_ROW_NUMBER_GLOW)
         } else {
             base_col
         };
@@ -1162,10 +1305,12 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 break;
             }
             let x0 = PAT_GUTTER + slot as i32 * PAT_CELL_W;
-            let cell = pat.get(row, ch, module.channels);
-            if let Some((r0, r1, c0, c1)) = sel_bounds {
-                if row >= r0 && row <= r1 && ch >= c0 && ch <= c1 {
-                    f.fill(x0 - 1, y, 82, PAT_ROW_H, 0x0D2B55);
+            let cell = src_pat.get(row, ch, module.channels);
+            if !adjacent {
+                if let Some((r0, r1, c0, c1)) = sel_bounds {
+                    if row >= r0 && row <= r1 && ch >= c0 && ch <= c1 {
+                        f.fill(x0 - 1, y, 82, PAT_ROW_H, 0x0D2B55);
+                    }
                 }
             }
             let mut chars = [' '; 10];
@@ -1217,7 +1362,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 colors[9] = DGRAY;
             }
 
-            let cursor_col = if row == app.cursor_row && ch == app.cursor_channel {
+            let cursor_col = if !adjacent && row == app.cursor_row && ch == app.cursor_channel {
                 Some(match app.cursor_pos {
                     0 => 0,
                     1 => 3,
@@ -1238,6 +1383,7 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                     Some(cc) => c == cc,
                     None => false,
                 };
+                let content = chars[c] != ' ' && (colors[c] != DGRAY || highlighted);
                 let mut fg = if highlighted {
                     if chars[c] == '.' {
                         LGRAY
@@ -1247,10 +1393,16 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 } else {
                     colors[c]
                 };
-                // During playback, unplayed row text is dimmed 20% so the
-                // playhead-lit rows stand out more. As a row passes through
-                // the band it transitions smoothly from dimmed to warm-lit.
-                if band_active && chars[c] != ' ' && fg != DGRAY {
+                if adjacent {
+                    fg = adjacent_color(chars[c], fg);
+                    if band_active && content && row_glow > 0.0 {
+                        let lit = row_glow.sqrt() * 0.8;
+                        fg = mix_rgb(fg, PLAY_GLOW_COLOR, lit);
+                    }
+                } else if band_active && content {
+                    // During playback, unplayed row text is dimmed 20% so the
+                    // playhead-lit rows stand out more. As a row passes through
+                    // the band it transitions smoothly from dimmed to warm-lit.
                     let lit = if row_glow > 0.0 {
                         row_glow.sqrt() * 0.9
                     } else {
@@ -1837,18 +1989,39 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
     }
 
     // Right panel.
-    f.fill(322, 145, 316, 236, PANEL_BG);
-    f.rect(322, 145, 316, 236, PANEL_LINE);
+    let rpw = MAIN_W - 322 - 4;
+    f.fill(322, 145, rpw, 236, PANEL_BG);
+    f.rect(322, 145, rpw, 236, PANEL_LINE);
     f.text(
         328,
         150,
         &format!("SAMPLES ({}/16)", ins.samples.len()),
         LBLUE,
     );
-    f.button(438, 146, 76, 14, "Sound Lab", LGRAY, 0x000066, false);
-    spot(spots, 438, 146, 76, 14, Action::OpenSoundLab);
-    f.button(518, 146, 112, 14, "Starter Kit", LGRAY, 0x000066, false);
-    spot(spots, 518, 146, 112, 14, Action::LoadStarterKit);
+    let starter_x = MAIN_W - 8 - 112;
+    let sound_lab_x = starter_x - 6 - 76;
+    f.button(
+        sound_lab_x,
+        146,
+        76,
+        14,
+        "Sound Lab",
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, sound_lab_x, 146, 76, 14, Action::OpenSoundLab);
+    f.button(
+        starter_x,
+        146,
+        112,
+        14,
+        "Starter Kit",
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, starter_x, 146, 112, 14, Action::LoadStarterKit);
 
     if ins.samples.is_empty() {
         f.text(328, 168, "No samples in this instrument yet.", DGRAY);
@@ -1863,11 +2036,12 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
             let s = &ins.samples[i];
             let selected = i == app.selected_sample;
             let bg = if selected { CURSOR_BG } else { DIM_BG };
-            f.fill(x, y, 148, 12, bg);
+            let cell_w = INS_LIST_COL_W - 6;
+            f.fill(x, y, cell_w, 12, bg);
             f.rect(
                 x,
                 y,
-                148,
+                cell_w,
                 12,
                 if selected { YELLOW } else { PANEL_LINE_DIM },
             );
@@ -1882,8 +2056,8 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
                 &format!("{:02X}", i),
                 if selected { YELLOW } else { LBLUE },
             );
-            f.text_lim(x + 24, y + 2, nm, if selected { YELLOW } else { WHITE }, 10);
-            f.text_lim(x + 108, y + 2, &format!("{}", s.data.len()), LGRAY, 5);
+            f.text_lim(x + 24, y + 2, nm, if selected { YELLOW } else { WHITE }, 11);
+            f.text_lim(x + 118, y + 2, &format!("{}", s.data.len()), LGRAY, 6);
             spot(spots, x, y, 148, 12, Action::SampleSelect(i));
         }
     }
@@ -2070,10 +2244,30 @@ fn draw_sample(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
         LBLUE,
         32,
     );
-    f.button(438, 145, 76, 14, "Sound Lab", LGRAY, 0x000066, false);
-    spot(spots, 438, 145, 76, 14, Action::OpenSoundLab);
-    f.button(520, 145, 112, 14, "Starter Kit", LGRAY, 0x000066, false);
-    spot(spots, 520, 145, 112, 14, Action::LoadStarterKit);
+    let starter_x = MAIN_W - 8 - 112;
+    let sound_lab_x = starter_x - 6 - 76;
+    f.button(
+        sound_lab_x,
+        145,
+        76,
+        14,
+        "Sound Lab",
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, sound_lab_x, 145, 76, 14, Action::OpenSoundLab);
+    f.button(
+        starter_x,
+        145,
+        112,
+        14,
+        "Starter Kit",
+        LGRAY,
+        0x000066,
+        false,
+    );
+    spot(spots, starter_x, 145, 112, 14, Action::LoadStarterKit);
     let name = smp
         .map(|s| s.name.as_str())
         .filter(|n| !n.is_empty())
@@ -2515,8 +2709,9 @@ fn draw_orders(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
     );
 
     // Right settings panel.
-    f.fill(250, 145, 386, 378, PANEL_BG);
-    f.rect(250, 145, 386, 378, PANEL_LINE);
+    let rpw = MAIN_W - 250 - 4;
+    f.fill(250, 145, rpw, 378, PANEL_BG);
+    f.rect(250, 145, rpw, 378, PANEL_LINE);
     f.text(258, 150, "SONG SETTINGS", YELLOW);
 
     let mname = if module.name.is_empty() {
@@ -2681,7 +2876,7 @@ fn draw_orders(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>)
         44,
     );
 
-    f.hline(258, 388, 370, PANEL_LINE_DIM);
+    f.hline(258, 388, MAIN_W - 4 - 258 - 8, PANEL_LINE_DIM);
     f.text(258, 396, "ENGINE & EXPORT NOTES", YELLOW);
     let notes = [
         "Engine: XM linear or ProTracker Amiga periods.",
@@ -3094,6 +3289,126 @@ fn draw_jam(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     }
 }
 
+/// Four-character whole-dB peak readout for the compact sidebar strip.
+fn audio_db_short(db: f32) -> String {
+    let s = if db <= -99.0 {
+        "-inf".to_string()
+    } else {
+        format!("{db:.0}")
+    };
+    format!("{s:>4}")
+}
+
+/// Stable health colour for the pre-limiter peak readout: green while the
+/// lookahead limiter protects the output, yellow when bypassed, red only when
+/// actual hard clipping has been counted.
+fn audio_peak_color(eng: &Engine, db: f32) -> u32 {
+    if db <= -99.0 {
+        DGRAY
+    } else if eng.hard_clip_frames_display() > 0 {
+        LRED
+    } else if !eng.limiter_enabled() {
+        YELLOW
+    } else {
+        LGREEN
+    }
+}
+
+fn audio_count_short(n: u64) -> String {
+    if n < 10_000 {
+        format!("{n}")
+    } else if n < 1_000_000 {
+        let k = (n / 1_000).min(999);
+        let rounded = if k < 100 {
+            ((k + 2) / 5) * 5
+        } else {
+            (((k + 5) / 10) * 10).min(999)
+        };
+        format!("{rounded}k")
+    } else {
+        format!("{}M", (n / 1_000_000).min(999))
+    }
+}
+
+fn draw_audio_bar(f: &mut Frame, x: i32, y: i32, w: i32, h: i32, frac: f32) {
+    if w <= 2 || h <= 2 {
+        return;
+    }
+    f.fill(x, y, w, h, 0x000810);
+    f.rect(x, y, w, h, PANEL_LINE_DIM);
+    let inner = w - 2;
+    let filled = (frac.clamp(0.0, 1.0) * inner as f32).round() as i32;
+    let denom = (inner - 1).max(1) as f32;
+    for px in 0..filled {
+        let t = px as f32 / denom;
+        let col = if t >= 0.85 {
+            LRED
+        } else if t >= 0.60 {
+            YELLOW
+        } else {
+            LGREEN
+        };
+        f.vline(x + 1 + px, y + 1, h - 2, col);
+    }
+}
+
+fn draw_right_text(f: &mut Frame, right_x: i32, y: i32, s: &str, col: u32) {
+    let w = s.chars().count() as i32 * 8;
+    f.text(right_x - w, y, s, col);
+}
+
+/// Compact always-visible audio diagnostics strip between Instruments and
+/// Mixer. Clicking anywhere opens the Audio Monitor & Limiter dialog.
+fn draw_audio_strip(f: &mut Frame, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let ox = SIDEBAR_X + 2;
+    let oy = SIDEBAR_AUDIO_Y;
+    let ow = SIDEBAR_W - 4;
+    let oh = SIDEBAR_AUDIO_H;
+    f.fill(ox, oy, ow, oh, 0x000814);
+    f.rect(ox, oy, ow, oh, PANEL_LINE);
+    let ty = oy + 4;
+    let x = ox + 50;
+    f.button(ox + 2, oy + 2, 44, 12, "AUDIO", LGRAY, 0x000044, false);
+    spot(spots, ox, oy, ow, oh, Action::OpenAudioMonitor);
+
+    f.text(x, ty, "DSP", LBLUE);
+    draw_audio_bar(f, x + 26, oy + 5, 24, 6, eng.dsp_load.clamp(0.0, 1.0));
+    let pct = (eng.dsp_load * 100.0).min(999.0).round() as u32;
+    let load_col = if eng.dsp_load >= 0.85 {
+        LRED
+    } else if eng.dsp_load >= 0.60 {
+        YELLOW
+    } else {
+        LGREEN
+    };
+    f.text(x + 52, ty, &format!("{pct:>3}%"), load_col);
+
+    let db = eng.meter_peak_db();
+    f.text(x + 86, ty, &audio_db_short(db), audio_peak_color(eng, db));
+
+    let lim_on = eng.limiter_enabled();
+    let lim_hits = eng.limiter_hits_display();
+    let lim_txt = if lim_on {
+        audio_count_short(lim_hits)
+    } else {
+        "--".to_string()
+    };
+    let lim_col = if !lim_on {
+        DGRAY
+    } else if lim_hits > 0 {
+        YELLOW
+    } else {
+        LGRAY
+    };
+    f.text(x + 122, ty, "L", LBLUE);
+    draw_right_text(f, x + 164, ty, &lim_txt, lim_col);
+
+    let hard_clips = eng.hard_clip_frames_display();
+    let clip_col = if hard_clips > 0 { LRED } else { DGRAY };
+    f.text(x + 168, ty, "C", LBLUE);
+    draw_right_text(f, x + 212, ty, &audio_count_short(hard_clips), clip_col);
+}
+
 /// Horizontal mixer fader (0..=max), with a tick marking unity (100%).
 fn draw_mixer_fader(f: &mut Frame, x: i32, y: i32, w: i32, value: u8, max: u8) {
     let h = 7;
@@ -3125,9 +3440,9 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     f.vline(SIDEBAR_X, SIDEBAR_Y, SIDEBAR_H, PANEL_LINE);
 
     // ---- Instruments ----------------------------------------------------
-    let ox = 642;
+    let ox = SIDEBAR_X + 2;
     let oy = SIDEBAR_INSTRUMENTS_Y;
-    let ow = 316;
+    let ow = SIDEBAR_W - 4;
     let oh = SIDEBAR_INSTRUMENTS_H;
     let total = module.instruments.len().min(MAX_INSTRUMENTS).max(1);
     let visible = SIDEBAR_INSTRUMENTS_VISIBLE;
@@ -3216,6 +3531,8 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         visible,
         scroll,
     );
+
+    draw_audio_strip(f, eng, spots);
 
     // ---- Mixer ----------------------------------------------------------
     let my = SIDEBAR_MIXER_Y;
@@ -3440,7 +3757,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
     let iy = SIDEBAR_INSPECTOR_Y;
     let ih = SIDEBAR_INSPECTOR_H;
     f.panel(ox, iy, ow, ih, "INSPECTOR", YELLOW);
-    let ix = 648;
+    let ix = SIDEBAR_X + 8;
     let state_line = if eng.playing {
         if eng.paused {
             match eng.mode {
@@ -3530,7 +3847,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
             &[
                 "Shift+Arrows select block",
                 "Ctrl+C/X/V block  +Shift track",
-                "Ctrl+Shift+F scope  Ctrl+E interp",
+                "Ctrl+Shift+F scope Ctrl+E interp",
                 "Ctrl+P Tools  Enter FX Assist",
                 "Ctrl+H chord  Ctrl+W wrap",
             ]
@@ -3601,7 +3918,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 info.push("No sample selected".into());
             }
             &[
-                "Piano keys preview selected sample",
+                "Piano keys preview sample",
                 "Drag waveform to select",
                 "Drag top lane to set loop",
                 "LoopSel uses selection",
@@ -3769,39 +4086,43 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         Screen::Tutorial => "TUTORIAL",
     };
     info.insert(0, format!("SCREEN {}", screen_name));
+    let text_chars = ((ow - 14) / 8).max(16) as usize;
     for (i, line) in info.iter().take(5).enumerate() {
-        f.text_lim(ix, iy + 24 + i as i32 * 10, line, LCYAN, 38);
+        f.text_lim(ix, iy + 24 + i as i32 * 10, line, LCYAN, text_chars);
     }
     f.hline(ix, iy + 70, ow - 12, PANEL_LINE_DIM);
     for (i, line) in tips.iter().take(5).enumerate() {
-        f.text_lim(ix, iy + 77 + i as i32 * 10, line, 0x446688, 38);
+        f.text_lim(ix, iy + 77 + i as i32 * 10, line, 0x446688, text_chars);
     }
     // Global Undo/Redo buttons always available at the bottom of the Inspector.
     let uy = iy + ih - 14;
     let undo_label = format!("UNDO {}  Ctrl+Z", app.undo.len());
     let redo_label = format!("REDO {}  Ctrl+Y", app.redo.len());
+    let bw = (ow - 16 - 4) / 2;
+    let bx1 = SIDEBAR_X + 8;
+    let bx2 = bx1 + bw + 4;
     f.button(
-        648,
+        bx1,
         uy,
-        146,
+        bw,
         12,
         &undo_label,
         if app.can_undo() { LGRAY } else { DGRAY },
         0x000044,
         false,
     );
-    spot(spots, 648, uy, 146, 12, Action::Undo);
+    spot(spots, bx1, uy, bw, 12, Action::Undo);
     f.button(
-        802,
+        bx2,
         uy,
-        146,
+        bw,
         12,
         &redo_label,
         if app.can_redo() { LGRAY } else { DGRAY },
         0x000044,
         false,
     );
-    spot(spots, 802, uy, 146, 12, Action::Redo);
+    spot(spots, bx2, uy, bw, 12, Action::Redo);
 }
 
 /// Live sample-preview waveform: loop region shading, grid, two-tone waveform
@@ -4452,7 +4773,225 @@ fn draw_modal(f: &mut Frame, app: &App, eng: &Engine, dialog: &Dialog, spots: &m
         Dialog::WavExport => draw_wav_export_modal(f, app, spots),
         Dialog::LanePicker(state) => draw_lane_picker_modal(f, eng, state, spots),
         Dialog::SongInfo => draw_song_info_modal(f, app, eng, spots),
+        Dialog::AudioMonitor => draw_audio_monitor_modal(f, eng, spots),
     }
+}
+
+fn draw_audio_monitor_modal(f: &mut Frame, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let w = 600;
+    let h = 300;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, spots, x, y, w, h, "AUDIO MONITOR & LIMITER");
+
+    // ---- Monitor --------------------------------------------------------
+    f.text(x + 14, y + 24, "MONITOR", LBLUE);
+    f.hline(x + 76, y + 28, w - 90, PANEL_LINE_DIM);
+
+    let dsp = eng.dsp_load;
+    f.text(x + 14, y + 38, "DSP LOAD", DGRAY);
+    draw_audio_bar(f, x + 110, y + 38, 220, 10, dsp.min(1.0));
+    let dsp_pct = (dsp * 100.0).min(999.0).round() as u32;
+    let dsp_col = if dsp >= 0.85 {
+        LRED
+    } else if dsp >= 0.60 {
+        YELLOW
+    } else {
+        LGREEN
+    };
+    f.text(x + 340, y + 39, &format!("{dsp_pct:>5}%"), dsp_col);
+    f.text(x + 406, y + 39, "engine / buffer", 0x557799);
+
+    let peak_db = eng.meter_peak_db();
+    f.text(x + 14, y + 56, "PEAK dBFS", DGRAY);
+    // Map -48..0 dBFS onto the meter width so quiet signals stay visible.
+    let peak_frac = ((peak_db + 48.0) / 48.0).clamp(0.0, 1.0);
+    draw_audio_bar(f, x + 110, y + 56, 220, 10, peak_frac);
+    let peak_txt = if peak_db <= -99.0 {
+        "  -inf".to_string()
+    } else {
+        format!("{peak_db:>6.1}")
+    };
+    f.text(
+        x + 340,
+        y + 57,
+        &format!("{peak_txt} dBFS"),
+        audio_peak_color(eng, peak_db),
+    );
+    f.text(x + 444, y + 57, "pre-limiter, held", 0x557799);
+
+    // ---- Protection & counters -----------------------------------------
+    f.text(x + 14, y + 80, "PROTECTION & COUNTERS", LBLUE);
+    f.hline(x + 182, y + 84, w - 196, PANEL_LINE_DIM);
+
+    let lim_on = eng.limiter_enabled();
+    let reduction = eng.limiter_reduction_db();
+    f.text(x + 14, y + 94, "LIMITER", DGRAY);
+    f.text(
+        x + 110,
+        y + 94,
+        if lim_on { "ON" } else { "OFF" },
+        if lim_on { LGREEN } else { LRED },
+    );
+    f.text(x + 190, y + 94, "CEILING", DGRAY);
+    f.text(
+        x + 270,
+        y + 94,
+        &format!("{:.1} dBFS", eng.limiter_ceiling_db()),
+        LGRAY,
+    );
+    f.text(x + 370, y + 94, "REDUCTION", DGRAY);
+    f.text(
+        x + 462,
+        y + 94,
+        &format!("{:.1} dB", reduction),
+        if reduction >= 0.05 { YELLOW } else { DGRAY },
+    );
+
+    let lim_hits = eng.limiter_hits_display();
+    let hard_clips = eng.hard_clip_frames_display();
+    f.text(x + 14, y + 112, "LIMITER HITS", DGRAY);
+    f.text_lim(
+        x + 118,
+        y + 112,
+        &format!("{lim_hits} frames"),
+        if lim_hits > 0 { YELLOW } else { LGRAY },
+        26,
+    );
+    f.text(x + 344, y + 112, "HARD CLIPS", DGRAY);
+    f.text_lim(
+        x + 432,
+        y + 112,
+        &format!("{hard_clips} frames"),
+        if hard_clips > 0 { LRED } else { LGRAY },
+        19,
+    );
+
+    // ---- Settings -------------------------------------------------------
+    f.text(x + 14, y + 130, "SETTINGS", LBLUE);
+    f.hline(x + 84, y + 134, w - 98, PANEL_LINE_DIM);
+
+    f.text(x + 14, y + 148, "LIMITER", DGRAY);
+    f.button(
+        x + 100,
+        y + 144,
+        54,
+        16,
+        if lim_on { "ON" } else { "OFF" },
+        if lim_on { LGREEN } else { LRED },
+        0x000044,
+        lim_on,
+    );
+    spot(spots, x + 100, y + 144, 54, 16, Action::AudioToggleLimiter);
+    f.text(
+        x + 168,
+        y + 148,
+        "Transparent lookahead peak limiter",
+        0x557799,
+    );
+
+    f.text(x + 14, y + 174, "CEILING", DGRAY);
+    let labels = ["-0.2 dB", "-1 dB", "-3 dB", "-6 dB"];
+    let active_preset = eng.limiter_ceiling_preset();
+    for (i, label) in labels.iter().enumerate() {
+        let bx = x + 100 + i as i32 * 82;
+        f.button(
+            bx,
+            y + 170,
+            78,
+            16,
+            label,
+            WHITE,
+            0x000044,
+            i == active_preset,
+        );
+        spot(spots, bx, y + 170, 78, 16, Action::AudioSetCeiling(i));
+    }
+    f.text(x + 444, y + 174, "more headroom ->", 0x557799);
+
+    f.text(
+        x + 14,
+        y + 200,
+        &format!("MASTER {}%", eng.master_volume),
+        if eng.master_volume > 100 {
+            YELLOW
+        } else {
+            LGRAY
+        },
+    );
+    f.button(x + 118, y + 196, 82, 16, "MSTR -5%", WHITE, 0x000044, false);
+    spot(spots, x + 118, y + 196, 82, 16, Action::AudioLowerMaster);
+    f.button(
+        x + 208,
+        y + 196,
+        124,
+        16,
+        "RESET COUNTERS",
+        WHITE,
+        0x000044,
+        false,
+    );
+    spot(spots, x + 208, y + 196, 124, 16, Action::AudioResetCounters);
+    f.text(x + 342, y + 200, "explicit - no auto-gain", 0x557799);
+
+    // ---- Advice + notes -------------------------------------------------
+    let (warning, warn_col) = if eng.hard_clip_frames > 0 {
+        (
+            "HARD CLIPPING DETECTED - turn limiter ON or lower MSTR.",
+            LRED,
+        )
+    } else if dsp >= 0.85 {
+        (
+            "HIGH DSP LOAD - audio may crackle; close apps or try --scale 1.",
+            YELLOW,
+        )
+    } else if !lim_on {
+        (
+            "Limiter bypassed - output is hard-clamped at 0 dBFS.",
+            YELLOW,
+        )
+    } else if eng.limiter_hits > 0 {
+        (
+            "Limiter is catching peaks - lower MSTR for more dynamics.",
+            YELLOW,
+        )
+    } else {
+        ("Headroom looks healthy - no clipping detected.", LGREEN)
+    };
+    f.text_lim(x + 14, y + 224, warning, warn_col, 71);
+
+    f.text_lim(
+        x + 14,
+        y + 244,
+        "DSP: engine render / buffer. PEAK: held pre-limiter, 8x/s refresh.",
+        0x557799,
+        71,
+    );
+    f.text_lim(
+        x + 14,
+        y + 254,
+        "L: limiter-limited frames. C: hard-clipped frames when limiter is OFF.",
+        0x557799,
+        71,
+    );
+
+    f.text(
+        x + 14,
+        y + 276,
+        "L toggle  Left/Right ceiling  M mstr -5%  R reset",
+        0x446688,
+    );
+    f.button(
+        x + w - 88,
+        y + h - 26,
+        74,
+        16,
+        "CLOSE",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 88, y + h - 26, 74, 16, Action::AudioClose);
 }
 
 fn draw_song_info_modal(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {

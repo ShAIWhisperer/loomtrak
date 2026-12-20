@@ -228,6 +228,12 @@ pub enum Action {
     CycleChordType,
     OpenPatternTools,
     OpenSoundLab,
+    OpenAudioMonitor,
+    AudioToggleLimiter,
+    AudioSetCeiling(usize),
+    AudioResetCounters,
+    AudioLowerMaster,
+    AudioClose,
     SoundLabSelectPreset(usize),
     SoundLabStep(usize, i32),
     SoundLabPreview,
@@ -452,6 +458,9 @@ pub enum Dialog {
     LanePicker(LanePickerState),
     /// Read-only song metadata overview with rename actions.
     SongInfo,
+    /// Live audio diagnostics (DSP load, peak, limiter/clip counters) and
+    /// anti-clipping protection settings.
+    AudioMonitor,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -719,6 +728,12 @@ pub struct App {
     pub scroll_row: usize,
     /// Sub-row pixel offset (0..PAT_ROW_H-1) for smooth follow scrolling.
     pub pattern_scroll_offset_px: i32,
+    /// True while the pattern view is centered on the playing row (smooth
+    /// follow with neighbouring pattern context).
+    pub pattern_centered_follow: bool,
+    /// Signed top row index of the centered follow viewport (may be negative
+    /// to show the tail of the previous order/pattern above row 0).
+    pub pattern_view_top: i32,
     pub scroll_channel: usize,
     pub edit_mode: bool,
     /// Rows to advance after step-entering a note or note-off (0 = stay).
@@ -870,6 +885,8 @@ impl App {
             cursor_pos: 0,
             scroll_row: 0,
             pattern_scroll_offset_px: 0,
+            pattern_centered_follow: false,
+            pattern_view_top: 0,
             scroll_channel: 0,
             edit_mode: false,
             edit_step: 1,
@@ -2306,10 +2323,14 @@ impl App {
     /// currently playing position. Called once per UI frame while playing.
     pub fn update_playback_follow(&mut self) {
         if !self.follow_playback || self.dialog.is_some() {
+            self.pattern_centered_follow = false;
+            self.pattern_view_top = self.scroll_row as i32;
             self.pattern_scroll_offset_px = 0;
             return;
         }
         if self.screen == Screen::Jam {
+            self.pattern_centered_follow = false;
+            self.pattern_view_top = self.scroll_row as i32;
             let info = {
                 let a = Arc::clone(&self.engine);
                 let eng = a.lock().unwrap_or_else(|p| p.into_inner());
@@ -2326,6 +2347,8 @@ impl App {
             return;
         }
         if self.screen != Screen::Pattern {
+            self.pattern_centered_follow = false;
+            self.pattern_view_top = self.scroll_row as i32;
             self.pattern_scroll_offset_px = 0;
             return;
         }
@@ -2353,6 +2376,8 @@ impl App {
         };
         let Some((mode, song_pos, played_pat, played_row, progress, played_rows, orders)) = info
         else {
+            self.pattern_centered_follow = false;
+            self.pattern_view_top = self.scroll_row as i32;
             self.pattern_scroll_offset_px = 0;
             return;
         };
@@ -2382,32 +2407,16 @@ impl App {
         if target_order != self.selected_order {
             self.select_order(target_order);
         }
-        // Keep the playhead visible with a few rows of lead-in. The viewport
-        // position includes the engine's sub-row progress so the whole grid
-        // scrolls continuously instead of jumping a full row at a time.
+        // Centered smooth follow: keep the active row centered and scroll the
+        // pattern stream continuously through it. Neighbouring orders/patterns
+        // are rendered above and below so pattern/order wraps stay seamless.
         let rows = played_rows.max(1);
-        if rows <= PAT_VISIBLE_ROWS {
-            self.scroll_row = 0;
-            self.pattern_scroll_offset_px = 0;
-        } else {
-            let lead = 6.0f32;
-            let max_scroll = (rows - PAT_VISIBLE_ROWS) as f32;
-            let play_pos = played_row as f32 + progress;
-            let scroll_f = (play_pos - lead).clamp(0.0, max_scroll);
-            let mut row = scroll_f.floor() as usize;
-            let mut offset =
-                ((scroll_f - row as f32) * crate::ui::layout::PAT_ROW_H as f32).round() as i32;
-            if offset >= crate::ui::layout::PAT_ROW_H {
-                row += 1;
-                offset = 0;
-            }
-            if row >= rows {
-                row = rows - 1;
-                offset = 0;
-            }
-            self.scroll_row = row;
-            self.pattern_scroll_offset_px = offset.clamp(0, crate::ui::layout::PAT_ROW_H - 1);
-        }
+        let (top, offset) = crate::ui::layout::centered_scroll_origin(played_row, progress);
+        self.pattern_centered_follow = true;
+        self.pattern_view_top = top;
+        self.pattern_scroll_offset_px = offset.clamp(0, crate::ui::layout::PAT_ROW_H - 1);
+        let max_scroll = rows.saturating_sub(PAT_VISIBLE_ROWS) as i32;
+        self.scroll_row = top.clamp(0, max_scroll.max(0)) as usize;
     }
 
     /// Active sub-row pixel offset for the pattern grid (zero when follow is
@@ -2420,10 +2429,21 @@ impl App {
         }
     }
 
+    /// Signed top row index of the pattern grid currently drawn on screen.
+    pub fn pattern_view_top_row(&self) -> i32 {
+        if self.follow_playback && self.screen == Screen::Pattern && self.pattern_centered_follow {
+            self.pattern_view_top
+        } else {
+            self.scroll_row as i32
+        }
+    }
+
     pub fn toggle_follow_playback(&mut self) {
         self.follow_playback = !self.follow_playback;
         if !self.follow_playback {
             self.pattern_scroll_offset_px = 0;
+            self.pattern_centered_follow = false;
+            self.pattern_view_top = self.scroll_row as i32;
         }
         let msg = if self.follow_playback {
             "Playback follow ON"
@@ -2445,7 +2465,7 @@ impl App {
     }
 
     /// Scroll the pattern channel viewport to `scroll`, keeping the cursor
-    /// channel inside the visible 7-channel window so editing can continue
+    /// channel inside the visible 8-channel window so editing can continue
     /// immediately after using the scrollbar.
     pub fn set_pattern_channel_scroll(&mut self, scroll: usize) {
         let total = self.lock().module.channels.max(1);
@@ -5488,6 +5508,46 @@ impl App {
         self.dialog = Some(Dialog::SongInfo);
     }
 
+    pub fn open_audio_monitor(&mut self) {
+        self.dialog = Some(Dialog::AudioMonitor);
+        self.set_status("Audio monitor: L limiter  Left/Right ceiling  M mstr -5%  R reset");
+    }
+
+    pub fn toggle_audio_limiter(&mut self) {
+        let enabled = {
+            let mut eng = self.lock();
+            let next = !eng.limiter_enabled();
+            eng.set_limiter_enabled(next);
+            next
+        };
+        self.set_status(if enabled {
+            "Limiter ON (transparent lookahead peak limiter)"
+        } else {
+            "Limiter OFF - output is hard-clamped and clipping is counted"
+        });
+    }
+
+    pub fn set_audio_limiter_ceiling(&mut self, preset: usize) {
+        let ceiling = crate::engine::LIMITER_CEILING_PRESETS
+            [preset.min(crate::engine::LIMITER_CEILING_PRESETS.len() - 1)];
+        let db = {
+            let mut eng = self.lock();
+            eng.set_limiter_ceiling(ceiling);
+            eng.limiter_ceiling_db()
+        };
+        self.set_status(format!("Limiter ceiling {:.1} dBFS", db));
+    }
+
+    pub fn reset_audio_counters(&mut self) {
+        self.lock().reset_audio_counters();
+        self.set_status("Audio limiter/clip counters reset");
+    }
+
+    pub fn lower_master_five(&mut self) {
+        let next = self.lock().master_volume.saturating_sub(5);
+        self.set_master_volume(next);
+    }
+
     pub fn open_rename_instrument(&mut self) {
         let n = self.selected_instrument;
         let value = self
@@ -5774,6 +5834,15 @@ impl App {
             Action::CycleChordType => self.cycle_chord_type(),
             Action::OpenPatternTools => self.open_pattern_tools(),
             Action::OpenSoundLab => self.open_sound_lab(),
+            Action::OpenAudioMonitor => self.open_audio_monitor(),
+            Action::AudioToggleLimiter => self.toggle_audio_limiter(),
+            Action::AudioSetCeiling(idx) => self.set_audio_limiter_ceiling(idx),
+            Action::AudioResetCounters => self.reset_audio_counters(),
+            Action::AudioLowerMaster => self.lower_master_five(),
+            Action::AudioClose => {
+                self.dialog = None;
+                self.set_status("Audio monitor closed");
+            }
             Action::SoundLabSelectPreset(idx) => self.sound_lab_select_preset(idx),
             Action::SoundLabStep(param, delta) => self.sound_lab_step(param, delta),
             Action::SoundLabPreview => self.sound_lab_preview(),

@@ -31,6 +31,7 @@ pub enum HelpTarget {
     WavExport,
     LanePicker,
     SongInfo,
+    AudioMonitor,
     Confirm,
     Prompt,
     Message,
@@ -70,6 +71,7 @@ impl HelpTarget {
         HelpTarget::WavExport,
         HelpTarget::LanePicker,
         HelpTarget::SongInfo,
+        HelpTarget::AudioMonitor,
         HelpTarget::Confirm,
         HelpTarget::Prompt,
         HelpTarget::Message,
@@ -108,6 +110,7 @@ impl HelpTarget {
             Dialog::WavExport => HelpTarget::WavExport,
             Dialog::LanePicker(_) => HelpTarget::LanePicker,
             Dialog::SongInfo => HelpTarget::SongInfo,
+            Dialog::AudioMonitor => HelpTarget::AudioMonitor,
         }
     }
 
@@ -241,11 +244,11 @@ const fn k(keys: &'static str, desc: &'static str) -> HelpKey {
 
 static PATTERN_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.00, 1.00, 0.11, "TOP BAR / TRANSPORT", Tone::Header),
-    b(0.00, 0.11, 0.66, 0.19, "DECK: INST + MODULE", Tone::Panel),
+    b(0.00, 0.11, 0.715, 0.19, "DECK: INST + MODULE", Tone::Panel),
     b(
         0.00,
         0.30,
-        0.66,
+        0.715,
         0.08,
         "TABS: F2-F4 F12 MATRIX JAM",
         Tone::Accent,
@@ -253,7 +256,7 @@ static PATTERN_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.38,
-        0.66,
+        0.715,
         0.42,
         "ROWS x CHANNELS x COLUMNS",
         Tone::Panel,
@@ -261,24 +264,24 @@ static PATTERN_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.80,
-        0.66,
+        0.715,
         0.10,
         "PATTERN TOOLBAR + CH BAR",
         Tone::Accent,
     ),
-    b(0.68, 0.11, 0.32, 0.25, "INSTRUMENTS", Tone::Sidebar),
-    b(0.68, 0.36, 0.32, 0.34, "MIXER + MSTR", Tone::Sidebar),
-    b(0.68, 0.70, 0.32, 0.18, "INSPECTOR", Tone::Sidebar),
-    b(0.00, 0.90, 0.66, 0.10, "STATUS BAR", Tone::Status),
+    b(0.715, 0.11, 0.285, 0.25, "INSTRUMENTS", Tone::Sidebar),
+    b(0.715, 0.36, 0.285, 0.34, "MIXER + MSTR", Tone::Sidebar),
+    b(0.715, 0.70, 0.285, 0.18, "INSPECTOR", Tone::Sidebar),
+    b(0.00, 0.90, 0.715, 0.10, "STATUS BAR", Tone::Status),
 ];
 static PATTERN_ITEMS: &[HelpItem] = &[
     i("Top bar / transport", "F5-F8 transport, P pause, REC; RESCAN reopens MIDI, PAT WAV exports this pattern; ? HELP opens overlay."),
     i("Deck", "Current instrument/sample, waveform and deck order list; pattern, speed, BPM, global volume, engine and scope."),
     i("Tabs", "Switch editors: F2 Pattern, F3 Instrument, F4 Sample, F12 Orders, MATRIX arranger, JAM clip launcher."),
-    i("Pattern grid", "Rows x channels; smooth follow scroll with a soft red playhead band that gently lights rows/notes as they pass. Amber=EDIT, red=REC. Drag to select (edge auto-scroll); click a channel header for its track."),
+    i("Pattern grid", "Rows x channels (8 visible); centered smooth follow scroll rotates the pattern stream (dimmed neighbours above/below) through a soft red playhead band that lights rows/notes as they pass. Amber=EDIT, red=REC. Drag to select (edge auto-scroll); click a channel header for its track."),
     i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP, CHORD, EDIT, UNDO/REDO; header click selects track; bar scrolls channels."),
     i("Sidebar Instruments", "All 128 slots with names/sample counts; click or wheel selects one (author messages live here)."),
-    i("Sidebar Mixer", "Per-channel volume number/fader 0-200% (click number resets 100%), VU, M mute, S solo; MSTR sets master."),
+    i("Sidebar Mixer", "Volume/fader 0-200%, VU, M mute, S solo; MSTR master. AUDIO strip: DSP/peak/limiter."),
     i("Inspector", "Live state, selection, clipboard, follow and tools, plus always-visible UNDO/REDO buttons with counts."),
     i("Status bar", "Hints/messages on the left; octave, channel, instrument, edit step, EDIT/REC and copy scope on the right."),
 ];
@@ -298,7 +301,7 @@ static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.22,
         "TOP BAR / DECK / TABS",
         Tone::Header,
@@ -309,9 +312,9 @@ static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.71, 0.42, 0.14, "SAMPLE MAP 96", Tone::Panel),
     b(0.44, 0.23, 0.22, 0.40, "SAMPLES", Tone::Panel),
     b(0.44, 0.64, 0.22, 0.21, "PROPS", Tone::Panel),
-    b(0.00, 0.85, 0.66, 0.08, "SAMPLE PREVIEW", Tone::Accent),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.00, 0.85, 0.715, 0.08, "SAMPLE PREVIEW", Tone::Accent),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport, tabs and deck summary. F1 opens this overlay; F3 is Instrument, F4 is Sample."),
@@ -341,7 +344,7 @@ static SAMPLE_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.20,
         "TOP + TABS + SAMPLE HEADER",
         Tone::Header,
@@ -349,7 +352,7 @@ static SAMPLE_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.21,
-        0.66,
+        0.715,
         0.31,
         "WAVEFORM + LOOP/SEL LANES",
         Tone::Panel,
@@ -357,15 +360,15 @@ static SAMPLE_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.53,
-        0.66,
+        0.715,
         0.12,
         "EDIT OPS (NORM/FADE/LOOP)",
         Tone::Accent,
     ),
     b(
         0.00,
-        0.66,
-        0.66,
+        0.715,
+        0.715,
         0.12,
         "PROPS: VOL/FINE/PAN/BITS",
         Tone::Panel,
@@ -373,13 +376,13 @@ static SAMPLE_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.79,
-        0.66,
+        0.715,
         0.13,
         "STATS: LEN/PEAK/RMS/SEL",
         Tone::Panel,
     ),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static SAMPLE_ITEMS: &[HelpItem] = &[
     i("Sample header", "Sound Lab opens the sample designer; Starter Kit loads 28 sounds; Name, < >, Import WAV, New and Delete."),
@@ -406,7 +409,7 @@ static ORDERS_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.18,
         "TOP BAR / DECK / TABS",
         Tone::Header,
@@ -417,8 +420,8 @@ static ORDERS_BLOCKS: &[HelpBlock] = &[
     b(0.34, 0.52, 0.32, 0.12, "ORD ACTIONS", Tone::Accent),
     b(0.34, 0.65, 0.32, 0.15, "PAT + PLAY", Tone::Panel),
     b(0.34, 0.81, 0.32, 0.10, "EXPORT NOTES", Tone::Panel),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static ORDERS_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport, engine badge, tabs and deck summary; F12 opens this Orders screen."),
@@ -447,29 +450,29 @@ static ARRANGER_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.19,
         "TOP BAR / DECK / TABS",
         Tone::Header,
     ),
-    b(0.00, 0.20, 0.66, 0.10, "ARRANGER ACTIONS", Tone::Accent),
+    b(0.00, 0.20, 0.715, 0.10, "ARRANGER ACTIONS", Tone::Accent),
     b(
         0.00,
         0.31,
-        0.66,
+        0.715,
         0.55,
         "SLOTS x CHANNELS LANES",
         Tone::Panel,
     ),
-    b(0.00, 0.87, 0.66, 0.06, "CHANNEL BAR", Tone::Accent),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.00, 0.87, 0.715, 0.06, "CHANNEL BAR", Tone::Accent),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static ARRANGER_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport, song header, tabs and sidebar remain live while arranging; Ctrl+Shift+M opens Matrix."),
     i("Arranger actions", "+Slot/-Slot add/remove slots; Up/Down move; Pick edits selected cell; To Pat bakes slot; Save Proj writes .loomtrak."),
     i("Matrix grid", "Row = song slot/order, column = channel. Pxx slot's primary pattern; *Pxx borrowed pattern; OFF silenced. Red = playing."),
-    i("Channel bar", "< > arrows, track click and thumb drag scroll 7 visible channels of up to 32; shared with the Pattern screen."),
+    i("Channel bar", "< > arrows, track click and thumb drag scroll 8 visible channels of up to 32; shared with the Pattern screen."),
     i("Sidebar", "Instruments, Mixer faders/M/S/MSTR and Inspector stay available; F1 help sits above and preserves edits."),
     i("Status bar", "Hints and messages; inspector shows selected slot, primary pattern, current lane and store format."),
 ];
@@ -489,15 +492,15 @@ static JAM_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.20,
         "TOP BAR / DECK / TABS",
         Tone::Header,
     ),
-    b(0.00, 0.21, 0.47, 0.72, "4x10 CLIP GRID", Tone::Panel),
-    b(0.49, 0.21, 0.17, 0.68, "JAM", Tone::Accent),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.00, 0.21, 0.57, 0.72, "4x10 CLIP GRID", Tone::Panel),
+    b(0.585, 0.21, 0.125, 0.68, "JAM", Tone::Accent),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static JAM_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport, song header and tabs; Ctrl+J opens Jam from anywhere outside a dialog."),
@@ -520,15 +523,15 @@ static HELP_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.19,
         "TOP BAR / DECK / TABS",
         Tone::Header,
     ),
     b(0.00, 0.20, 0.32, 0.72, "GLOBAL KEYS", Tone::Panel),
     b(0.34, 0.20, 0.32, 0.72, "PATTERN KEYS", Tone::Panel),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static HELP_ITEMS: &[HelpItem] = &[
     i("Top bar / tabs", "MANUAL is this full cheat-sheet screen; click tabs or press F2-F4/F12 to return to editors."),
@@ -553,7 +556,7 @@ static TUTORIAL_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.00,
-        0.66,
+        0.715,
         0.19,
         "TOP BAR / DECK / TABS",
         Tone::Header,
@@ -561,7 +564,7 @@ static TUTORIAL_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.20,
-        0.66,
+        0.715,
         0.64,
         "LESSON / TRY IT / KEYS",
         Tone::Panel,
@@ -569,13 +572,13 @@ static TUTORIAL_BLOCKS: &[HelpBlock] = &[
     b(
         0.00,
         0.85,
-        0.66,
+        0.715,
         0.08,
         "PREV / NEXT / OPEN / EXIT",
         Tone::Accent,
     ),
-    b(0.68, 0.00, 0.32, 0.93, "SIDEBAR", Tone::Sidebar),
-    b(0.00, 0.94, 0.66, 0.06, "STATUS BAR", Tone::Status),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
 static TUTORIAL_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport and editors stay reachable; Ctrl+T returns to the tour at the same lesson."),
@@ -866,6 +869,50 @@ static INFO_KEYS: &[HelpKey] = &[
     k("I", "Open Song Info"),
 ];
 
+static AUDIO_BLOCKS: &[HelpBlock] = &[
+    b(
+        0.00,
+        0.00,
+        1.00,
+        0.11,
+        "AUDIO MONITOR HEADER + ?",
+        Tone::Header,
+    ),
+    b(0.00, 0.13, 1.00, 0.16, "DSP LOAD / OUT PEAK", Tone::Panel),
+    b(
+        0.00,
+        0.31,
+        1.00,
+        0.23,
+        "LIMITER STATUS / COUNTERS",
+        Tone::Accent,
+    ),
+    b(
+        0.00,
+        0.56,
+        1.00,
+        0.27,
+        "LIMITER / CEILING / MSTR / RESET",
+        Tone::Panel,
+    ),
+    b(0.00, 0.85, 1.00, 0.15, "ADVICE + CLOSE", Tone::Header),
+];
+static AUDIO_ITEMS: &[HelpItem] = &[
+    i("Header", "AUDIO MONITOR & LIMITER opens from the right-sidebar AUDIO strip (or `--dialog audio`); `?` or F1 opens this help."),
+    i("DSP & peak meters", "DSP: engine render time / audio buffer (green/yellow/red by load). PEAK: held pre-limiter peak, refreshed 8x/s; green while the limiter protects, yellow if bypassed, red on hard clips."),
+    i("Protection & counters", "Limiter ON/OFF, ceiling, live gain reduction. L counts frames above the ceiling while limiting; C counts frames over 0 dBFS hard-clamped while bypassed."),
+    i("Settings", "Toggle limiter (L), pick ceiling -0.2 / -1 / -3 / -6 dBFS, lower master by 5% manually (M), or reset counters (R)."),
+    i("Advice + close", "Warnings flag hard clips, high DSP load or heavy limiting; Esc, Enter or CLOSE returns to the screen."),
+];
+static AUDIO_KEYS: &[HelpKey] = &[
+    k("L", "Toggle limiter on / off"),
+    k("Left / Right", "Cycle ceiling preset"),
+    k("M", "Lower master volume 5%"),
+    k("R", "Reset limiter/clip counters"),
+    k("Esc / Enter", "Close audio monitor"),
+    k("F1 / ?", "Contextual help"),
+];
+
 static CONFIRM_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.00, 1.00, 0.16, "CONFIRM HEADER + ?", Tone::Header),
     b(
@@ -1133,6 +1180,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             blocks: INFO_BLOCKS,
             items: INFO_ITEMS,
             keys: INFO_KEYS,
+        },
+        HelpTarget::AudioMonitor => HelpTopic {
+            title: "AUDIO MONITOR & LIMITER",
+            tagline: "Watch DSP load, peaks, clipping and protection",
+            summary: "Live diagnostics for the audio engine: engine DSP load, pre-limiter peak, limiter gain reduction, limiter hits and hard-clip counters, plus controls to prevent clipping.",
+            blocks: AUDIO_BLOCKS,
+            items: AUDIO_ITEMS,
+            keys: AUDIO_KEYS,
         },
         HelpTarget::Confirm => HelpTopic {
             title: "CONFIRM ACTION",

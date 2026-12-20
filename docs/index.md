@@ -26,7 +26,7 @@ export to XM, MOD and WAV.
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v0.5.0</span>
+<span class="lt-pill">v0.6.0</span>
 </div>
 
 </div>
@@ -100,7 +100,9 @@ discoverable.
 
     Per-channel 0–200% faders, VU meters, mute/solo, and a **MSTR** master
     strip (default 100% = unity gain, boost to 200%). Mixer levels apply to
-    playback, previews and GUI WAV exports.
+    playback, previews and GUI WAV exports. The clickable **AUDIO** strip shows
+    DSP load, pre-limiter peak and limiter/clip counters and opens the
+    **Audio Monitor & Limiter** dialog with ceiling presets and limiter bypass.
 
     [:octicons-arrow-right-24: Mixer & engine](USER_GUIDE.md#9-mixer-engine-and-song-info)
 
@@ -193,7 +195,7 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| **Pattern editor** — smooth continuous playback follow, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
+| **Pattern editor** — centered continuous playback follow with dimmed neighbouring patterns, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
 | **Instrument editor** — envelopes, vibrato and sample map | **Sample editor** — waveform, loop lane and selection |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |

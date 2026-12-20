@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use loomtrak::demo::build_demo_song;
-use loomtrak::engine::{Engine, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME};
+use loomtrak::engine::{Engine, LIMITER_CEILING_PRESETS, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME};
 use loomtrak::midi::{MidiEvent, MidiInputEvent, MidiPortKind};
 use loomtrak::model::*;
 use loomtrak::ui::app::*;
@@ -288,12 +288,13 @@ fn orders_and_song_settings_actions() {
     app.execute_action(Action::ToggleLinear);
 
     // Changing channels resizes all patterns.
+    let channels_before = app.lock().module.channels;
     app.execute_action(Action::ChanInc);
     let eng = app.lock();
-    assert_eq!(eng.module.channels, 8);
+    assert_eq!(eng.module.channels, channels_before + 1);
     assert_eq!(
         eng.module.patterns[0].cells.len(),
-        eng.module.patterns[0].rows * 8
+        eng.module.patterns[0].rows * (channels_before + 1)
     );
 }
 
@@ -647,6 +648,10 @@ fn pattern_view_follows_playing_order_and_row() {
         "view should jump to the playing order"
     );
     assert_eq!(app.scroll_row, 0);
+    assert_eq!(
+        app.pattern_view_top, -17,
+        "centered follow places row 0 at the center slot"
+    );
 
     // Advance 25 ticks (row 25 of pattern 0) and follow.
     {
@@ -655,7 +660,8 @@ fn pattern_view_follows_playing_order_and_row() {
     }
     app.update_playback_follow();
     assert_eq!(app.selected_order, 0);
-    assert_eq!(app.scroll_row, 19); // 25 - 6 lead rows
+    assert_eq!(app.scroll_row, 8); // 25 - center row 17
+    assert_eq!(app.pattern_view_top, 8);
     let play_row = app.lock().row;
     assert!(play_row >= app.scroll_row && play_row < app.scroll_row + PAT_VISIBLE_ROWS);
 
@@ -672,6 +678,10 @@ fn pattern_view_follows_playing_order_and_row() {
     );
     assert_eq!(app.lock().row, 2);
     assert_eq!(app.scroll_row, 0);
+    assert_eq!(
+        app.pattern_view_top, -15,
+        "row 2 centered keeps the previous order rows above row 0"
+    );
 
     // Ctrl+F toggles follow off; manual order selection then stays put.
     app.handle_keys(&[Key::F], false, true);
@@ -984,20 +994,20 @@ fn pattern_channel_scrollbar_arrows_track_drag_and_shift_tab() {
     assert_eq!(app.scroll_channel, 0);
     assert_eq!(app.cursor_channel, 1);
 
-    // Clicking the right end of the track jumps to the last 7-channel window.
+    // Clicking the right end of the track jumps to the last 8-channel window.
     let right_x = PAT_CH_TRACK_X + PAT_CH_TRACK_W - 4;
     app.handle_mouse(right_x, y, true, false, None);
     app.handle_mouse(right_x, y, false, false, None);
-    assert_eq!(app.scroll_channel, 9);
-    assert_eq!(app.cursor_channel, 9);
+    assert_eq!(app.scroll_channel, 8);
+    assert_eq!(app.cursor_channel, 8);
 
     // Drag the thumb back to the left edge.
-    let (tx, _tw) = loomtrak::ui::layout::pat_channel_thumb(9, 16);
+    let (tx, _tw) = loomtrak::ui::layout::pat_channel_thumb(8, 16);
     app.handle_mouse(tx + 10, y, true, false, None);
     assert!(app.pat_ch_drag.is_some());
     app.handle_mouse(PAT_CH_TRACK_X + 10, y, true, false, None);
     assert_eq!(app.scroll_channel, 0);
-    assert_eq!(app.cursor_channel, 6); // clamped to the rightmost visible channel
+    assert_eq!(app.cursor_channel, 7); // clamped to the rightmost visible channel
     app.handle_mouse(PAT_CH_TRACK_X + 10, y, false, false, None);
     assert!(app.pat_ch_drag.is_none());
 
@@ -1006,7 +1016,7 @@ fn pattern_channel_scrollbar_arrows_track_drag_and_shift_tab() {
     app.scroll_channel = 0;
     app.handle_keys(&[Key::Tab], true, false);
     assert_eq!(app.cursor_channel, 15);
-    assert_eq!(app.scroll_channel, 9);
+    assert_eq!(app.scroll_channel, 8);
     app.handle_keys(&[Key::Tab], false, false);
     assert_eq!(app.cursor_channel, 0);
     assert_eq!(app.scroll_channel, 0);
@@ -2131,7 +2141,7 @@ fn gui_mod_export_dialog_and_roundtrip() {
     assert_eq!(smp.volume, 60);
     assert_eq!(smp.bits, 8);
 
-    // Exporting the 7-channel demo produces warnings in a message dialog.
+    // Exporting the 8-channel demo produces warnings in a message dialog.
     let mut app = make_app(build_demo_song());
     app.last_dir = dir.clone();
     app.execute_action(Action::ExportMod);
@@ -4252,6 +4262,9 @@ fn every_context_help_topic_renders_and_dialogs_expose_help_button() {
     app.open_song_info();
     check(&mut app, HelpTarget::SongInfo);
 
+    app.open_audio_monitor();
+    check(&mut app, HelpTarget::AudioMonitor);
+
     for (mode, target) in [
         (FileMode::OpenModule, HelpTarget::FileOpen),
         (FileMode::SaveModule, HelpTarget::FileSave),
@@ -4266,6 +4279,104 @@ fn every_context_help_topic_renders_and_dialogs_expose_help_button() {
 
     app.dialog = Some(Dialog::WavExport);
     check(&mut app, HelpTarget::WavExport);
+}
+
+#[test]
+fn audio_strip_monitor_dialog_and_limiter_controls() {
+    let mut app = make_app(build_demo_song());
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    app.hotspots = spots;
+    let strip = app
+        .hotspots
+        .iter()
+        .find(|h| h.action == Action::OpenAudioMonitor)
+        .expect("sidebar AUDIO strip hotspot");
+    assert!(
+        strip.x >= 680 && strip.w > 200 && strip.y >= 160 && strip.y < 190,
+        "unexpected strip geometry: {:?}",
+        (strip.x, strip.y, strip.w, strip.h)
+    );
+    let (sx, sy) = (strip.x + strip.w / 2, strip.y + strip.h / 2);
+    app.handle_mouse(sx, sy, true, false, None);
+    app.handle_mouse(sx, sy, false, false, None);
+    assert!(matches!(app.dialog, Some(Dialog::AudioMonitor)));
+
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    app.hotspots = spots;
+    for action in [
+        Action::AudioToggleLimiter,
+        Action::AudioSetCeiling(0),
+        Action::AudioSetCeiling(1),
+        Action::AudioSetCeiling(2),
+        Action::AudioSetCeiling(3),
+        Action::AudioLowerMaster,
+        Action::AudioResetCounters,
+        Action::AudioClose,
+        Action::OpenContextHelp,
+    ] {
+        assert!(
+            app.hotspots.iter().any(|h| h.action == action),
+            "missing audio monitor control: {action:?}"
+        );
+    }
+
+    // Toggle limiter by click and by L.
+    assert!(click_spot(&mut app, Action::AudioToggleLimiter));
+    assert!(!app.lock().limiter_enabled());
+    app.handle_keys(&[Key::L], false, false);
+    assert!(app.lock().limiter_enabled());
+    app.handle_keys(&[Key::L], false, false);
+    assert!(!app.lock().limiter_enabled());
+    app.handle_keys(&[Key::L], false, false);
+
+    // Ceiling preset click plus Left/Right keyboard cycling.
+    assert!(click_spot(&mut app, Action::AudioSetCeiling(2)));
+    {
+        let eng = app.lock();
+        assert!((eng.limiter_ceiling() - LIMITER_CEILING_PRESETS[2]).abs() < 1e-6);
+        assert_eq!(eng.limiter_ceiling_preset(), 2);
+    }
+    app.handle_keys(&[Key::Right], false, false);
+    assert_eq!(app.lock().limiter_ceiling_preset(), 3);
+    app.handle_keys(&[Key::Left], false, false);
+    assert_eq!(app.lock().limiter_ceiling_preset(), 2);
+
+    // Counter reset.
+    {
+        let mut eng = app.lock();
+        eng.limiter_hits = 123;
+        eng.hard_clip_frames = 45;
+    }
+    assert!(click_spot(&mut app, Action::AudioResetCounters));
+    {
+        let eng = app.lock();
+        assert_eq!(eng.limiter_hits, 0);
+        assert_eq!(eng.hard_clip_frames, 0);
+    }
+
+    // Manual master reduction by button and M key.
+    let m0 = app.lock().master_volume;
+    assert!(click_spot(&mut app, Action::AudioLowerMaster));
+    let m1 = app.lock().master_volume;
+    assert_eq!(m1, m0.saturating_sub(5));
+    app.handle_keys(&[Key::M], false, false);
+    assert_eq!(app.lock().master_volume, m1.saturating_sub(5));
+
+    // Exercising the DSP meter and dialog render with a live value.
+    app.lock().note_render_time(Duration::from_millis(5), 44100);
+    let _ = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+
+    assert!(click_spot(&mut app, Action::AudioClose));
+    assert!(app.dialog.is_none());
 }
 
 #[test]
@@ -4870,6 +4981,15 @@ fn pattern_channel_header_selects_track_and_drag_autoscrolls() {
         .unwrap_or("")
         .contains("Selected track CH03"));
 
+    // CH08 is directly visible in the default 8-channel pattern viewport.
+    let hx8 = PAT_GUTTER + 7 * loomtrak::ui::layout::PAT_CELL_W + 20;
+    app.handle_mouse(hx8, hy, true, false, None);
+    app.handle_mouse(hx8, hy, false, false, None);
+    assert_eq!(app.cursor_channel, 7);
+    assert_eq!(app.pattern_sel.unwrap().bounds(), (0, 95, 7, 7));
+    app.pattern_sel = None;
+    app.cursor_channel = 0;
+
     // Shift+click header still toggles mute instead of selecting the track.
     app.pattern_sel = None;
     app.handle_mouse(hx, hy, true, true, None);
@@ -4969,7 +5089,7 @@ fn rescan_midi_and_pattern_wav_export_actions() {
 #[test]
 fn pattern_play_row_has_soft_full_width_tint() {
     use loomtrak::ui::fb::PLAY_ROW_BG;
-    use loomtrak::ui::layout::{PAT_CELL_W, PAT_ROW_H};
+    use loomtrak::ui::layout::{PAT_CELL_W, PAT_CENTER_ROW, PAT_ROW_H};
     let mut app = make_app(Module::new(1));
     app.screen = Screen::Pattern;
     app.cursor_row = 4;
@@ -4978,11 +5098,12 @@ fn pattern_play_row_has_soft_full_width_tint() {
         let eng = app.lock();
         render::render(&app, &eng)
     };
-    let row_y = PAT_ROWS_Y + app.lock().row as i32 * PAT_ROW_H;
+    let _ = app.lock().row;
+    let row_y = PAT_ROWS_Y + PAT_CENTER_ROW * PAT_ROW_H;
     // Sample the gaps between cells across the grid (slots 0..5 stay clear of
     // the right-edge row scrollbar).
     let xs: Vec<i32> = (0..6)
-        .map(|slot| PAT_GUTTER + slot * PAT_CELL_W + 84)
+        .map(|slot| PAT_GUTTER + slot * PAT_CELL_W + 80)
         .collect();
     for &x in &xs {
         let px = frame.px[((row_y + 5) as usize) * SCREEN_W + x as usize];
@@ -5005,9 +5126,60 @@ fn pattern_play_row_has_soft_full_width_tint() {
 }
 
 #[test]
+fn pattern_channel_lanes_have_alternating_backgrounds() {
+    use loomtrak::ui::fb::BLACK;
+    use loomtrak::ui::layout::{PAT_CELL_W, PAT_GUTTER, PAT_ROWS_Y, PAT_ROW_H};
+    fn lane_background(frame: &loomtrak::ui::fb::Frame, slot: usize) -> u32 {
+        let x0 = PAT_GUTTER + slot as i32 * PAT_CELL_W;
+        let y0 = PAT_ROWS_Y + 2 * PAT_ROW_H;
+        let mut counts = std::collections::HashMap::new();
+        for y in y0..y0 + PAT_ROW_H {
+            for x in x0..x0 + PAT_CELL_W - 2 {
+                let px = frame.px[y as usize * SCREEN_W + x as usize];
+                *counts.entry(px).or_insert(0usize) += 1;
+            }
+        }
+        counts
+            .into_iter()
+            .max_by_key(|&(_, n)| n)
+            .map(|(c, _)| c)
+            .unwrap()
+    }
+    let luma = |c: u32| (((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff)) as i32;
+
+    let mut app = make_app(Module::new(8));
+    app.screen = Screen::Pattern;
+    app.cursor_row = 10; // test row 2 is a normal, non-cursor row
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let dark = lane_background(&frame, 0); // CH01 (odd channel number) = darker
+    let light = lane_background(&frame, 1); // CH02 = subtle tint
+    assert_eq!(dark, BLACK);
+    assert_eq!(lane_background(&frame, 2), dark);
+    assert_eq!(lane_background(&frame, 3), light);
+    assert_ne!(dark, light);
+    assert!(
+        luma(light) > luma(dark) && luma(light) - luma(dark) <= 90,
+        "lane shading should be subtle: dark={dark:06X} light={light:06X}"
+    );
+
+    // Shading follows the real channel number when scrolled: slot 0 is CH02
+    // (lighter) and slot 1 is CH03 (darker).
+    app.scroll_channel = 1;
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert_eq!(lane_background(&frame, 0), light);
+    assert_eq!(lane_background(&frame, 1), dark);
+}
+
+#[test]
 fn smooth_playback_follow_scrolls_grid_between_rows() {
     use loomtrak::ui::fb::PLAY_ROW_BG;
-    use loomtrak::ui::layout::{MAIN_W, PAT_CELL_W, PAT_ROW_H};
+    use loomtrak::ui::layout::{MAIN_W, PAT_CELL_W, PAT_CENTER_ROW, PAT_ROW_H};
     let mut m = Module::new(2);
     m.channels = 2;
     m.speed = 1;
@@ -5050,16 +5222,17 @@ fn smooth_playback_follow_scrolls_grid_between_rows() {
     assert_eq!(app.lock().row, 7);
     let progress = app.lock().row_progress();
     assert!((0.4..0.7).contains(&progress), "progress={progress}");
-    assert_eq!(app.scroll_row, 1);
+    assert_eq!(app.scroll_row, 0);
+    assert_eq!(app.pattern_view_top, -10);
     assert_eq!(app.pattern_scroll_offset_px, 5);
     let (frame, _) = {
         let eng = app.lock();
         render::render(&app, &eng)
     };
-    // The playhead tint stays at the lead slot across the whole row while the
-    // grid is shifted by 5 px, so a cell gap shows the tint mid-band.
-    let band_mid = PAT_ROWS_Y + 6 * PAT_ROW_H + 5;
-    let x = PAT_GUTTER + PAT_CELL_W + 84;
+    // The playhead tint stays at the centered slot across the whole row while
+    // the grid is shifted by 5 px, so a cell gap shows the tint mid-band.
+    let band_mid = PAT_ROWS_Y + PAT_CENTER_ROW * PAT_ROW_H + 5;
+    let x = PAT_GUTTER + PAT_CELL_W + 80;
     assert_eq!(
         frame.px[band_mid as usize * SCREEN_W + x as usize],
         PLAY_ROW_BG
@@ -5067,7 +5240,8 @@ fn smooth_playback_follow_scrolls_grid_between_rows() {
     // Smooth illumination: at half overlap the row number blends from dark
     // gray toward yellow, the white note and yellow instrument digits light
     // up, while an unplayed row's note/instrument text is dimmed 20%.
-    assert!(frame.px.iter().any(|&p| p == 0xCDCD55));
+    // Row-number highlight is 35% softer during active playback.
+    assert!(frame.px.iter().any(|&p| p == 0xA3A355));
     assert!(frame.px.iter().any(|&p| p == 0xF8EFCB));
     assert!(frame.px.iter().any(|&p| p == 0xF8EF92));
     assert!(frame.px.iter().any(|&p| p == 0xCCCCCC));
@@ -5109,13 +5283,14 @@ fn pause_and_stop_snap_follow_to_row_line_and_highlight_selected_row_number() {
     app.update_playback_follow();
     assert!(app.lock().paused);
     assert_eq!(app.pattern_scroll_offset_px, 0);
-    assert_eq!(app.scroll_row, 1);
+    assert_eq!(app.scroll_row, 0);
+    assert_eq!(app.pattern_view_top, -10);
     let (frame, _) = {
         let eng = app.lock();
         render::render(&app, &eng)
     };
-    let row7_y = PAT_ROWS_Y + (7 - app.scroll_row as i32) * PAT_ROW_H;
-    let gap_x = PAT_GUTTER + PAT_CELL_W + 84;
+    let row7_y = PAT_ROWS_Y + (7 - app.pattern_view_top) * PAT_ROW_H;
+    let gap_x = PAT_GUTTER + PAT_CELL_W + 80;
     assert_eq!(
         frame.px[((row7_y + 5) as usize) * SCREEN_W + gap_x as usize],
         PLAY_ROW_BG
