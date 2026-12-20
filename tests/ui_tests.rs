@@ -4606,6 +4606,149 @@ fn numeric_field_edit_is_one_undo_step() {
 }
 
 #[test]
+fn envelope_click_and_drag_use_shared_graph_ticks() {
+    use loomtrak::ui::layout::{
+        env_graph_ticks, env_point_px, INS_GRAPH_H, INS_GRAPH_W, INS_GRAPH_X, INS_GRAPH_Y,
+    };
+    let mut m = Module::new(1);
+    // Active volume envelope ends at tick 63, while the pan envelope extends
+    // to tick 70 and therefore widens the shared graph range. Clicks must use
+    // that same 0..70 range as rendering.
+    m.instruments[0].vol_env = Envelope {
+        points: vec![(0, 64), (32, 40), (63, 16)],
+        sustain: 1,
+        flags: 1,
+        ..Envelope::default()
+    };
+    m.instruments[0].pan_env = Envelope {
+        points: vec![(0, 32), (70, 32)],
+        flags: 1,
+        ..Envelope::default()
+    };
+    let mut app = make_app(m);
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.env_edit = EnvKind::Vol;
+    let ticks = env_graph_ticks(&app.lock().module.instruments[0]);
+    assert_eq!(ticks, 70);
+    let (px, py) = env_point_px(
+        ticks,
+        INS_GRAPH_X,
+        INS_GRAPH_Y,
+        INS_GRAPH_W,
+        INS_GRAPH_H,
+        63,
+        16,
+    );
+    app.handle_mouse(px, py, true, false, None);
+    assert_eq!(
+        app.env_point_sel,
+        Some(2),
+        "clicking a rendered point should select it"
+    );
+    assert_eq!(
+        app.lock().module.instruments[0].vol_env.points.len(),
+        3,
+        "selecting must not add a stray point"
+    );
+    app.handle_mouse(px, py, false, false, None);
+
+    // Drag that point to tick 40 / value 48 using the same shared mapping.
+    let (tx, ty) = env_point_px(
+        ticks,
+        INS_GRAPH_X,
+        INS_GRAPH_Y,
+        INS_GRAPH_W,
+        INS_GRAPH_H,
+        40,
+        48,
+    );
+    app.handle_mouse(px, py, true, false, None);
+    app.handle_mouse(tx, ty, true, false, None);
+    app.handle_mouse(tx, ty, false, false, None);
+    let eng = app.lock();
+    assert_eq!(eng.module.instruments[0].vol_env.points[2], (40, 48));
+    assert_eq!(eng.module.instruments[0].vol_env.points.len(), 3);
+}
+
+#[test]
+fn envelope_right_click_deletes_point_under_cursor() {
+    use loomtrak::ui::layout::{
+        env_graph_ticks, env_point_px, INS_GRAPH_H, INS_GRAPH_W, INS_GRAPH_X, INS_GRAPH_Y,
+    };
+    let mut m = Module::new(1);
+    m.instruments[0].vol_env = Envelope {
+        points: vec![(0, 64), (20, 40), (40, 50), (63, 20)],
+        sustain: 1,
+        flags: 1,
+        ..Envelope::default()
+    };
+    m.instruments[0].pan_env = Envelope {
+        points: vec![(0, 32), (30, 48), (70, 32)],
+        flags: 1,
+        ..Envelope::default()
+    };
+    let mut app = make_app(m);
+    app.screen = Screen::Instrument;
+    app.select_instrument(1);
+    app.env_edit = EnvKind::Vol;
+    app.undo.clear();
+    app.redo.clear();
+    let ticks = env_graph_ticks(&app.lock().module.instruments[0]);
+    let point = |tx: i32, val: i32| {
+        env_point_px(
+            ticks,
+            INS_GRAPH_X,
+            INS_GRAPH_Y,
+            INS_GRAPH_W,
+            INS_GRAPH_H,
+            tx,
+            val,
+        )
+    };
+
+    // Right-click deletes the hovered point directly (no prior selection).
+    let (px, py) = point(20, 40);
+    app.handle_mouse_right(px, py, true);
+    app.handle_mouse_right(px, py, false);
+    {
+        let eng = app.lock();
+        let pts = &eng.module.instruments[0].vol_env.points;
+        assert_eq!(pts.len(), 3);
+        assert_eq!(pts[0], (0, 64));
+        assert_eq!(pts[1], (40, 50));
+    }
+    assert_eq!(app.undo.len(), 1, "right-click delete is undoable");
+
+    // Right-click an inactive envelope point: switches envelope and deletes it.
+    let (px, py) = point(30, 48);
+    app.handle_mouse_right(px, py, true);
+    app.handle_mouse_right(px, py, false);
+    {
+        let eng = app.lock();
+        assert_eq!(eng.module.instruments[0].pan_env.points.len(), 2);
+        assert_eq!(eng.module.instruments[0].vol_env.points.len(), 3);
+    }
+    assert_eq!(app.env_edit, EnvKind::Pan);
+
+    // Right-click on empty graph space does nothing.
+    let (ex, ey) = point(55, 64);
+    app.handle_mouse_right(ex, ey, true);
+    app.handle_mouse_right(ex, ey, false);
+    assert_eq!(app.lock().module.instruments[0].vol_env.points.len(), 3);
+
+    // Minimum of two points is enforced with a helpful status.
+    let (px, py) = point(0, 32);
+    app.handle_mouse_right(px, py, true);
+    app.handle_mouse_right(px, py, false);
+    assert_eq!(app.lock().module.instruments[0].pan_env.points.len(), 2);
+    assert!(app
+        .status_message()
+        .map(|s| s.contains("at least 2 points"))
+        .unwrap_or(false));
+}
+
+#[test]
 fn envelope_drag_groups_into_one_undo_step() {
     let mut app = make_app(build_demo_song());
     app.screen = Screen::Instrument;

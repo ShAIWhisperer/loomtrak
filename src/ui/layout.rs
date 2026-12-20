@@ -138,11 +138,13 @@ pub const INS_GRAPH_H: i32 = 92;
 pub const INS_FIELDS_Y: i32 = 274;
 pub const INS_VIB_Y: i32 = 291;
 pub const INS_MAP_X: i32 = 8;
-pub const INS_MAP_Y: i32 = 316;
+pub const INS_MAP_Y: i32 = 313;
 pub const INS_MAP_COLS: i32 = 12;
 pub const INS_MAP_ROWS: i32 = 8;
-pub const INS_MAP_CW: i32 = 16;
-pub const INS_MAP_CH: i32 = 8;
+/// Cell pitch: 18px framed cell (16px text + 1px padding each side) plus a
+/// 2px gap to the next column so each sample-map code is distinct.
+pub const INS_MAP_CW: i32 = 20;
+pub const INS_MAP_CH: i32 = 9;
 pub const INS_LIST_X: i32 = 324;
 pub const INS_LIST_Y: i32 = 160;
 pub const INS_LIST_COL_W: i32 = 174;
@@ -185,6 +187,13 @@ pub fn rect_contains(x: i32, y: i32, w: i32, h: i32, px: i32, py: i32) -> bool {
 pub fn env_view_ticks(env: &crate::model::Envelope) -> i32 {
     let max_x = env.points.iter().map(|p| p.0).max().unwrap_or(63);
     max_x.max(63).min(1023) as i32
+}
+
+/// Shared tick range used by both envelopes in the instrument graph. Drawing
+/// and mouse hit-testing must use the same range or clicks miss rendered points
+/// whenever one envelope extends further than the active one.
+pub fn env_graph_ticks(ins: &crate::model::Instrument) -> i32 {
+    env_view_ticks(&ins.vol_env).max(env_view_ticks(&ins.pan_env))
 }
 
 /// Convert an envelope point to graph pixel coordinates.

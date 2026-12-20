@@ -522,8 +522,8 @@ snapshot.
   EDIT without REC just auditions. The sustain pedal (CC64) holds released notes
   and delays live note-offs.
 - **Envelopes:** `VOL` / `PAN` select the envelope; click the graph to add a
-  point (envelope switches on), drag points to move them, `Delete` removes the
-  selected point (two points minimum). `ON`, `SUS`, `LOOP` toggle flags.
+  point (envelope switches on), drag points to move them, and `Delete` or
+  right-click removes a point (two points minimum). `ON`, `SUS`, `LOOP` toggle flags.
   With no field selected, `Shift+V`/`Shift+P` select the envelope and
   `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop.
   Numeric fields edit sustain/loop points, fadeout, vibrato type/sweep/depth/

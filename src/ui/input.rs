@@ -2480,6 +2480,53 @@ impl App {
 
     // ---- Mouse handling -----------------------------------------------------
 
+    /// Handle the right mouse button. On the Instrument screen a right click
+    /// on an envelope point deletes it (undoable), mirroring Delete without
+    /// needing a prior selection.
+    pub fn handle_mouse_right(&mut self, x: i32, y: i32, down: bool) {
+        let clicked = down && !self.mouse_prev_right_down;
+        self.mouse_prev_right_down = down;
+        if !clicked
+            || self.context_help.is_some()
+            || self.dialog.is_some()
+            || self.screen != Screen::Instrument
+        {
+            return;
+        }
+        self.delete_env_point_at(x, y);
+    }
+
+    fn delete_env_point_at(&mut self, x: i32, y: i32) {
+        if !click_in(x, y, INS_GRAPH_X, INS_GRAPH_Y, INS_GRAPH_W, INS_GRAPH_H) {
+            return;
+        }
+        let ins_idx = (self.selected_instrument - 1) as usize;
+        let active = self.env_edit;
+        let found = {
+            let eng = self.lock();
+            eng.module.instruments.get(ins_idx).and_then(|ins| {
+                let ticks = env_graph_ticks(ins);
+                let hit = nearest_env_point(ins, ticks, x, y, active)?;
+                let count = match hit.0 {
+                    EnvKind::Vol => ins.vol_env.points.len(),
+                    EnvKind::Pan => ins.pan_env.points.len(),
+                };
+                Some((hit, count))
+            })
+        };
+        let Some(((kind, idx, _), count)) = found else {
+            return;
+        };
+        if count <= 2 {
+            self.set_status("Envelope needs at least 2 points");
+            return;
+        }
+        self.env_edit = kind;
+        self.env_point_sel = Some(idx);
+        self.delete_selected_env_point();
+        self.set_status("Deleted envelope point");
+    }
+
     pub fn handle_mouse(
         &mut self,
         x: i32,
@@ -3681,7 +3728,7 @@ impl App {
                 eng.module
                     .instruments
                     .get(ins_idx)
-                    .map(|ins| env_view_ticks(self.active_env(ins)))
+                    .map(env_graph_ticks)
                     .unwrap_or(63)
             };
             let (mut tx, val) = env_px_to_point(
@@ -3694,34 +3741,15 @@ impl App {
                 y,
             );
             // Find the nearest point in either envelope within 6 pixels.
-            let mut best: Option<(EnvKind, usize, i32)> = None;
-            {
+            let active = self.env_edit;
+            let best = {
                 let __engine_arc = Arc::clone(&self.engine);
                 let eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(ins) = eng.module.instruments.get(ins_idx) {
-                    for (kind, env) in [(EnvKind::Vol, &ins.vol_env), (EnvKind::Pan, &ins.pan_env)]
-                    {
-                        for (i, &(px_tick, pval)) in env.points.iter().enumerate() {
-                            let (px, py) = env_point_px(
-                                ticks,
-                                INS_GRAPH_X,
-                                INS_GRAPH_Y,
-                                INS_GRAPH_W,
-                                INS_GRAPH_H,
-                                px_tick as i32,
-                                pval as i32,
-                            );
-                            let dist = (px - x).abs().max((py - y).abs());
-                            if dist <= 6 {
-                                let score = dist + if kind == self.env_edit { 0 } else { 2 };
-                                if best.map(|(_, _, b)| score < b).unwrap_or(true) {
-                                    best = Some((kind, i, score));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                eng.module
+                    .instruments
+                    .get(ins_idx)
+                    .and_then(|ins| nearest_env_point(ins, ticks, x, y, active))
+            };
             if let Some((kind, i, _)) = best {
                 self.env_edit = kind;
                 self.env_point_sel = Some(i);
@@ -3809,7 +3837,7 @@ impl App {
                         eng.module
                             .instruments
                             .get(ins_idx)
-                            .map(|ins| env_view_ticks(self.active_env(ins)))
+                            .map(env_graph_ticks)
                             .unwrap_or(63)
                     };
                     let (tx, val) = env_px_to_point(
@@ -4017,6 +4045,39 @@ fn midi_note_to_xm(note: u8) -> Option<u8> {
 
 pub fn click_in(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     rect_contains(rx, ry, rw, rh, x, y)
+}
+
+/// Find the nearest envelope point in either envelope within 6 pixels using
+/// the shared graph tick range. Active-envelope points win ties.
+fn nearest_env_point(
+    ins: &Instrument,
+    ticks: i32,
+    x: i32,
+    y: i32,
+    active: EnvKind,
+) -> Option<(EnvKind, usize, i32)> {
+    let mut best: Option<(EnvKind, usize, i32)> = None;
+    for (kind, env) in [(EnvKind::Vol, &ins.vol_env), (EnvKind::Pan, &ins.pan_env)] {
+        for (i, &(px_tick, pval)) in env.points.iter().enumerate() {
+            let (px, py) = env_point_px(
+                ticks,
+                INS_GRAPH_X,
+                INS_GRAPH_Y,
+                INS_GRAPH_W,
+                INS_GRAPH_H,
+                px_tick as i32,
+                pval as i32,
+            );
+            let dist = (px - x).abs().max((py - y).abs());
+            if dist <= 6 {
+                let score = dist + if kind == active { 0 } else { 2 };
+                if best.map(|(_, _, b)| score < b).unwrap_or(true) {
+                    best = Some((kind, i, score));
+                }
+            }
+        }
+    }
+    best
 }
 
 fn pattern_grid_cell(

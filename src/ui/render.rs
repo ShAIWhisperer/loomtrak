@@ -386,7 +386,7 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         f.rect(gx, gy, gw, gh, PANEL_LINE_DIM);
     }
     // Envelope preview
-    let max_tick = env_view_ticks(&ins.vol_env).max(env_view_ticks(&ins.pan_env));
+    let max_tick = env_graph_ticks(ins);
     let draw_mini_env = |f: &mut Frame, env: &Envelope, color: u32| {
         if env.points.is_empty() {
             return;
@@ -1704,8 +1704,8 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
     let ins = &module.instruments[(ins_num - 1) as usize];
 
     // Left panel.
-    f.fill(2, 145, 318, 236, PANEL_BG);
-    f.rect(2, 145, 318, 236, PANEL_LINE);
+    f.fill(2, 145, 318, 241, PANEL_BG);
+    f.rect(2, 145, 318, 241, PANEL_LINE);
     f.text(8, 150, &format!("INSTRUMENT {:02X}/80", ins_num), YELLOW);
     f.button(250, 148, 64, 12, "Rename", LGRAY, 0x000066, false);
     spot(spots, 250, 148, 64, 12, Action::RenameInstrument);
@@ -1784,7 +1784,7 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
     let gy = INS_GRAPH_Y;
     let gw = INS_GRAPH_W;
     let gh = INS_GRAPH_H;
-    let ticks = env_view_ticks(&ins.vol_env).max(env_view_ticks(&ins.pan_env));
+    let ticks = env_graph_ticks(ins);
     f.fill(gx, gy, gw, gh, SCOPE_BG);
     f.rect(gx, gy, gw, gh, PANEL_LINE);
     // Grid.
@@ -1989,14 +1989,16 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
             let map = ins.sample_map[note_idx];
             let exists = (map as usize) < ins.samples.len();
             let selected = exists && map as usize == app.selected_sample;
-            let bg = if selected {
-                0x001848
+            let (bg, border) = if selected {
+                (0x00142E, 0x3A6FA8)
             } else if exists {
-                0x000C20
+                (0x060E1C, 0x25507A)
             } else {
-                0x080810
+                (0x080810, 0x1B1E2C)
             };
-            f.fill(cx, cy, INS_MAP_CW, INS_MAP_CH, bg);
+            let cell_w = INS_MAP_CW - 2;
+            f.fill(cx, cy, cell_w, INS_MAP_CH, bg);
+            f.rect(cx, cy, cell_w, INS_MAP_CH, border);
             let txt = if ins.samples.is_empty() {
                 "..".to_string()
             } else {
@@ -2009,14 +2011,14 @@ fn draw_instrument(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotsp
             } else {
                 DGRAY
             };
-            f.text(cx, cy, &txt, colr);
+            f.text(cx + 1, cy, &txt, colr);
         }
     }
 
     // Right panel.
     let rpw = MAIN_W - 322 - 4;
-    f.fill(322, 145, rpw, 236, PANEL_BG);
-    f.rect(322, 145, rpw, 236, PANEL_LINE);
+    f.fill(322, 145, rpw, 241, PANEL_BG);
+    f.rect(322, 145, rpw, 241, PANEL_LINE);
     f.text(
         328,
         150,

@@ -810,6 +810,7 @@ pub struct App {
 
     // Input state
     pub mouse_prev_down: bool,
+    pub mouse_prev_right_down: bool,
     /// Active left-button drag selecting a rectangular pattern block.
     pub pattern_drag_active: bool,
     pub pattern_drag_moved: bool,
@@ -933,6 +934,7 @@ impl App {
             num_edit_undo_pushed: false,
             drag_undo_pushed: false,
             mouse_prev_down: false,
+            mouse_prev_right_down: false,
             pattern_drag_active: false,
             pattern_drag_moved: false,
             map_drag_active: false,

@@ -577,7 +577,8 @@ Sample operations and Sound Lab Add/Replace join the global undo stack.
   author messages easy to read.
 - Click the envelope graph to add a point (envelopes switch on automatically);
   drag points to edit them. Points stay sorted by tick; `Delete` removes the
-  selected point (minimum two points remain).
+  selected point or right-click removes the hovered point (minimum two points
+  remain).
 - Piano keys (`Z S X D C V G B H N J M` and `Q 2 W 3 E R 5 T 6 Y 7 U`, with
   `[`/`]` changing octave) preview the selected instrument using the current
   sample map. Hold a key to sustain a looped sample; releasing stops it.
@@ -874,7 +875,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (133 tests)
+cargo test                 # library unit tests + UI integration tests (135 tests)
 cargo build --release
 ```
 

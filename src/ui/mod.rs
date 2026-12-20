@@ -303,12 +303,14 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             .unwrap_or((-1.0, -1.0));
         let (mx, my) = window_mouse_to_logical(ww, wh, raw_x, raw_y);
         let down = window.get_mouse_down(MouseButton::Left);
+        let right_down = window.get_mouse_down(MouseButton::Right);
         let scroll = window.get_scroll_wheel();
 
         app.handle_keys(&keys, shift, ctrl);
         app.poll_midi(&midi_rx);
         app.update_preview_hold(&held);
         app.handle_mouse(mx, my, down, shift, scroll);
+        app.handle_mouse_right(mx, my, right_down);
         app.update_playback_follow();
         app.poll_wav_export();
         if app.midi_rescan_requested {

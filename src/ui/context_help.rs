@@ -319,7 +319,7 @@ static INSTRUMENT_BLOCKS: &[HelpBlock] = &[
 static INSTRUMENT_ITEMS: &[HelpItem] = &[
     i("Top bar / deck / tabs", "Transport, tabs and deck summary. F1 opens this overlay; F3 is Instrument, F4 is Sample."),
     i("Instrument header", "Instrument number/name + Rename; VOL/PAN pick which envelope is edited; ON/SUS/LOOP toggle flags."),
-    i("Envelope graph", "Click to add a point (max 12), drag to move it, click to select and Delete to remove. S marks sustain."),
+    i("Envelope graph", "Click to add a point (max 12), drag to move, click to select; Delete or right-click deletes. S marks sustain."),
     i("Fields & vibrato", "SUS/LPS/LPE/fadeout numeric fields; VIB waveform, sweep, depth, rate. Click a field to type digits."),
     i("Sample map", "96-note map: click cycles one cell, drag paints the selected sample, MAP ALL assigns every note. Yellow = selected sample."),
     i("Sample list & actions", "Up to 16 samples: select, Import WAV/New/Delete/Name; New Ins, Dup Ins, Dup Smp, To New Ins; Sound Lab, Starter Kit."),
@@ -332,7 +332,7 @@ static INSTRUMENT_KEYS: &[HelpKey] = &[
     k("F3 / F4", "Instrument / Sample screen"),
     k("Piano keys", "Preview selected instrument"),
     k("Click graph", "Add / drag envelope points"),
-    k("Delete", "Remove selected point"),
+    k("Del / R-click", "Remove envelope point"),
     k("Shift+V / P", "Envelope Vol / Pan"),
     k("Shift+E/S/L", "Toggle ON / SUS / LOOP"),
     k("Ctrl+I", "Import WAV sample"),
