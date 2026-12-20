@@ -400,7 +400,9 @@ portamento, `V` set volume.
 
 The pattern shows 8 channels × 35 rows (odd-numbered lanes such as CH01/CH03
 use a darker background than even-numbered lanes CH02/CH04, so columns are
-easier to follow), a clickable toolbar strip, then a horizontal channel bar:
+easier to follow; every fourth row has a subtle full-row background band, with
+row 0/16 bar rows slightly stronger, matching the highlighted row numbers), a
+clickable toolbar strip, then a horizontal channel bar:
 
 ```
 < CH 01-08/16 [========thumb========] >

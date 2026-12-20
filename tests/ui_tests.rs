@@ -5177,6 +5177,52 @@ fn pattern_channel_lanes_have_alternating_backgrounds() {
 }
 
 #[test]
+fn pattern_beat_and_bar_rows_have_subtle_background_bands() {
+    use loomtrak::ui::fb::BLACK;
+    use loomtrak::ui::layout::{PAT_CELL_W, PAT_GUTTER, PAT_ROWS_Y, PAT_ROW_H};
+    let mut app = make_app(Module::new(4));
+    app.screen = Screen::Pattern;
+    app.cursor_row = 7; // keep sampled rows free of the stronger cursor row
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let bg = |row: usize| -> u32 {
+        // The 2px gap between CH01 and CH02 is never covered by glyphs or
+        // lane stripes, so it shows the pure row background.
+        let x = PAT_GUTTER + PAT_CELL_W - 2;
+        let y = PAT_ROWS_Y + row as i32 * PAT_ROW_H + PAT_ROW_H / 2;
+        frame.px[y as usize * SCREEN_W + x as usize]
+    };
+    let luma = |c: u32| (((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff)) as i32;
+    assert_eq!(bg(1), BLACK);
+    assert_eq!(bg(2), BLACK);
+    assert_eq!(bg(5), BLACK);
+    let beat = bg(4);
+    let bar = bg(16);
+    assert_eq!(beat, bg(8), "all ordinary beat rows share one tint");
+    assert_eq!(bar, bg(0), "bar rows share the stronger tint");
+    assert_ne!(beat, BLACK);
+    assert!(
+        luma(BLACK) < luma(beat) && luma(beat) < luma(bar) && luma(bar) <= 130,
+        "row bands should stay readable but below selection: beat={beat:06X} bar={bar:06X}"
+    );
+    // Cursor-row highlight remains distinct and overrides the beat band.
+    app.cursor_row = 4;
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let x = PAT_GUTTER + PAT_CELL_W - 2;
+    let y = PAT_ROWS_Y + 4 * PAT_ROW_H + PAT_ROW_H / 2;
+    assert_eq!(
+        frame.px[y as usize * SCREEN_W + x as usize],
+        0x001A40,
+        "cursor row should stay distinct from the beat background"
+    );
+}
+
+#[test]
 fn smooth_playback_follow_scrolls_grid_between_rows() {
     use loomtrak::ui::fb::PLAY_ROW_BG;
     use loomtrak::ui::layout::{MAIN_W, PAT_CELL_W, PAT_CENTER_ROW, PAT_ROW_H};

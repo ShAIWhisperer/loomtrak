@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-informational.svg)](Cargo.toml)
-[![Tests: 132 passing](https://img.shields.io/badge/tests-132%20passing-brightgreen.svg)](#testing)
+[![Version 0.6.1](https://img.shields.io/badge/version-0.6.1-informational.svg)](Cargo.toml)
+[![Tests: 133 passing](https://img.shields.io/badge/tests-133%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -137,7 +137,7 @@ mode.
 - **Pattern editor** — 8 channels × 35 rows at a time (plus toolbar) with a horizontal channel
   scrollbar for up to 32 channels, piano-key entry, key-off, hex editing,
   edit/keyjazz modes (starts in safe JAZZ/audition; EDIT = step entry when stopped,
-  REC = live record while playing, with distinct toolbar/border indicators), subtle alternating channel-lane backgrounds, per-channel VUs, global undo/redo, automatic centered playback follow that scrolls the pattern stream continuously in pixel steps (dimmed neighbouring patterns above/below keep song loops rotating seamlessly),
+  REC = live record while playing, with distinct toolbar/border indicators), subtle alternating channel-lane backgrounds, beat-row background bands every 4 rows (slightly stronger on every 16-row bar), per-channel VUs, global undo/redo, automatic centered playback follow that scrolls the pattern stream continuously in pixel steps (dimmed neighbouring patterns above/below keep song loops rotating seamlessly),
   block selection with mouse drag (auto-scrolls at grid edges), clicking a channel
   header for its whole track, or `Shift+Arrows`, plus copy/cut/paste, linear interpolation (`Ctrl+E`),
   transpose shortcuts, Renoise-style **edit step** (`Ctrl+1`–`9`/`0`,
@@ -293,7 +293,7 @@ Info, Lane Source picker, file dialogs).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 132 tests: 69 unit + 63 UI integration
+cargo test                     # 133 tests: 69 unit + 64 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -415,7 +415,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    63 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    64 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -449,7 +449,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 132 tests: 69 library unit tests + 63 UI integration tests
+cargo test          # 133 tests: 69 library unit tests + 64 UI integration tests
 cargo test --release
 cargo build --release
 ```

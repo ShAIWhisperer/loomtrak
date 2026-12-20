@@ -456,7 +456,10 @@ appropriate, and cutting clears only those fields.
 
 **Channel navigation:** the pattern editor shows 8 channels at a time, with
 alternating subtle background shading on even-numbered lanes (CH02, CH04, ...)
-while odd lanes stay darker so columns are easier to distinguish. The
+while odd lanes stay darker so columns are easier to distinguish. Row
+backgrounds also mark beats: every 4th row has a subtle full-row band and
+every 16th row (0, 16, 32, ...) is slightly stronger, echoing the row-number
+colors so you can trace the current line across all channels. The
 strip under the rows (`< CH 01-08/16 [thumb] >`) is a live horizontal channel
 scrollbar: click the arrows to step one channel, click the track to jump,
 drag the thumb, or use a horizontal wheel/trackpad swipe over the pattern grid.
@@ -871,7 +874,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (132 tests)
+cargo test                 # library unit tests + UI integration tests (133 tests)
 cargo build --release
 ```
 
@@ -879,7 +882,7 @@ The suite covers the XM/MOD/WAV parsers, XM round-trips (16-bit, 8-bit,
 ping-pong loops, envelopes, sample maps), MOD round-trips/conversions, pattern
 machinery (loops, delays, breaks, jumps, out-of-range `Bxx`), envelope
 sustain/loop, panning/volume effects, ping-pong playback, pattern
-editing/global undo/redo labeled actions/mouse block selection/edge auto-scroll/channel-header track selection/block copy/paste/transpose/interpolation, sample-map click/paint/MAP ALL, instrument/sample new-duplicate-move workflow, single-pattern WAV export, MIDI rescan request, transparent lookahead limiter response/ceiling, audio monitor peak/counters/DSP load/limiter settings, alternating channel-lane shading and eight-channel demo coverage, soft full-width pattern play-row tint, centered continuous follow rotation with neighbouring pattern context/row progress, pause/stop row-line snap and static row-number highlight, playback follow, dual
+editing/global undo/redo labeled actions/mouse block selection/edge auto-scroll/channel-header track selection/block copy/paste/transpose/interpolation, sample-map click/paint/MAP ALL, instrument/sample new-duplicate-move workflow, single-pattern WAV export, MIDI rescan request, transparent lookahead limiter response/ceiling, audio monitor peak/counters/DSP load/limiter settings, alternating channel-lane shading, beat/bar background bands and eight-channel demo coverage, soft full-width pattern play-row tint, centered continuous follow rotation with neighbouring pattern context/row progress, pause/stop row-line snap and static row-number highlight, playback follow, dual
 engine toggle, channel pager, transport, dialogs, save/open/overwrite, WAV and
 MOD import/export, sample operations, envelope/sample-map mouse editing, Live
 Jam clip launch/queue/paging/scale lock, sidebar instrument list/mixer interactions, master/per-channel mixer volume scaling and fader drag/reset controls, Launchkey Shift+knob mixer mapping, export mixer snapshot, contextual help topics/maps/text-fit checks and F1/dialog `?`/topic navigation/underlying-state preservation,

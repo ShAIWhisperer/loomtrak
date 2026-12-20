@@ -91,6 +91,35 @@ fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
 const LANE_EVEN_TINT: u32 = 0x6A8CAE;
 const LANE_EVEN_AMOUNT: f32 = 0.14;
 
+/// Full-row background bands marking beat rows (every 4 rows) and stronger
+/// bar rows (every 16), matching the row-number emphasis so lines are easy to
+/// trace across all channels. The cursor row stays distinct above them.
+const CURSOR_ROW_BG: u32 = 0x001A40;
+const BEAT_ROW_BG: u32 = 0x0D1A24;
+const BAR_ROW_BG: u32 = 0x152A38;
+const ADJ_BEAT_ROW_BG: u32 = 0x08121A;
+const ADJ_BAR_ROW_BG: u32 = 0x0E1D28;
+
+fn pattern_row_bg(adjacent: bool, row: usize, is_cursor_row: bool) -> u32 {
+    if is_cursor_row {
+        CURSOR_ROW_BG
+    } else if adjacent {
+        if row % 16 == 0 {
+            ADJ_BAR_ROW_BG
+        } else if row % 4 == 0 {
+            ADJ_BEAT_ROW_BG
+        } else {
+            BLACK
+        }
+    } else if row % 16 == 0 {
+        BAR_ROW_BG
+    } else if row % 4 == 0 {
+        BEAT_ROW_BG
+    } else {
+        BLACK
+    }
+}
+
 fn pattern_lane_bg(base: u32, ch: usize) -> u32 {
     if ch % 2 == 0 {
         base
@@ -1242,18 +1271,14 @@ fn draw_pattern(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         };
         let y = PAT_ROWS_Y + vis as i32 * PAT_ROW_H - row_px;
         let is_cursor_row = !adjacent && row == app.cursor_row;
+        let row_bg = pattern_row_bg(adjacent, row, is_cursor_row);
         if is_cursor_row {
-            f.fill(0, y, MAIN_W, PAT_ROW_H, 0x001030);
+            f.fill(0, y, MAIN_W, PAT_ROW_H, row_bg);
             f.fill(0, y, PAT_GUTTER, PAT_ROW_H, BLACK);
+        } else if row_bg != BLACK {
+            f.fill(0, y, MAIN_W, PAT_ROW_H, row_bg);
         }
-        fill_pattern_lane_stripes(
-            f,
-            app.scroll_channel,
-            module.channels,
-            y,
-            PAT_ROW_H,
-            if is_cursor_row { 0x001030 } else { BLACK },
-        );
+        fill_pattern_lane_stripes(f, app.scroll_channel, module.channels, y, PAT_ROW_H, row_bg);
         let mut row_glow = 0.0f32;
         if let Some(band_y) = play_band_y {
             let oy0 = y.max(band_y);

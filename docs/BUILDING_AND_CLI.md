@@ -225,7 +225,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 ## Testing
 
 ```bash
-cargo test               # 132 tests: 69 library unit + 63 UI integration
+cargo test               # 133 tests: 69 library unit + 64 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -240,7 +240,7 @@ scrollbars, mixer volume/master scaling and fader drag/reset, Launchkey
 mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
 mapping, single-pattern WAV export, sample-map paint/MAP ALL, instrument/sample
 workflow actions, MIDI rescan request/state reset, transparent lookahead
-limiter ceiling/waveform preservation, audio monitor DSP load/peak/counters and limiter settings, alternating channel-lane backgrounds, all eight demo lanes populated, soft full-width pattern play-row tint,
+limiter ceiling/waveform preservation, audio monitor DSP load/peak/counters and limiter settings, alternating channel-lane backgrounds and beat/bar row bands, all eight demo lanes populated, soft full-width pattern play-row tint,
 centered continuous follow rotation/neighbouring-pattern context/row progress, every screen/dialog render, and embedded application icon decoding.
 
 Compatibility cross-checks performed during development (libopenmpt/ffmpeg
