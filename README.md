@@ -158,10 +158,13 @@ mode.
   chips, presets, mouse wheel or keyboard, and see the resulting hex byte and
   plain-English summary before applying. Every write is undoable.
 - **Instrument & sample editors** — up to 16 samples per instrument, 12-point
-  volume and panning envelopes with mouse editing, sustain/loop flags, fade-out,
-  auto-vibrato, a 96-note sample map, waveform display, drag selection, loop
-  lane, normalize, reverse, crop, silence, fades, amplify, loop modes and 8/16-bit
-  storage. Sample-map cells cycle on click, paint on drag and fill from **MAP ALL**;
+  volume and panning envelopes with mouse editing (click-drag points; right-click
+  removes a point), sustain/loop flags, fade-out, auto-vibrato, a framed 96-note
+  sample map, waveform display, drag selection, loop lane, normalize, reverse,
+  crop, silence, fades, amplify, loop modes and 8/16-bit storage. Sample-map cells
+  cycle on click, paint on drag and fill from **MAP ALL** (yellow digits mark the
+  selected sample, subtle blue frames mark other mapped notes, unmapped cells stay
+  dim);
   **New Ins** / **Dup Ins** / **Dup Smp** / **To New Ins** streamline multi-sample
   instruments, and a first sample added to an empty instrument maps all notes
   automatically. Instrument, sample, envelope, order, arranger and song-setting edits
@@ -225,20 +228,22 @@ mode.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| Pattern editor with playback follow, channel scrollbar and VU meters | Song Arranger: per-channel pattern lane matrix |
+| Pattern editor with centered playback follow, beat/bar row bands, channel scrollbar and VU meters | Song Arranger: per-channel pattern lane matrix |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
 | FX Assist: effect picker, sliders, chips and presets | Live Jam clip launcher with scale lock |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
-| Instrument editor: envelopes, vibrato, sample map | Sample editor: waveform, loop lane and selection |
+| Instrument editor: envelopes, vibrato and framed sample map | Sample editor: waveform, loop lane and selection |
 | ![Guided tutorial](assets/screenshots/tutorial.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
 | LoomTrak Academy interactive tutorial | Background WAV export with progress and Cancel |
 | ![Sound Lab](assets/screenshots/soundlab.png) | ![Contextual help](assets/screenshots/context-help.png) |
 | Sound Lab offline sample designer | Contextual F1 help: annotated screen map, numbered guide and shortcuts |
 | ![Manual / key reference](assets/screenshots/help.png) | ![Orders and song settings](assets/screenshots/orders.png) |
 | MANUAL tab: complete full-screen key reference | Orders, song settings, dual engine and export |
+| ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Song Info](assets/screenshots/song-info.png) |
+| Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters | Song Info: format, engine, counts and estimated length |
 
-More screens are in [`assets/screenshots/`](assets/screenshots) (Orders, Song
-Info, Lane Source picker, file dialogs).
+More screens are in [`assets/screenshots/`](assets/screenshots) (Lane Source
+picker, file dialogs and more).
 
 ---
 

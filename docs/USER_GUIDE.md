@@ -528,10 +528,11 @@ snapshot.
   `Shift+E`/`Shift+S`/`Shift+L` toggle On/Sustain/Loop.
   Numeric fields edit sustain/loop points, fadeout, vibrato type/sweep/depth/
   rate.
-- **Sample map:** grid of octaves 0–7 × 12 semitones; each cell shows the
-  sample slot in hex for that note (yellow cells = notes using the selected
-  sample). Click a cell to cycle `00 → 01 → …`, press and drag across cells to
-  **paint** the currently selected sample, or click **`MAP ALL`** to assign all
+- **Sample map:** 8 octave rows × 12 semitone columns of framed cells; each cell
+  shows the sample slot in hex for that note (yellow digits and a brighter frame
+  mark the selected sample, a subtle blue frame marks other mapped notes, and
+  unmapped cells stay dim). Click a cell to cycle `00 → 01 → …`, press and drag
+  across cells to **paint** the currently selected sample, or click **`MAP ALL`** to assign all
   96 notes to the selected sample in one step. Adding a first sample to an empty
   instrument maps all notes automatically; adding a second/later sample keeps
   the existing map and reminds you to assign notes (F3 piano/MIDI keys follow

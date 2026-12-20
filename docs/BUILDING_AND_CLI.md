@@ -104,14 +104,14 @@ Examples:
 # Render the Pattern contextual help screen headlessly
 ./target/release/loomtrak --screenshot pattern-help.ppm --screen pattern --dialog help
 
-# Render every screen of the documentation site
+# Render the Pattern screen headlessly
 ./target/release/loomtrak --screenshot pattern.ppm --screen pattern --mute-audio --no-midi
 ```
 
 The window is a 960×540 logical 16:9 canvas that scales with aspect-fit
 letterboxing to any window size. Every scrollbar supports click-to-jump, thumb
-dragging and mouse wheel; the right sidebar keeps the Instruments list, Mixer
-and Inspector visible on every screen.
+dragging and mouse wheel; the right sidebar keeps the Instruments list, AUDIO
+strip, Mixer and Inspector visible on every screen.
 
 ---
 
@@ -270,6 +270,23 @@ The site source lives in `docs/`; configuration is `mkdocs.yml`.
 `tools/mkdocs_hooks.py` copies the repository `assets/` tree (screenshots,
 icons) into the built site after MkDocs finishes, so Markdown image links like
 `../assets/screenshots/pattern.png` work on both GitHub and the published site.
+
+### Refreshing documentation screenshots
+
+The images in `assets/screenshots/` are 960×540 palette PNGs rendered from the
+current release. Most screens have a direct headless command:
+
+```bash
+./target/release/loomtrak --screenshot pattern.ppm --screen pattern
+./target/release/loomtrak --screenshot instrument.ppm --screen instrument
+./target/release/loomtrak --screenshot fx-assist.ppm --dialog fxassist
+./target/release/loomtrak --screenshot audio-monitor.ppm --dialog audio
+```
+
+Live states (`playing.png`, an active `audio-monitor.png` and `wav-export.png`)
+are captured with the app in playback or WAV-export state. Re-render affected
+images whenever UI layout, hints or dialogs change, and keep the PNGs in
+`assets/screenshots/` in sync with the docs and README.
 
 ### Publishing to GitHub Pages
 

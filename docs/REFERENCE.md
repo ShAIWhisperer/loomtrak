@@ -599,9 +599,11 @@ Sample operations and Sound Lab Add/Replace join the global undo stack.
   fields — click and type digits (decimal for envelope indices, hex for fadeout
   and vibrato values). `Enter` or `Esc` finishes editing; `Backspace` deletes
   the last digit. `VIB` cycles sine/square/ramp+/ramp−.
-- **Sample Map:** 96 cells = octaves 0–7 (rows) × C, C#, D, … B (columns). Each
-  cell stores the sample slot in hex; yellow cells are mapped to the selected
-  sample. A single click cycles one cell, pressing and dragging **paints** the
+- **Sample Map:** 96 framed cells = octaves 0–7 (rows) × C, C#, D, … B (columns).
+  Each cell stores the sample slot in hex; yellow digits with a brighter frame
+  mark cells mapped to the selected sample, a subtle blue frame marks other
+  mapped notes, and unmapped cells stay dim. A single click cycles one cell,
+  pressing and dragging **paints** the
   selected sample across every visited cell (one undo step per drag), and the
   **`MAP ALL`** button assigns all 96 notes to the selected sample in one undo
   step. Adding a first sample to an empty instrument auto-maps all notes to
@@ -666,6 +668,8 @@ red only when hard clipping is counted. There you can toggle the
 limiter, choose a ceiling preset, lower MSTR by 5% manually (no hidden
 auto-gain), or reset both counters. Session settings apply to live playback;
 offline WAV export uses the default limiter ceiling.
+
+![Audio Monitor & Limiter](../assets/screenshots/audio-monitor.png)
 
 ### Song Arranger / Pattern Matrix (`MATRIX` / `Ctrl+Shift+M`)
 

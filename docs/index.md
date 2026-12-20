@@ -85,9 +85,9 @@ discoverable.
     ---
 
     Design mono samples offline with Synth, Drum and FX models, preview them
-    raw or from MIDI, and Add/Replace them into instruments. The 96-note sample
-    map supports click-cycle, drag-paint and **MAP ALL**, with New/Duplicate/
-    Move instrument buttons. The 28-instrument Starter Kit provides drums,
+    raw or from MIDI, and Add/Replace them into instruments. The framed 96-note
+    sample map supports click-cycle, drag-paint and **MAP ALL**, with
+    New/Duplicate/Move instrument buttons. The 28-instrument Starter Kit provides drums,
     basses, leads, pads and FX — all procedural.
     The sidebar **INSTRUMENTS** list shows all 128 slots with names and sample
     counts, so instrument-name credits and MOD sample names are always visible.
@@ -195,15 +195,17 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | | |
 |---|---|
 | ![Pattern editor](assets/screenshots/pattern.png) | ![Song Arranger](assets/screenshots/arranger.png) |
-| **Pattern editor** — centered continuous playback follow with dimmed neighbouring patterns, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
+| **Pattern editor** — centered continuous playback follow with dimmed neighbouring patterns, beat/bar row bands, edit step, toolbar and VU meters | **Song Arranger** — per-channel pattern lane matrix |
 | ![Instrument editor](assets/screenshots/instrument.png) | ![Sample editor](assets/screenshots/sample.png) |
-| **Instrument editor** — envelopes, vibrato and sample map | **Sample editor** — waveform, loop lane and selection |
+| **Instrument editor** — envelopes (click-drag, right-click delete), vibrato and framed sample map | **Sample editor** — waveform, loop lane and selection |
 | ![FX Assist](assets/screenshots/fx-assist.png) | ![Live Jam](assets/screenshots/jam.png) |
 | **FX Assist** — effects by name with sliders and presets | **Live Jam** — clip grid with scale lock |
 | ![Sound Lab](assets/screenshots/soundlab.png) | ![Orders & song settings](assets/screenshots/orders.png) |
 | **Sound Lab** — offline sample designer with live waveform preview | **Orders** — sequence, song settings, engine and export |
 | ![Contextual help](assets/screenshots/context-help.png) | ![WAV export progress](assets/screenshots/wav-export.png) |
 | **Contextual help** — F1 annotated map and numbered guide | **WAV export** — background rendering with safe cancel |
+| ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |
+| **Audio Monitor & Limiter** — live DSP/peak meters, ceiling and limiter counters | **LoomTrak Academy** — 10 interactive lessons from welcome to export |
 
 ---
 
