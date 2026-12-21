@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-shaiwhisperer.github.io%2Floomtrak-blue.svg)](https://shaiwhisperer.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.3](https://img.shields.io/badge/version-0.6.3-informational.svg)](Cargo.toml)
-[![Tests: 205 passing](https://img.shields.io/badge/tests-205%20passing-brightgreen.svg)](#testing)
+[![Tests: 242 passing](https://img.shields.io/badge/tests-242%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -261,6 +261,21 @@ mode.
   and pattern WAV exports render it (letting delay/reverb tails ring out), and
   `.loomtrak` projects remember it. The `FX` button lights green while the rack
   is colouring the sound.
+- **ACID-1 live bass synth + Acid Lab (`Ctrl+Shift+A` / `ACID` tab)** — an
+  original monophonic acid bass voice that runs live inside the mixer:
+  band-limited (PolyBLEP) saw/square oscillator → resonant 4-pole ladder
+  low-pass (stable at full resonance, soft-clipped for squelch) → drive. Knobs
+  **TUNE, CUTOFF, RESO, ENV MOD, DECAY, ACCENT, DIST, GATE, WAVE**; accents
+  punch level and filter (and build up on consecutive accents), slides glide
+  in a constant ~60 ms without retriggering. The **Acid Lab** is a 16/32-step
+  grid (note, octave up/down, accent, slide, rest) with scale-aware
+  **RANDOMIZE**, transpose, length, presets (**SQUELCH**, **RUBBER**,
+  **SCREAM**, **DUBBY**) and a one-click **DEMO**; every edit is written
+  straight into the pattern (accent = volume column `40`, slide = `3xx`) and
+  knob moves can be recorded as `Oxx`/`Qxx`/`Nxx`/`Sxy` automation. Synth
+  channels go through channel volume/pan, mute/solo, scopes, the Master FX
+  rack, limiter and WAV export; `.loomtrak` projects keep the synth live, plain
+  XM/MOD saves bounce it to a sample. One voice costs about 0.25% of a core.
 - **Visualizer (`Ctrl+K` / `VIS` tab)** — zero-crossing-triggered
   **oscilloscopes for every channel** (click one to mute it), a 40-band **LED
   spectrum analyzer** (2048-point FFT, 30 Hz–18 kHz, falling peak caps), a
@@ -272,7 +287,8 @@ mode.
   10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
   this README and the complete [Reference](docs/REFERENCE.md).
 - **CLI** — render modules to WAV, export MOD, print module info, write the
-  demo song, and render UI screenshots headlessly for documentation and testing.
+  demo song (and the ACID-1 demo groove), and render UI screenshots headlessly
+  for documentation and testing.
 - **App icon & desktop entry** — a custom pixel-art icon embedded into the X11
   window (and packaged as PNG/SVG/ICO with a `.desktop` launcher for Wayland
   and menus).
@@ -356,7 +372,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 205 tests: 130 unit + 75 UI integration
+cargo test                     # 242 tests: 160 unit + 82 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -404,6 +420,8 @@ loomtrak info <FILE>                         Print module, pattern and instrumen
                                              (plus S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
 loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
+loomtrak acid-demo [OUT] [--bare]            Write the ACID-1 demo groove (.loomtrak keeps the
+                                             synth live, .xm bounces it); --bare = acid line only
 loomtrak samplepack [DIR]                    Export Starter Kit WAV samples + starter.xm
 loomtrak help | --help                       Show help
 loomtrak version | --version                 Show version
@@ -413,7 +431,7 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | acid
 --crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
                          the PPM is written at 1920×1080 through the CRT
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | masterfx | help
@@ -437,6 +455,11 @@ Quick examples (run from the repository root):
 # Render any editor screen without opening a window
 ./target/release/loomtrak --screenshot jam.ppm --screen jam
 
+# The ACID-1 synth demo: write it, render it, screenshot the Acid Lab
+./target/release/loomtrak acid-demo acid.loomtrak
+./target/release/loomtrak render acid.loomtrak -o acid.wav --duration 45
+./target/release/loomtrak --screenshot acid.ppm --screen acid
+
 # Compatibility check with ffmpeg/libopenmpt (external tool, not bundled)
 ffmpeg -i assets/demo.xm -f null -
 ```
@@ -459,7 +482,7 @@ src/
   modfile.rs     ProTracker-style 31-sample MOD loader and 4-channel MOD exporter
   s3m.rs         Scream Tracker 3 S3M loader + S3M/IT effect conversion shared with it.rs
   it.rs          Impulse Tracker IT loader (instruments, envelopes, IT2.14/2.15 decompression)
-  project.rs     Native .loomtrak project container (embedded XM + arranger lanes + master FX chunk)
+  project.rs     Native .loomtrak project container (embedded XM + arranger lanes + master FX + synth chunks)
   wav.rs         RIFF/WAVE reader (PCM 8/16/24/32, float32, mono/stereo), 16-bit writer and streaming writer
   wavexport.rs   Background WAV song export thread with progress, cancellation and safe rename
   engine.rs      FT2-style tick replayer, envelopes, effects, preview, cubic mixer, Jam mode, VU/scope
@@ -468,6 +491,12 @@ src/
   demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
   starter.rs     Procedural 28-instrument Starter Kit bank (drums, bass, leads, pads/keys, FX)
   synth.rs       Offline Sound Lab synthesizer (Synth/Drum/FX/Chip parameters + presets)
+  livesynth/     Live synth instruments played inside the mixer
+    mod.rs         SynthPatch/SynthVoice engine enums, LiveVoice trait, XM/MOD bounce
+    acid.rs        ACID-1 voice: PolyBLEP osc, ZDF 4-pole ladder, envelopes, accent, slide
+    acid_seq.rs    16/32-step acid line <-> pattern mapping, randomizer, demo line
+    demo.rs        ACID-1 demo groove (`loomtrak acid-demo`)
+    engine_tests.rs Engine-level synth tests (mixer, mute/solo, slide, accent, automation)
   chipsynth.rs   CHIP voices: NES 2A03 pulse/triangle/LFSR noise, C64 SID waves/filter/ADSR, 4-bit wavetables, seamless loops
   audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
   error.rs       Error type
@@ -484,10 +513,12 @@ src/
     input.rs       Keyboard/mouse state machine, keyjazz, selection/drag handling, Jam keys, dialogs
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     visualizer.rs  VIS screen: channel scopes, FFT spectrum, vectorscope, CRT panel
+    acid_lab.rs    ACID screen: step grid, knobs, presets, randomizer, live scope
     crt.rs         CRT post-process (scanlines, curvature, mask, glow, persistence)
     prefs.rs       display.conf preferences (CRT look) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
+  acid_lab_tests.rs 7 integration tests for the Acid Lab (shortcut, grid, knobs, record, project/XM bounce)
   ui_tests.rs    75 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
@@ -522,7 +553,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 205 tests: 130 library unit tests + 75 UI integration tests
+cargo test          # 242 tests: 160 library unit tests + 82 UI integration tests
 cargo test --release
 cargo build --release
 ```
@@ -534,7 +565,10 @@ breaks/jumps, envelope and panning/volume behavior, ping-pong playback, pattern
 editing and block operations, playback follow, dual-engine toggle, FX Assist
 mapping and UI flow, instrument/sample editing, Live Jam, Arranger lanes and
 `.loomtrak` projects, pause/resume, Song Info, guided tutorial, contextual help
-topics/maps/dialog `?` navigation, visualizer FFT/scopes/spectrum, interactive
+topics/maps/dialog `?` navigation, visualizer FFT/scopes/spectrum, the ACID-1
+synth (pitch accuracy, filter stability at full resonance, accent build-up,
+constant-time legato slides, gate, automation, mixer/mute/FX/export paths,
+project round-trip and XM/MOD bounce) and Acid Lab editing, interactive
 scrollbars, background WAV export progress/cancel, aspect-fit mouse mapping for
 resized windows, every screen/dialog render, and application-icon decoding.
 

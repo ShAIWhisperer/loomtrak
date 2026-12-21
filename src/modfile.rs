@@ -387,6 +387,18 @@ fn mod_period_for_note(note: i32, rel_note: i8, transposed: &mut bool) -> u16 {
 /// in `ModExportReport::warnings`.
 pub fn write_mod(module: &Module) -> Result<(Vec<u8>, ModExportReport)> {
     let mut report = ModExportReport::default();
+    // Live synth instruments cannot play in a MOD: bounce them to samples.
+    let (bounced, converted) = crate::livesynth::bounce_synth_instruments(module, true);
+    let module = &bounced;
+    if let Some(summary) = crate::livesynth::bounce_summary(&converted) {
+        let mut chars = summary.chars();
+        let first = chars.next().map(|c| c.to_ascii_uppercase());
+        report.warnings.push(format!(
+            "{}{} (a single C-3 note; slides, accents and filter automation are not kept).",
+            first.unwrap_or(' '),
+            chars.as_str()
+        ));
+    }
     let mut seen_warn: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut warn = |report: &mut ModExportReport, msg: &str| {
         if seen_warn.insert(msg.to_string()) {

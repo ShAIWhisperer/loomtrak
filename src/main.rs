@@ -21,13 +21,16 @@ USAGE:
                                                (plus S3M/IT import notes)
     loomtrak export-mod <FILE> [-o OUT.mod]    Export a module as 4-channel ProTracker MOD
     loomtrak demo [OUT.xm]                     Write the built-in demo song as XM
+    loomtrak acid-demo [OUT] [--bare]          Write the ACID-1 synth demo groove (.loomtrak keeps
+                                               the synth live; .xm bounces it to a sample);
+                                               --bare = the acid line alone
     loomtrak samplepack [DIR]                  Export Starter Kit WAV samples + starter.xm
     loomtrak help | --help                     Show this help
     loomtrak version | --version               Show version
 
 GUI OPTIONS:
     --screenshot FILE.ppm                 Render the initial screen to a binary PPM and exit
-    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis
+    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis|acid
                                           Initial editor screen (for --screenshot)
     --crt off|clean|arcade                CRT monitor look for this session (and --screenshot,
                                           which then writes a 1920x1080 image)
@@ -41,6 +44,8 @@ GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 the MANUAL tab has the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL  Ctrl+K VIS
     Ctrl+G cycle CRT display look (OFF / CLEAN / ARCADE; fine-tune on the VIS tab)
+    Ctrl+Shift+A Acid Lab: ACID-1 live bass synth with a 16-step accent/slide sequencer
+             (piano keys=note, A accent, L slide, Del rest, F randomize, Tab/-/= knobs)
     Ctrl+B Master FX rack: filter, bitcrusher, delay, reverb on the output and WAV exports
              (presets LO-FI / DUB DELAY / BIG HALL / TELEPHONE / 8-BIT; FX button on MSTR row)
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
@@ -99,6 +104,7 @@ fn run(args: Vec<String>) -> loomtrak::error::Result<ExitCode> {
         "info" => cmd_info(&args[1..]),
         "export-mod" => cmd_export_mod(&args[1..]),
         "demo" => cmd_demo(&args[1..]),
+        "acid-demo" => cmd_acid_demo(&args[1..]),
         "samplepack" => cmd_samplepack(&args[1..]),
         _ => run_gui(args),
     }
@@ -121,6 +127,44 @@ fn cmd_demo(args: &[String]) -> loomtrak::error::Result<ExitCode> {
     m.modified = false;
     println!(
         "Wrote demo song '{}' to {} ({})",
+        m.name,
+        out.display(),
+        describe_module(&m)
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_acid_demo(args: &[String]) -> loomtrak::error::Result<ExitCode> {
+    let mut out: Option<PathBuf> = None;
+    let mut bare = false;
+    for a in args {
+        match a.as_str() {
+            "--bare" => bare = true,
+            "-h" | "--help" => {
+                println!("usage: loomtrak acid-demo [OUT.loomtrak|OUT.xm] [--bare]");
+                return Ok(ExitCode::SUCCESS);
+            }
+            other if other.starts_with('-') => {
+                eprintln!("loomtrak acid-demo: unknown option {other}");
+                return Ok(ExitCode::from(2));
+            }
+            path => out = Some(PathBuf::from(path)),
+        }
+    }
+    let out = out.unwrap_or_else(|| PathBuf::from("acid_demo.loomtrak"));
+    let m = loomtrak::livesynth::demo::build_acid_demo(bare);
+    let project = out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("loomtrak"));
+    let note = if project {
+        loomtrak::project::write_project(&out, &m)?;
+        "ACID-1 stays a live synth".to_string()
+    } else {
+        let bounced = loomtrak::save_module_with_report(&out, &m)?;
+        loomtrak::livesynth::bounce_summary(&bounced).unwrap_or_default()
+    };
+    println!(
+        "Wrote '{}' to {} ({}; {note})",
         m.name,
         out.display(),
         describe_module(&m)

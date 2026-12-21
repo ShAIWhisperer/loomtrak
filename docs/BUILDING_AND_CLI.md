@@ -91,7 +91,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
 | Option | Description |
 |---|---|
 | `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
-| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis` |
+| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis`, `acid` (with `--screenshot`, `acid` loads the demo line if the song has no ACID-1 instrument) |
 | `--crt LOOK` | CRT display look for this session: `off`, `clean`, `arcade` (overrides the saved look; with `--screenshot` the PPM is 1920×1080 through the CRT) |
 | `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `soundlab-chip`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
@@ -124,6 +124,7 @@ loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak info <FILE>                                  Print module metadata (+ S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
 loomtrak demo [OUT.xm]                                Write built-in demo XM
+loomtrak acid-demo [OUT] [--bare]                     Write the ACID-1 synth demo groove
 loomtrak samplepack [DIR]                             Export Starter Kit WAVs + starter.xm
 loomtrak help | --help                                Show help
 loomtrak version | --version                          Show version
@@ -179,6 +180,21 @@ Write the built-in **Neon Circuit** demo as an XM file (default `demo.xm`).
 
 ```bash
 ./target/release/loomtrak demo demo.xm
+```
+
+### `loomtrak acid-demo`
+
+Writes a demo groove for the **ACID-1** live synth: the acid line with
+accents, slides and `Oxx` filter sweeps plus kick, snare and hats (4
+channels, 6 orders, ~45 s). The default output is `acid_demo.loomtrak`, a
+project that keeps the synth live. With an `.xm` name the synth is bounced to
+a sample (the command prints which instrument was bounced). `--bare` writes
+only the acid line on one pattern (64 rows, rising cutoff), handy for
+listening to the synth alone.
+
+```bash
+./target/release/loomtrak acid-demo acid.loomtrak
+./target/release/loomtrak render acid.loomtrak -o acid.wav --duration 45
 ```
 
 ### `loomtrak samplepack`
@@ -247,7 +263,7 @@ thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.
 ## Testing
 
 ```bash
-cargo test               # 205 tests: 130 library unit + 75 UI integration
+cargo test               # 242 tests: 160 library unit + 82 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -264,7 +280,9 @@ mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
 mapping, single-pattern WAV export, sample-map paint/MAP ALL, instrument/sample
 workflow actions, MIDI rescan request/state reset, transparent lookahead
 limiter ceiling/waveform preservation, audio monitor DSP load/peak/counters and limiter settings, alternating channel-lane backgrounds and beat/bar row bands, all eight demo lanes populated, soft full-width pattern play-row tint,
-centered continuous follow rotation/neighbouring-pattern context/row progress, every screen/dialog render, and embedded application icon decoding.
+centered continuous follow rotation/neighbouring-pattern context/row progress, every screen/dialog render, embedded application icon decoding, and the
+ACID-1 live synth (DSP, engine/mixer paths, project `SYNT` chunk, XM/MOD
+bounce) plus Acid Lab editing (`tests/acid_lab_tests.rs`).
 
 Compatibility cross-checks performed during development (libopenmpt/ffmpeg
 decode checks, ProTracker MOD comparisons against libxmp test modules, live X11
@@ -305,6 +323,7 @@ current release. Most screens have a direct headless command:
 ./target/release/loomtrak --screenshot fx-assist.ppm --dialog fxassist
 ./target/release/loomtrak --screenshot audio-monitor.ppm --dialog audio
 ./target/release/loomtrak --screenshot master-fx.ppm --dialog masterfx
+./target/release/loomtrak --screenshot acid-lab.ppm --screen acid
 ```
 
 Live states (`playing.png`, an active `audio-monitor.png` and `wav-export.png`)

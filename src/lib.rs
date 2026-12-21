@@ -8,6 +8,7 @@ pub mod demo;
 pub mod engine;
 pub mod error;
 pub mod it;
+pub mod livesynth;
 pub mod midi;
 pub mod model;
 pub mod modfile;
@@ -90,8 +91,17 @@ pub fn path_is_native_save_format(path: &Path) -> bool {
 /// flattened into full patterns/orders first (use `project::write_project` to
 /// keep the non-destructive arranger layer).
 pub fn save_module(path: &Path, module: &Module) -> Result<()> {
+    save_module_with_report(path, module).map(|_| ())
+}
+
+/// Like [`save_module`], but live synth instruments (which plain XM cannot
+/// store) are bounced to samples first; returns the converted instruments
+/// as `"NN NAME"` labels for a status message.
+pub fn save_module_with_report(path: &Path, module: &Module) -> Result<Vec<String>> {
     let flat = module
         .flatten_arrangement()
         .map_err(Ft2Error::Unsupported)?;
-    xm::save_xm(path, &flat)
+    let (flat, converted) = livesynth::bounce_synth_instruments(&flat, true);
+    xm::save_xm(path, &flat)?;
+    Ok(converted)
 }

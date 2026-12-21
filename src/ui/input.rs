@@ -979,6 +979,10 @@ impl App {
                 self.open_sound_lab();
                 return;
             }
+            if shift && key == Key::A {
+                self.execute_action(Action::Tab(Screen::Acid));
+                return;
+            }
             if key == Key::J {
                 self.execute_action(Action::Tab(Screen::Jam));
                 return;
@@ -1191,6 +1195,7 @@ impl App {
             Screen::Arranger => self.handle_arranger_key(key, shift, ctrl),
             Screen::Jam => self.handle_jam_key(key, shift, ctrl),
             Screen::Help | Screen::Visualizer => {}
+            Screen::Acid => self.handle_acid_key(key, shift, ctrl),
             Screen::Tutorial => self.handle_tutorial_key(key),
         }
     }
@@ -2620,6 +2625,11 @@ impl App {
             return;
         }
 
+        if self.screen == Screen::Acid && self.handle_acid_mouse(x, y, down, clicked) {
+            self.mouse_prev_down = down;
+            return;
+        }
+
         if clicked {
             // Hotspots: top bar, deck, tabs, editor buttons.
             if let Some(action) = self.hotspot_at(x, y) {
@@ -3240,6 +3250,10 @@ impl App {
             return;
         }
         if sy == 0.0 {
+            return;
+        }
+        if self.dialog.is_none() && self.screen == Screen::Acid && self.handle_acid_scroll(x, y, sy)
+        {
             return;
         }
         let dir = if sy > 0.0 { -1 } else { 1 };

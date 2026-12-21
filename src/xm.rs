@@ -858,6 +858,7 @@ mod tests {
                 rate: 8,
             },
             fadeout: 512,
+            synth: None,
         };
         for i in 0..96 {
             ins.sample_map[i] = 0;
