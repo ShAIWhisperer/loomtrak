@@ -875,6 +875,60 @@ So you can switch to the Pattern editor and keep editing by hand, undo with
 Press **F6** (or the **PLAY** button) to loop the pattern; the playing step
 lights up and the grid follows the playing bar.
 
+## 8e. ACID-1 synth and the Acid Lab (`Ctrl+Shift+A` / `ACID`)
+
+**ACID-1** is a live acid bass synthesizer built into LoomTrak: a buzzy saw
+(or hollow square) wave through a resonant, squelchy filter, with **accent**
+and **slide** — the ingredients of a classic acid line. It is an instrument
+like any other, except it plays a synth voice instead of a sample, so channel
+volume, panning, mute/solo, the scopes, the Master FX rack and WAV export all
+work with it.
+
+**Instant acid in three clicks:**
+
+1. Press **`Ctrl+Shift+A`** (or click the **`ACID`** tab).
+2. Click **`DEMO`**. LoomTrak creates an ACID-1 instrument, writes a 16-step
+   line with accents, slides and a rising filter sweep into the current
+   pattern, and starts playing it. (If every channel already has music, it adds
+   a channel so nothing is overwritten.)
+3. While it plays, drag the **CUTOFF**, **RESO** and **ENV MOD** knobs up and
+   down. That is the acid sound.
+
+**The step grid.** Each column is one row of the pattern (one 16th note at
+speed 6). Click in the piano roll to set a step's note; the toggle rows under
+it set **UP**/**DOWN** (octave), **ACC** (accent: louder and brighter, and
+several in a row get more intense), **SLIDE** (glide smoothly into the next
+step without re-attacking; sliding into a rest just holds the note) and
+**GATE** (note or rest). With the keyboard: type notes on the piano keys (the
+step advances), `A` accent, `L` slide, `Del` rest, `Up`/`Down` semitone,
+`Shift+Up`/`Down` octave, `PgUp`/`PgDn` transpose, `[`/`]` loop length.
+
+**Knobs.** `TUNE`, `CUTOFF`, `RESO`, `ENV MOD`, `DECAY`, `ACCENT`, `DIST`,
+`GATE` (how long each note holds; `HOLD` = legato) and `WAVE` (saw/square).
+Drag a knob up/down, use the mouse wheel, click its bar, or press `Tab` and
+`-`/`=`. Presets: **SQUELCH** (classic), **RUBBER** (deep and round),
+**SCREAM** (bright, distorted lead) and **DUBBY** (dark, long decay).
+
+**RANDOM** (or `F`) writes a fresh line in the chosen scale (click the scale
+name to cycle minor pentatonic, minor, Phrygian, Dorian and blues). Press it
+until something grabs you, then tweak single steps. **CLEAR** empties the
+line; every edit is undoable with `Ctrl+Z`.
+
+**Record knob moves.** Turn on **REC** (or press `K`), play the pattern and
+move a knob: LoomTrak writes the moves into the pattern as effects (`Oxx`
+cutoff, `Qxx` resonance, `Nxx` env mod, `Sxy` others) so the sweep plays back
+every time. You can also type those effects on the Pattern screen.
+
+**On the Pattern screen** an acid line is ordinary tracker data: the note with
+the ACID-1 instrument, `40` in the volume column for an accent, `3xx` (or a
+volume-column `Fx`) on the note a slide goes into, and `===` to end a note.
+
+**Saving.** Save a **`.loomtrak` project** (`Ctrl+Shift+S`) to keep ACID-1
+live. Plain XM (`F10`) and MOD (`Ctrl+M`) cannot store a synth, so LoomTrak
+**bounces** it into a sample in the saved file (the status line tells you);
+slides, accents and filter sweeps are then not part of that sample. WAV export
+always uses the live synth.
+
 ---
 
 ## 9. Mixer, engine and Song Info
@@ -985,11 +1039,12 @@ loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
 loomtrak info <FILE>                                  Print module metadata (+ S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
 loomtrak demo [OUT.xm]                                Write built-in demo song
+loomtrak acid-demo [OUT] [--bare]                     Write the ACID-1 demo groove (.loomtrak)
 loomtrak help | --help                                Show CLI help
 loomtrak version                                      Show version
 ```
 
-GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders|arranger|jam|help|tutorial`,
+GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis|acid`,
 `--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|soundlab-chip|lanepicker|info|audio|help`,
 `--mute-audio`, `--scale 1|2`.
 
@@ -1074,6 +1129,7 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+Shift+B` | BEAT drum machine (16-step grid, synthesized kits, presets, randomize) |
 | `Ctrl+G` | Cycle CRT display look: OFF / CLEAN / ARCADE |
 | `Ctrl+Shift+G` | Cycle colour skins (Default, Retro Amber, Green Phosphor, Funky 70s, Disco, Hip Hop, Rock, Modern, Futuristic, Vaporwave) |
+| `Ctrl+Shift+A` | Acid Lab (ACID-1 live bass synth + step grid) |
 | `Ctrl+B` | Master FX rack: filter, bitcrusher, delay, reverb (also the mixer `FX` button) |
 | `Ctrl+Shift+M` | Song Arranger / Matrix |
 | `Ctrl+Shift+S` | Save native `.loomtrak` project |

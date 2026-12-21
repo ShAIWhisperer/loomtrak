@@ -69,6 +69,7 @@ fn all_frames() -> Vec<(String, Vec<u32>)> {
         Screen::Tutorial,
         Screen::Visualizer,
         Screen::Beat,
+        Screen::Acid,
     ] {
         app.screen = scr;
         out.push((format!("{scr:?}"), frame_px(&app)));

@@ -8,6 +8,9 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::livesynth::{
+    self, rate_to_hz, SynthPatch, SynthVoice, ACCENT_VOLUME_COLUMN, SYNTH_NOTE_VOLUME,
+};
 use crate::model::*;
 
 pub mod master_fx;
@@ -392,6 +395,18 @@ struct Channel {
     row_note: u8,
     row_instrument: u8,
     row_vol_col: u8,
+    /// Live synth: a note-on is waiting for `update_channel` to start the voice.
+    synth_trigger: bool,
+    /// Live synth: a key-off is waiting for `update_channel`.
+    synth_release: bool,
+    /// Live synth: the current note is accented (volume column `40`).
+    synth_accent: bool,
+    /// Live synth: the current note slides in (tone portamento) legato.
+    synth_slide: bool,
+    /// Live synth: the next row slides in, so hold this note's gate.
+    synth_hold: bool,
+    /// Live synth: the row's effect is synth automation to apply.
+    synth_fx: bool,
 }
 
 impl Channel {
@@ -459,8 +474,22 @@ impl Channel {
             row_note: 0,
             row_instrument: 0,
             row_vol_col: 0,
+            synth_trigger: false,
+            synth_release: false,
+            synth_accent: false,
+            synth_slide: false,
+            synth_hold: false,
+            synth_fx: false,
         }
     }
+}
+
+/// Keyjazz / Acid Lab audition of a live synth instrument.
+#[derive(Clone, Copy)]
+struct SynthPreview {
+    instrument: u8,
+    voice: SynthVoice,
+    volume: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -587,6 +616,13 @@ pub struct Engine {
     /// User per-channel mixer fader gains in percent (0..=200; 100 = unity).
     pub channel_volume: [u8; MAX_CHANNELS],
     channels: [Channel; INTERNAL_CHANNELS],
+    /// Live synth voices, one per channel (monophonic), used when the
+    /// channel's instrument is a synth instrument.
+    voices: [SynthVoice; INTERNAL_CHANNELS],
+    /// Instrument whose patch each voice last loaded (0 = none).
+    voice_instrument: [u8; INTERNAL_CHANNELS],
+    /// Preview voice for synth instruments (keyjazz, Acid Lab steps).
+    synth_preview: Option<SynthPreview>,
     pub mute: [bool; MAX_CHANNELS],
     pub solo: [bool; MAX_CHANNELS],
     pos_jump_flag: bool,
@@ -661,6 +697,9 @@ impl Engine {
             master_volume: DEFAULT_MASTER_VOLUME,
             channel_volume: [DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
             channels: [Channel::silent(); INTERNAL_CHANNELS],
+            voices: [SynthVoice::Off; INTERNAL_CHANNELS],
+            voice_instrument: [0; INTERNAL_CHANNELS],
+            synth_preview: None,
             mute: [false; MAX_CHANNELS],
             solo: [false; MAX_CHANNELS],
             pos_jump_flag: false,
@@ -698,6 +737,13 @@ impl Engine {
         self.mix_rate = rate.max(8000);
         self.limiter.configure(self.mix_rate);
         self.fx.configure(self.mix_rate);
+        let rate = self.mix_rate;
+        for v in self.voices.iter_mut() {
+            v.set_rate(rate);
+        }
+        if let Some(sp) = self.synth_preview.as_mut() {
+            sp.voice.set_rate(rate);
+        }
         for i in 0..self.module.channels {
             self.update_channel(i);
         }
@@ -879,6 +925,44 @@ impl Engine {
         for ch in self.channels.iter_mut() {
             *ch = Channel::silent();
         }
+        self.kill_voices();
+    }
+
+    fn kill_voices(&mut self) {
+        for v in self.voices.iter_mut() {
+            v.kill();
+        }
+        self.voice_instrument = [0; INTERNAL_CHANNELS];
+    }
+
+    /// Any keyjazz / sample / synth preview sounding?
+    fn any_preview(&self) -> bool {
+        self.preview.is_some() || self.raw_preview.is_some() || self.synth_preview.is_some()
+    }
+
+    /// Live synth patch of an instrument number (1-based), if it is one.
+    fn synth_patch_of(&self, instrument: u8) -> Option<SynthPatch> {
+        self.module
+            .instruments
+            .get((instrument as usize).wrapping_sub(1))
+            .and_then(|ins| ins.synth)
+    }
+
+    /// Is a live synth voice sounding on this channel (for tests and meters)?
+    pub fn synth_voice_active(&self, ch: usize) -> bool {
+        self.voices.get(ch).map(|v| v.is_active()).unwrap_or(false)
+    }
+
+    /// The live synth voice of a channel (inspection for UI and tests).
+    pub fn synth_voice(&self, ch: usize) -> Option<&SynthVoice> {
+        self.voices.get(ch)
+    }
+
+    /// Is a live synth preview sounding?
+    pub fn synth_preview_active(&self) -> bool {
+        self.synth_preview
+            .map(|p| p.voice.is_active())
+            .unwrap_or(false)
     }
 
     fn reset_song_state(&mut self) {
@@ -930,6 +1014,7 @@ impl Engine {
         self.tick = 0;
         self.preview = None;
         self.raw_preview = None;
+        self.synth_preview = None;
         self.run_tick_zero(true);
         self.frames_left = self.tick_duration_frames();
     }
@@ -945,6 +1030,7 @@ impl Engine {
         self.tick = 0;
         self.preview = None;
         self.raw_preview = None;
+        self.synth_preview = None;
         self.run_tick_zero(true);
         self.frames_left = self.tick_duration_frames();
     }
@@ -961,6 +1047,7 @@ impl Engine {
         self.playing = true;
         self.tick = 0;
         self.preview = None;
+        self.synth_preview = None;
         self.queued_jam_order = None;
         self.run_tick_zero(true);
         self.frames_left = self.tick_duration_frames();
@@ -996,11 +1083,13 @@ impl Engine {
         self.queued_jam_order = None;
         self.preview = None;
         self.raw_preview = None;
+        self.synth_preview = None;
         for ch in self.channels.iter_mut() {
             ch.active = false;
             ch.final_vol = 0.0;
             ch.final_period = 0;
         }
+        self.kill_voices();
         self.vu_l = [0.0; MAX_CHANNELS];
         self.vu_r = [0.0; MAX_CHANNELS];
     }
@@ -1009,7 +1098,11 @@ impl Engine {
     pub fn stop_preview(&mut self) {
         self.preview = None;
         self.raw_preview = None;
-        if !self.playing {
+        // Synth previews release their gate and ring out naturally.
+        if let Some(sp) = self.synth_preview.as_mut() {
+            sp.voice.note_off();
+        }
+        if !self.playing && self.synth_preview.is_none() {
             self.limiter.reset();
         }
     }
@@ -1065,6 +1158,7 @@ impl Engine {
     /// modifying the module instrument/sample list.
     pub fn preview_raw_sample(&mut self, sample: Sample, note: u8) {
         self.preview = None;
+        self.synth_preview = None;
         if sample.data.is_empty() || note == 0 || note >= NOTE_OFF {
             self.raw_preview = None;
             return;
@@ -1272,6 +1366,9 @@ impl Engine {
             c.final_vol = 0.0;
             c.final_period = 0;
         }
+        if let Some(v) = self.voices.get_mut(ch) {
+            v.kill();
+        }
     }
 
     // ---- Instrument helpers ------------------------------------------------
@@ -1326,6 +1423,12 @@ impl Engine {
     fn key_off(&mut self, ch: &mut Channel) {
         ch.key_off = true;
         let idx = ch.instrument.saturating_sub(1) as usize;
+        if self.synth_patch_of(ch.instrument).is_some() {
+            // Live synth: close the gate, the voice releases by itself.
+            ch.synth_release = true;
+            ch.synth_trigger = false;
+            return;
+        }
         let Some(ins) = self.module.instruments.get(idx) else {
             ch.real_vol = 0;
             ch.out_vol = 0;
@@ -1349,6 +1452,10 @@ impl Engine {
             }
         }
         ch.note = note;
+        if self.synth_patch_of(ch.instrument).is_some() {
+            self.trigger_synth_note(ch, note, effect, param);
+            return;
+        }
         let idx = ch.instrument.saturating_sub(1) as usize;
         let Some(ins) = self.module.instruments.get(idx) else {
             ch.active = false;
@@ -1387,6 +1494,113 @@ impl Engine {
         }
         ch.pos = start;
         ch.active = true;
+    }
+
+    /// Note-on for a live synth instrument: set up the channel's pitch and
+    /// default volume like a sample note; `update_channel` starts the voice.
+    fn trigger_synth_note(&mut self, ch: &mut Channel, note: u8, effect: u8, param: u8) {
+        ch.relative_note = 0;
+        ch.old_vol = SYNTH_NOTE_VOLUME as i32;
+        ch.old_pan = 128;
+        ch.finetune = if effect == FX_EXTENDED && (param & 0xF0) == 0x50 {
+            (((param & 0x0F) as i32 * 16) - 128) as i8
+        } else {
+            0
+        };
+        let period = note_period(self.module.linear(), note as i32, ch.finetune);
+        ch.real_period = period;
+        ch.out_period = period;
+        ch.final_period = period;
+        ch.porta_target_period = period;
+        ch.porta_direction = 0;
+        ch.pos = 0.0;
+        ch.active = true;
+        ch.synth_trigger = true;
+        ch.synth_release = false;
+    }
+
+    /// Peek at a channel's cell on the row that plays after the current one
+    /// (ignoring pattern breaks/jumps), used to hold a gate into a slide.
+    fn peek_next_cell(&self, c: usize) -> Cell {
+        let ch_count = self.module.channels.min(INTERNAL_CHANNELS);
+        let rows = self.current_rows();
+        let use_arranger =
+            matches!(self.mode, PlayMode::Song | PlayMode::Jam) && self.module.arranger.is_some();
+        let next_row = self.row + 1;
+        let (slot, pattern, row) = if next_row < rows {
+            (self.song_pos, self.pattern_index, next_row)
+        } else {
+            match self.mode {
+                PlayMode::Pattern => (self.song_pos, self.pattern_index, 0),
+                PlayMode::Jam => {
+                    let slot = self.queued_jam_order.unwrap_or(self.song_pos);
+                    (slot, self.module.pattern_for_order(slot), 0)
+                }
+                PlayMode::Song => {
+                    let mut slot = self.song_pos + 1;
+                    if slot >= self.module.orders.len() {
+                        slot = self.module.restart_pos as usize;
+                    }
+                    (slot, self.module.pattern_for_order(slot), 0)
+                }
+            }
+        };
+        if use_arranger {
+            self.module.arranger_cell(slot, c, row)
+        } else {
+            self.module
+                .patterns
+                .get(pattern)
+                .map(|p| p.get(row, c, ch_count))
+                .unwrap_or_default()
+        }
+    }
+
+    /// Per-tick live synth bookkeeping for one channel: load/sync the patch,
+    /// apply automation, start/release notes and follow the channel pitch.
+    fn update_synth_voice(&mut self, ch_idx: usize, ch: &mut Channel, patch: SynthPatch) {
+        let rate = self.mix_rate;
+        let voice = &mut self.voices[ch_idx];
+        if voice.ensure_engine(&patch, rate) || self.voice_instrument[ch_idx] != ch.instrument {
+            voice.load_patch(&patch);
+            self.voice_instrument[ch_idx] = ch.instrument;
+        } else {
+            voice.sync_patch(&patch);
+        }
+        if ch.synth_fx {
+            ch.synth_fx = false;
+            voice.apply_effect(ch.effect, ch.param);
+        }
+        let hz = rate_to_hz(ch.step * rate as f64);
+        if ch.synth_trigger {
+            ch.synth_trigger = false;
+            let gate = match patch.gate_rows() {
+                Some(rows) if !ch.synth_hold => {
+                    let row_frames = self.tick_duration_frames() * self.speed.max(1) as f64;
+                    (rows as f64 * row_frames)
+                        .round()
+                        .clamp(1.0, u32::MAX as f64 - 1.0) as u32
+                }
+                _ => u32::MAX,
+            };
+            let voice = &mut self.voices[ch_idx];
+            voice.note_on(hz, ch.synth_accent, ch.synth_slide, gate);
+            ch.synth_slide = false;
+        }
+        let voice = &mut self.voices[ch_idx];
+        if ch.synth_release {
+            ch.synth_release = false;
+            voice.note_off();
+        }
+        voice.set_frequency(hz);
+        if voice.is_active() {
+            ch.active = true;
+        } else {
+            ch.active = false;
+            let frames = self.tick_duration_frames().round() as u32;
+            let voice = &mut self.voices[ch_idx];
+            voice.idle(frames);
+        }
     }
 
     // ---- Envelopes / per-tick channel update -------------------------------
@@ -1482,8 +1696,17 @@ impl Engine {
             * (ch.out_vol.clamp(0, 64) as f32 / 64.0)
             * (ch.fadeout_vol.clamp(0, 32768) as f32 / 32768.0)
             * vol_env_factor;
-        ch.final_vol = if ch.active { base.max(0.0) } else { 0.0 };
         ch.step = period_to_step(ch.final_period, linear, self.mix_rate);
+        match self.synth_patch_of(ch.instrument) {
+            Some(patch) => self.update_synth_voice(ch_idx, &mut ch, patch),
+            None => {
+                if self.voices[ch_idx].is_active() {
+                    // A sample instrument took over this channel.
+                    self.voices[ch_idx].kill();
+                }
+            }
+        }
+        ch.final_vol = if ch.active { base.max(0.0) } else { 0.0 };
         self.channels[ch_idx] = ch;
     }
 
@@ -2151,6 +2374,12 @@ impl Engine {
 
     // ---- Row/channel processing --------------------------------------------
 
+    fn is_slide_cell(cell: &Cell) -> bool {
+        cell.effect == FX_TONE_PORTA
+            || cell.effect == FX_TONE_PORTA_VOL_SLIDE
+            || (cell.volume & 0xF0) == 0xF0
+    }
+
     fn process_row_channel(&mut self, ch_idx: usize, cell: Cell) {
         let mut ch = self.channels[ch_idx];
 
@@ -2180,6 +2409,35 @@ impl Engine {
             } else {
                 inst = 0;
             }
+        }
+
+        let synth = self.synth_patch_of(ch.instrument).is_some();
+        if synth {
+            let has_note = (1..=96).contains(&cell.note);
+            if has_note {
+                ch.synth_accent = cell.volume == ACCENT_VOLUME_COLUMN;
+                let next = self.peek_next_cell(ch_idx);
+                // Hold the gate when the next row slides in (a gliding
+                // note, or a note-less tie marker).
+                ch.synth_hold = next.note != NOTE_OFF && Self::is_slide_cell(&next);
+            }
+            ch.synth_fx = livesynth::is_synth_effect(cell.effect);
+            if has_note && Self::is_slide_cell(&cell) {
+                // Legato slide: the note sounds at once and the voice glides
+                // (constant time) instead of the tracker portamento.
+                ch.synth_slide = true;
+                self.trigger_note(&mut ch, cell.note, 0, 0);
+                if inst > 0 {
+                    Self::reset_volumes(&mut ch);
+                    self.trigger_instrument(&mut ch);
+                }
+                self.handle_effects_tick_zero(&mut ch, cell.volume, cell.effect, cell.param);
+                ch.porta_direction = 0;
+                ch.porta_target_period = ch.real_period;
+                self.channels[ch_idx] = ch;
+                return;
+            }
+            ch.synth_slide = false;
         }
 
         // Note delay (ED1..EDF): nothing else happens on tick 0.
@@ -2397,8 +2655,13 @@ impl Engine {
 
     pub fn preview_note_on(&mut self, instrument: u8, note: u8) {
         self.raw_preview = None;
+        self.synth_preview = None;
         if note == 0 || note >= NOTE_OFF {
             self.preview = None;
+            return;
+        }
+        if self.synth_patch_of(instrument).is_some() {
+            self.preview_synth_note(instrument, note, false, None);
             return;
         }
         let Some(ins) = self.module.instrument(instrument) else {
@@ -2412,9 +2675,60 @@ impl Engine {
         self.arm_preview(instrument, smp_idx, note);
     }
 
+    /// Audition a live synth instrument. `gate_rows` closes the gate after
+    /// that many rows at the current tempo (`None` holds it until
+    /// [`Engine::stop_preview`]). Accented previews play at accent level.
+    pub fn preview_synth_note(
+        &mut self,
+        instrument: u8,
+        note: u8,
+        accent: bool,
+        gate_rows: Option<f32>,
+    ) {
+        self.preview = None;
+        self.raw_preview = None;
+        let Some(patch) = self.synth_patch_of(instrument) else {
+            self.synth_preview = None;
+            return;
+        };
+        if note == 0 || note > 96 {
+            return;
+        }
+        let rate = self.mix_rate;
+        // Keep the running voice so accent sweeps and filter state carry
+        // over between quick auditions.
+        let mut voice = match self.synth_preview {
+            Some(sp) if sp.instrument == instrument => sp.voice,
+            _ => SynthVoice::for_patch(&patch, rate),
+        };
+        voice.ensure_engine(&patch, rate);
+        voice.sync_patch(&patch);
+        let gate = match gate_rows {
+            Some(rows) => {
+                let row_frames =
+                    self.mix_rate as f64 * 2.5 / self.bpm.max(1) as f64 * self.speed.max(1) as f64;
+                (rows as f64 * row_frames).round().max(1.0) as u32
+            }
+            None => u32::MAX,
+        };
+        let hz = livesynth::note_hz(note) as f32;
+        voice.note_on(hz, accent, false, gate);
+        let level = if accent {
+            64.0
+        } else {
+            SYNTH_NOTE_VOLUME as f32
+        };
+        self.synth_preview = Some(SynthPreview {
+            instrument,
+            voice,
+            volume: level / 64.0,
+        });
+    }
+
     /// Preview one specific sample of an instrument (used by the sample editor).
     pub fn preview_sample_on(&mut self, instrument: u8, sample_idx: usize, note: u8) {
         self.raw_preview = None;
+        self.synth_preview = None;
         if note == 0 || note >= NOTE_OFF {
             self.preview = None;
             return;
@@ -2488,14 +2802,39 @@ impl Engine {
         for i in 0..ch_count {
             self.vis.set_channel(i, 0.0);
             let audible = !self.mute[i] && (!any_solo || self.solo[i]);
+            let mut ch = self.channels[i];
+            let ins_idx = ch.instrument.saturating_sub(1) as usize;
+            let is_synth = self
+                .module
+                .instruments
+                .get(ins_idx)
+                .map(|ins| ins.synth.is_some())
+                .unwrap_or(false);
+            if is_synth {
+                if !ch.active {
+                    continue;
+                }
+                // Live synth voice: keep it running even when muted or at
+                // zero volume so gates and envelopes keep real time.
+                let v = self.voices[i].render();
+                if !self.voices[i].is_active() {
+                    ch.active = false;
+                    self.channels[i] = ch;
+                }
+                if !audible || ch.final_vol <= 0.0 {
+                    continue;
+                }
+                let (l, r) = self.channel_out(i, &ch, v);
+                out_l += l;
+                out_r += r;
+                continue;
+            }
             if !audible {
                 continue;
             }
-            let mut ch = self.channels[i];
             if !ch.active || ch.final_vol <= 0.0 {
                 continue;
             }
-            let ins_idx = ch.instrument.saturating_sub(1) as usize;
             let Some(ins) = self.module.instruments.get(ins_idx) else {
                 ch.active = false;
                 self.channels[i] = ch;
@@ -2537,21 +2876,9 @@ impl Engine {
                 }
             }
             let v = read_sample_cubic(smp, ch.pos).clamp(-4.0, 4.0);
-            let pan = ch.final_pan.clamp(0, 255) as f32 / 255.0;
-            let ang = pan * FRAC_PI_2;
-            let gain = ch.final_vol * self.channel_volume[i].min(MAX_CHANNEL_VOLUME) as f32 / 100.0;
-            let l = v * gain * ang.cos();
-            let r = v * gain * ang.sin();
+            let (l, r) = self.channel_out(i, &ch, v);
             out_l += l;
             out_r += r;
-            self.vis.set_channel(i, v * gain);
-            let peak = (v * gain).abs() * FRAC_1_SQRT_2;
-            if peak > self.peak_l[i] {
-                self.peak_l[i] = peak;
-            }
-            if peak > self.peak_r[i] {
-                self.peak_r[i] = peak;
-            }
             ch.pos += ch.step;
             self.channels[i] = ch;
         }
@@ -2559,6 +2886,54 @@ impl Engine {
         self.mix_raw_preview(&mut out_l, &mut out_r);
         let master = self.master_gain();
         (out_l * master, out_r * master)
+    }
+
+    /// Pan, fader gain, visualizer tap and peak meter for one channel's
+    /// mono signal; returns its stereo contribution.
+    #[inline]
+    fn channel_out(&mut self, i: usize, ch: &Channel, v: f32) -> (f32, f32) {
+        let pan = ch.final_pan.clamp(0, 255) as f32 / 255.0;
+        let ang = pan * FRAC_PI_2;
+        let gain = ch.final_vol * self.channel_volume[i].min(MAX_CHANNEL_VOLUME) as f32 / 100.0;
+        let l = v * gain * ang.cos();
+        let r = v * gain * ang.sin();
+        self.vis.set_channel(i, v * gain);
+        let peak = (v * gain).abs() * FRAC_1_SQRT_2;
+        if peak > self.peak_l[i] {
+            self.peak_l[i] = peak;
+        }
+        if peak > self.peak_r[i] {
+            self.peak_r[i] = peak;
+        }
+        (l, r)
+    }
+
+    /// Mix the live synth preview voice (centre panned).
+    fn mix_synth_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
+        let Some(sp) = self.synth_preview.as_mut() else {
+            return;
+        };
+        let v = sp.voice.render() * sp.volume * FRAC_1_SQRT_2;
+        *out_l += v;
+        *out_r += v;
+        if !sp.voice.is_active() {
+            self.synth_preview = None;
+        }
+    }
+
+    /// Follow knob moves on the previewed synth instrument (once per block).
+    fn sync_synth_preview(&mut self) {
+        let Some(sp) = self.synth_preview else {
+            return;
+        };
+        match self.synth_patch_of(sp.instrument) {
+            Some(patch) => {
+                if let Some(p) = self.synth_preview.as_mut() {
+                    p.voice.sync_patch(&patch);
+                }
+            }
+            None => self.synth_preview = None,
+        }
     }
 
     fn mix_raw_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
@@ -2593,6 +2968,7 @@ impl Engine {
     }
 
     fn mix_preview(&mut self, out_l: &mut f32, out_r: &mut f32) {
+        self.mix_synth_preview(out_l, out_r);
         let Some(mut pv) = self.preview else { return };
         let linear = self.module.linear();
         let mix_rate = self.mix_rate;
@@ -2708,11 +3084,8 @@ impl Engine {
             return;
         }
         self.fx.set_bpm(self.bpm);
-        if !self.playing
-            && self.preview.is_none()
-            && self.raw_preview.is_none()
-            && self.fx.ringing()
-        {
+        self.sync_synth_preview();
+        if !self.playing && !self.any_preview() && self.fx.ringing() {
             // Nothing is sounding, but a delay/reverb tail is: let it ring
             // out (after a preview note or the natural end of the song), then
             // drop back to the cheap silent path once it is inaudible.
@@ -2731,7 +3104,7 @@ impl Engine {
             self.finish_audio_block(block_peak, frames);
             return;
         }
-        if !self.playing && self.preview.is_none() && self.raw_preview.is_none() {
+        if !self.playing && !self.any_preview() {
             self.limiter.reset();
             for s in out.iter_mut().take(frames * 2) {
                 *s = 0.0;
@@ -2742,7 +3115,7 @@ impl Engine {
         if self.playing && self.paused {
             // Frozen transport: output silence (preview notes may still sound),
             // preserve every timing/sample/envelope state, and let meters decay.
-            if self.preview.is_none() && self.raw_preview.is_none() {
+            if !self.any_preview() {
                 self.limiter.reset();
                 for f in 0..frames {
                     out[f * 2] = 0.0;

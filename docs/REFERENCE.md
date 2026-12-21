@@ -16,9 +16,11 @@ details, test coverage and known differences from the original trackers.
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
 2. [Controls](#controls) — global keys, contextual help, MIDI keyboard, tutorial, Song Info, dual engine,
    pattern editing, FX Assist, instruments/samples, Orders, Song Arranger,
-   Live Jam, the [Master FX rack](#master-fx-rack-ctrlb-mixer-fx) and the
-   [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab)
-3. [Supported effects](#supported-effects) — the 38 XM effect entries
+   Live Jam, the [Master FX rack](#master-fx-rack-ctrlb-mixer-fx), the
+   [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab) and the
+   [ACID-1 synth / Acid Lab](#acid-1-live-synth-and-acid-lab-ctrlshifta-acid-tab)
+3. [Supported effects](#supported-effects) — the 38 XM effect entries plus
+   [synth automation](#synth-automation-effects)
 4. [ProTracker MOD support](#protracker-mod-support) — loading, playback and
    [4-channel MOD export](#protracker-mod-export)
 5. [S3M and IT import](#s3m-and-it-import) — Scream Tracker 3 / Impulse
@@ -40,6 +42,9 @@ loomtrak info <FILE>                         Print module, pattern and instrumen
                                              (plus S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
 loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
+loomtrak acid-demo [OUT] [--bare]            Write the ACID-1 demo groove: .loomtrak (default
+                                             acid_demo.loomtrak) keeps the synth live, .xm bounces
+                                             it to a sample; --bare = the acid line on its own
 loomtrak samplepack [DIR]                    Export Starter Kit WAV samples + starter.xm
 loomtrak help | --help                       Show help
 loomtrak version | --version                 Show version
@@ -49,7 +54,7 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | beat
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | beat | acid
 --crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
 --skin NAME              default | amber | phosphor | funky | disco | hiphop | rock | modern |
                          futuristic | vaporwave (colour skin; also full names like "Retro Amber")
@@ -117,6 +122,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
 | `Ctrl+Shift+B` or the `BEAT` tab | **BEAT** drum machine: 16-step grid of synthesized drums written into the current pattern (see [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab)) |
 | `Ctrl+Shift+G` | Cycle the colour skin (works on every screen, over dialogs and F1 help; saved to `display.conf`) |
+| `Ctrl+Shift+A` or the `ACID` tab | **Acid Lab**: ACID-1 live bass synth with a 16/32-step accent/slide grid |
 | `Ctrl+B` or the mixer `FX` button | Open the **Master FX** rack (filter, bitcrusher, delay, reverb on the master output and WAV exports); `Ctrl+B` again closes it |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
@@ -964,6 +970,102 @@ into MOD's range, so drum lanes past channel 4 are dropped there.
 | `Del` / `Shift+Del` | Clear the selected voice / every drum step |
 | `PLAY`/`STOP` button, `F6` / `F8` | Play the pattern / stop; while following, the grid shows the playing bar and a playhead |
 
+### ACID-1 live synth and Acid Lab (`Ctrl+Shift+A` / `ACID` tab)
+
+**ACID-1** is an original monophonic bass synthesizer that runs live inside
+the mixer (an instrument with a synth patch instead of samples). Signal path:
+PolyBLEP saw or square oscillator → resonant 4-pole ladder low-pass
+(zero-delay-feedback, soft-clipped input, stable up to self-oscillation) →
+amp envelope → drive/soft clip. One voice per channel; one voice costs about
+0.25% of one CPU core at 44.1 kHz on the development machine.
+
+| Knob | Range | What it does |
+|---|---|---|
+| `TUNE` | ±12 semitones | Fine pitch offset of the whole line |
+| `CUTOFF` | ~50 Hz – 10 kHz (log) | Filter base frequency |
+| `RESO` | 0–100% | Filter resonance (100% = whistling squelch) |
+| `ENV MOD` | 0–100% | How far the filter envelope opens the filter |
+| `DECAY` | 0.2–2.5 s | Filter envelope decay (accented notes use a short fixed decay) |
+| `ACCENT` | 0–100% | Accent strength: extra level and filter kick; consecutive accents charge up and get brighter |
+| `DIST` | 0–100% | Drive into a soft clipper |
+| `GATE` | 8–100% of a row, or `HOLD` | How long a note's gate stays open before release |
+| `WAVE` | `SAW` / `SQUARE` | Oscillator shape |
+
+**Pattern mapping** (everything is ordinary tracker data, so you can edit it
+on the Pattern screen too):
+
+| Pattern data | Meaning for ACID-1 |
+|---|---|
+| Note + ACID-1 instrument | Note on; gate open for `GATE` × row length |
+| Volume column `40` (0x50) | Accent (an empty volume column plays at volume 48) |
+| `3xx`, `5xy` or volume column `Fx` on a note | Slide: legato glide from the previous note in a constant ~60 ms, no envelope retrigger; the previous note's gate stays open into it |
+| `3xx` / volume `Fx` on a row without a note | Tie: keep the gate open through that row |
+| `===` (note-off) or `K00` | Release the gate |
+| `Oxx` / `Qxx` / `Nxx` / `Sxy` | Knob automation (see [synth automation effects](#synth-automation-effects)) |
+| Pitch effects (`0xy`, `1xx`, `2xx`, `4xy`, `E5x`, `Xxy`…) | Work as usual: the voice follows the channel pitch |
+| Channel volume, `Cxx`, `Axy`, panning, mixer, mute/solo | Work as usual on the synth output |
+
+**Acid Lab screen.** Top row: channel `CH`, instrument `INS` (`NEW` creates an
+ACID-1), `LEN` 1–32 steps, `KEY` (transpose) and the randomizer scale. The
+grid shows 16 steps (a second page appears for lengths above 16): a one-octave
+piano roll (click to set a note), the note names, and toggle rows `UP`,
+`DOWN` (octave), `ACC` (accent), `SLIDE` (glide into the next step; into a
+rest it ties) and `GATE` (note or rest). Buttons: presets `SQUELCH`,
+`RUBBER`, `SCREAM`, `DUBBY`, `DEMO`, `RANDOM`, `CLEAR`, `REC` and
+`PLAY`/`STOP`. Knobs respond to vertical drag, the mouse wheel and the `-`/`+`
+bars under them. The footer shows the synth channel scope and the mapping
+legend. Every edit writes the line into the current pattern's channel (tiled
+over all rows, undoable with `Ctrl+Z`) and the pattern plays it at once. If
+the chosen channel already holds other music when ACID-1 is created, a new
+channel is added instead of overwriting it. Synth automation and other
+effects already in the channel are kept.
+
+| Key (Acid Lab) | Action |
+|---|---|
+| Piano keys (`Z S X…`, `Q 2 W…`) | Set the selected step's note (upper row = octave up) and advance |
+| `Left` / `Right` / `Home` / `End` | Select step |
+| `Up` / `Down` | Selected note ± 1 semitone |
+| `Shift+Up` / `Shift+Down` | Toggle octave up / down |
+| `A` / `L` | Toggle accent / slide |
+| `Del` / `Backspace` / `.` | Toggle note ↔ rest |
+| `PgUp` / `PgDn` | Transpose the line ± 1 semitone |
+| `Tab` / `Shift+Tab` | Select knob |
+| `-` / `=` (`Shift` = coarse) | Turn the selected knob |
+| `F` | Randomize in the selected scale |
+| `[` / `]` | Shorter / longer loop |
+| `Space` | Play / stop the pattern |
+| `K` | Record knob moves into the pattern (`REC`) |
+
+**RANDOMIZE** is scale-aware (minor pentatonic, minor, Phrygian, Dorian,
+blues): the downbeat always plays, root/fifth anchors dominate, about a
+quarter of the notes are accented and slides only connect two notes.
+
+**Saving.** `.loomtrak` projects keep ACID-1 live in an optional `SYNT` chunk
+(format below). Plain XM saves (`F10`) and MOD export (`Ctrl+M`) **bounce**
+every synth instrument to a sample (one C-3 note rendered with the current
+knobs) and remove the synth-only effect letters; the status line or MOD
+report says which instruments were bounced. Slides, accents and filter
+automation are not part of a bounced sample. WAV export (`F11`, pattern WAV
+and `loomtrak render`) always uses the live synth.
+
+`SYNT` chunk (after the embedded XM and the optional `MSFX` chunk, same
+4-byte tag + little-endian u32 length framing):
+
+```text
+u8  version (1)
+u8  count
+count × {
+  u8  instrument index (0-based)
+  u8  engine (1 = ACID-1; unknown engines are skipped)
+  u8  patch version (1)
+  u8  payload length (9 for ACID-1)
+  payload: wave, tune, cutoff, resonance, env mod, decay, accent, drive, gate (u8 each, 0–255)
+}
+```
+
+The XM inside the project carries the bounced samples, so builds without
+ACID-1 still open the project and play a sample instead of silence.
+
 ## Supported effects
 
 | Effect | Meaning |
@@ -991,6 +1093,19 @@ into MOD's range, so drum lanes past channel 4 are dropped there.
 | `Rxy` | Multi-retrigger (speed x, volume modifier y) |
 | `Txy` | Tremor |
 | `Xxy` | Extra fine portamento (`X1x` up, `X2x` down) |
+
+### Synth automation effects
+
+These letters are unused by FastTracker II. On ACID-1 instruments they move
+knobs from the pattern (the knob keeps the new value); on sample instruments
+they do nothing, and XM/MOD saves strip them.
+
+| Effect | Meaning |
+|---|---|
+| `Nxx` | Set `ENV MOD` (00–FF) |
+| `Oxx` | Set `CUTOFF` (00–FF) |
+| `Qxx` | Set `RESO` (00–FF) |
+| `Sxy` | Set another knob to `y × 17`: `x` = 1 `DECAY`, 2 `ACCENT`, 3 `DIST`, 4 `GATE`, 5 `WAVE` (`y` 0 = saw, else square), 6 `TUNE` (`y` 8 = in tune, about 1.6 semitones per step) |
 
 Notable FT2 behaviors reproduced: effect-parameter memory, pattern-loop row
 bookkeeping, pattern-delay repeats without re-reading notes, note delay/cut
@@ -1199,7 +1314,7 @@ dropped feature is listed in the import notes.
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (223 tests)
+cargo test                 # library unit tests + integration tests (273 tests)
 cargo build --release
 ```
 
@@ -1228,6 +1343,15 @@ updates, pattern channel scrollbar arrows/track/thumb drag/Shift+Tab/horizontal
 wheel, aspect-fit mouse coordinate mapping for resized/letterboxed windows, and
 BEAT drum synthesis (deterministic output for every kit voice, no NaN or clipping at extreme knobs, kick pitch drop and TUNE direction, decays ending in silence, closed hat brighter than snare brighter than kick by spectral centroid, multi-burst clap envelope, settings round-trip through sample names) and the BEAT grid (lane/instrument setup, step toggle/accent/undo, shared hat lane choke, ALL BARS, mute/solo lanes, swing `EDx` write/removal and speed cap, step length, kit re-render and knob undo coalescing, randomize/preset value ranges, XM round trip, MOD export and WAV render, playhead follow, Ctrl+Shift+B/tab/F1 topic),
 rendering of every screen and dialog, colour skins (identity Default, every rendered colour of every screen/dialog mapped by every skin, text contrast per skin, meter/column distinguishability, bounded cache, `display.conf` round-trip and old files, `Ctrl+Shift+G`, the VIS picker through CRT curvature and `--skin` screenshots), plus embedded application-icon grid/buffer decoding and X11 `_NET_WM_ICON` layout.
+rendering of every screen and dialog, plus embedded application-icon grid/buffer decoding and X11 `_NET_WM_ICON` layout.
+The ACID-1 synth is covered by DSP tests (pitch within 3 cents, no NaN or
+denormals at full resonance, constant-time legato slide without envelope
+retrigger, accent level/filter boost and accent build-up, gate release, knob
+sync keeping automation), engine tests through the mixer (pitch, mute/solo,
+keyjazz preview, Master FX, slide/tie gate hold, accent volume column,
+`Oxx`/`Sxy` automation, sample instruments unaffected, WAV render), project
+`SYNT` round-trip, XM/MOD bounce, and Acid Lab UI tests (shortcut, tab, grid
+clicks, keyboard step entry, knobs drag/wheel/bars, randomize, record, demo).
 
 Cross-checks performed during development:
 

@@ -11,12 +11,12 @@ use crate::engine::{
     MAX_MASTER_VOLUME,
 };
 use crate::model::*;
-use crate::save_module;
 use crate::starter;
 use crate::synth;
 use crate::wav;
 use crate::wavexport::{self, WavExportHandle, WavExportOutcome};
 
+use super::acid_lab::{AcidAction, AcidLabState};
 use super::beat::{BeatAction, BeatState};
 use super::context_help::{ContextHelpState, HelpTarget};
 use super::crt::{CrtParam, CrtPreset, CrtSettings, LEVEL_MAX};
@@ -121,6 +121,7 @@ pub enum Screen {
     Tutorial,
     Visualizer,
     Beat,
+    Acid,
 }
 
 impl Screen {
@@ -136,6 +137,7 @@ impl Screen {
             Screen::Tutorial => "TUTORIAL",
             Screen::Visualizer => "VISUALIZER",
             Screen::Beat => "BEAT",
+            Screen::Acid => "ACID LAB",
         }
     }
 }
@@ -221,6 +223,8 @@ pub enum Action {
     Tab(Screen),
     /// BEAT drum machine screen commands.
     Beat(BeatAction),
+    /// Acid Lab (ACID tab) controls.
+    Acid(AcidAction),
     /// Cycle the CRT look OFF -> CLEAN -> ARCADE (Ctrl+G).
     CrtCycle,
     CrtPreset(CrtPreset),
@@ -915,6 +919,8 @@ pub struct App {
     pub persist_prefs: bool,
     /// Spectrum analyzer / correlation state for the VIS screen and deck.
     pub vis: VisState,
+    /// Acid Lab (ACID tab) state.
+    pub acid: AcidLabState,
     /// Deck master view shows the spectrum instead of the waveform.
     pub deck_spectrum: bool,
     /// BEAT drum machine state (kit, knobs, grid view settings).
@@ -1030,6 +1036,7 @@ impl App {
             skin: Skin::Default,
             persist_prefs: false,
             vis: VisState::new(),
+            acid: AcidLabState::default(),
             deck_spectrum: false,
             beat: BeatState::default(),
         };
@@ -4488,7 +4495,12 @@ impl App {
                     let eng = self.lock();
                     (eng.module.clone(), eng.module.has_arranger_overrides())
                 };
-                let result = save_module(&path, &module);
+                let result = crate::save_module_with_report(&path, &module);
+                let bounced = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|c| crate::livesynth::bounce_summary(c));
+                let result = result.map(|_| ());
                 if result.is_ok() {
                     let mut eng = self.lock();
                     eng.module.path = Some(path.clone());
@@ -4501,7 +4513,12 @@ impl App {
                                 self.last_dir = parent.to_path_buf();
                             }
                         }
-                        if flattened {
+                        if let Some(b) = bounced {
+                            self.set_status(format!(
+                                "Saved {} ({b}; save a project to keep them live)",
+                                path.display()
+                            ));
+                        } else if flattened {
                             self.set_status(format!(
                                 "Saved {} (arranger flattened to patterns; use Save Project to keep the matrix)",
                                 path.display()
@@ -6132,7 +6149,11 @@ impl App {
                 if s == Screen::Beat {
                     self.beat_sync();
                 }
+                if s == Screen::Acid {
+                    self.acid_enter();
+                }
             }
+            Action::Acid(a) => self.acid_action(a),
             Action::PlaySong => {
                 self.clear_live_record_state();
                 self.follow_playback = true;

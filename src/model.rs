@@ -48,6 +48,14 @@ pub const FX_PANNING_SLIDE: u8 = 0x19;
 pub const FX_MULTI_RETRIG: u8 = 0x1B;
 pub const FX_TREMOR: u8 = 0x1D;
 pub const FX_EXTRA_FINE_PORTA: u8 = 0x21;
+/// `Nxx`: set a live synth's ENV MOD (unused letter in FT2; samples ignore it).
+pub const FX_SYNTH_ENV_MOD: u8 = 0x17;
+/// `Oxx`: set a live synth's filter CUTOFF ("open").
+pub const FX_SYNTH_CUTOFF: u8 = 0x18;
+/// `Qxx`: set a live synth's RESONANCE.
+pub const FX_SYNTH_RESONANCE: u8 = 0x1A;
+/// `Sxy`: set another live synth control (x selects, y is the value).
+pub const FX_SYNTH_PARAM: u8 = 0x1C;
 
 /// The effect letter FT2 shows for an XM effect number.
 pub fn effect_to_char(effect: u8) -> char {
@@ -85,6 +93,7 @@ pub fn effect_to_char(effect: u8) -> char {
 ///
 /// Note that FT2's XM effect numbers are not a plain hex run: I/J/M/N/O/Q/S/U/V/W
 /// are unused in XM files, while K/L/P/R/T/X are the commands at 0x14/15/19/1B/1D/21.
+/// LoomTrak uses N/O/Q/S to automate live synth instruments (ACID-1).
 pub fn effect_from_char(c: char) -> Option<u8> {
     let c = c.to_ascii_uppercase();
     match c {
@@ -99,8 +108,12 @@ pub fn effect_from_char(c: char) -> Option<u8> {
         'H' => Some(0x11),
         'K' => Some(0x14),
         'L' => Some(0x15),
+        'N' => Some(FX_SYNTH_ENV_MOD),
+        'O' => Some(FX_SYNTH_CUTOFF),
         'P' => Some(0x19),
+        'Q' => Some(FX_SYNTH_RESONANCE),
         'R' => Some(0x1B),
+        'S' => Some(FX_SYNTH_PARAM),
         'T' => Some(0x1D),
         'X' => Some(0x21),
         _ => None,
@@ -453,6 +466,9 @@ pub struct Instrument {
     pub vibrato: Vibrato,
     /// Volume fadeout after key-off (0..=4095 in XM, 0..=32768 internal).
     pub fadeout: u16,
+    /// Live synth engine; when set the instrument plays this voice instead
+    /// of its samples (see [`crate::livesynth`]).
+    pub synth: Option<crate::livesynth::SynthPatch>,
 }
 
 impl Default for Instrument {
@@ -465,13 +481,19 @@ impl Default for Instrument {
             pan_env: Envelope::default(),
             vibrato: Vibrato::default(),
             fadeout: 0,
+            synth: None,
         }
     }
 }
 
 impl Instrument {
     pub fn is_empty(&self) -> bool {
-        self.samples.iter().all(|s| s.is_empty())
+        self.synth.is_none() && self.samples.iter().all(|s| s.is_empty())
+    }
+
+    /// True for live synth instruments.
+    pub fn is_synth(&self) -> bool {
+        self.synth.is_some()
     }
 
     pub fn has_samples(&self) -> bool {

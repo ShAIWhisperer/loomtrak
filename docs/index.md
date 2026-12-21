@@ -129,6 +129,16 @@ discoverable.
 
     [:octicons-arrow-right-24: BEAT drum machine](USER_GUIDE.md#8d-beat-drum-machine-ctrlshiftb-beat)
 
+-   :material-sine-wave:{ .lg .middle } __ACID-1 synth (`Ctrl+Shift+A`)__
+
+    ---
+
+    A live acid bass synth with a resonant squelchy filter, accent and slide,
+    played from a 16-step grid that writes straight into your pattern.
+    Randomize a line, twist the knobs, record the sweep.
+
+    [:octicons-arrow-right-24: Acid Lab](USER_GUIDE.md#8e-acid-1-synth-and-the-acid-lab-ctrlshifta-acid)
+
 -   :material-grid:{ .lg .middle } __Arranger, Live Jam & projects__
 
     ---

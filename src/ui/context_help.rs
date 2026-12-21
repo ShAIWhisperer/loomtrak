@@ -20,6 +20,7 @@ pub enum HelpTarget {
     Tutorial,
     Visualizer,
     Beat,
+    Acid,
     FileOpen,
     FileSave,
     FileSaveProject,
@@ -52,6 +53,7 @@ impl HelpTarget {
         HelpTarget::Tutorial,
         HelpTarget::Visualizer,
         HelpTarget::Beat,
+        HelpTarget::Acid,
     ];
 
     pub const ALL: &'static [HelpTarget] = &[
@@ -65,6 +67,7 @@ impl HelpTarget {
         HelpTarget::Tutorial,
         HelpTarget::Visualizer,
         HelpTarget::Beat,
+        HelpTarget::Acid,
         HelpTarget::FileOpen,
         HelpTarget::FileSave,
         HelpTarget::FileSaveProject,
@@ -97,6 +100,7 @@ impl HelpTarget {
             Screen::Tutorial => HelpTarget::Tutorial,
             Screen::Visualizer => HelpTarget::Visualizer,
             Screen::Beat => HelpTarget::Beat,
+            Screen::Acid => HelpTarget::Acid,
         }
     }
 
@@ -599,6 +603,52 @@ static BEAT_KEYS: &[HelpKey] = &[
     k("M / S", "Mute / solo the voice lane"),
     k("PgUp / PgDn", "Previous / next bar"),
     k("Del  Shift+Del", "Clear voice / all steps"),
+];
+static ACID_BLOCKS: &[HelpBlock] = &[
+    b(
+        0.00,
+        0.00,
+        0.715,
+        0.26,
+        "TOP BAR / DECK / TABS",
+        Tone::Header,
+    ),
+    b(0.00, 0.27, 0.715, 0.035, "CHANNEL / PRESETS", Tone::Panel),
+    b(0.00, 0.31, 0.715, 0.22, "STEP GRID", Tone::Good),
+    b(
+        0.00,
+        0.535,
+        0.715,
+        0.11,
+        "UP DOWN ACC SLIDE GATE",
+        Tone::Accent,
+    ),
+    b(0.00, 0.652, 0.715, 0.033, "BUTTONS", Tone::Panel),
+    b(0.00, 0.69, 0.715, 0.155, "KNOBS", Tone::Accent),
+    b(0.00, 0.85, 0.715, 0.085, "SCOPE / LEGEND", Tone::Good),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
+];
+static ACID_ITEMS: &[HelpItem] = &[
+    i("Top bar / deck / tabs", "Transport and song header; the ACID tab or Ctrl+Shift+A opens this screen."),
+    i("Channel / presets", "Pick the pattern channel and ACID-1 instrument, load a preset or the DEMO line."),
+    i("Step grid", "16 steps per page (up to 32). Click a cell to set the note; it is written into the pattern at once."),
+    i("Up / down / acc / slide / gate", "Toggle octave up/down, accent (volume column 40), slide (3xx glide) and gate (note or rest)."),
+    i("Buttons", "RANDOMIZE in the chosen scale, CLEAR, LEN, transpose, PLAY and REC (records knob moves as effects)."),
+    i("Knobs", "TUNE, CUTOFF, RESO, ENV MOD, DECAY, ACCENT, DIST, GATE, WAVE. Drag, scroll or use the -/+ bars."),
+    i("Scope / legend", "Live output of the synth channel plus the pattern mapping cheat sheet."),
+    i("Sidebar", "Instruments, Mixer and Inspector stay live; the Inspector counts notes, accents and slides."),
+    i("Status bar", "Hints and the value of the knob you last touched."),
+];
+static ACID_KEYS: &[HelpKey] = &[
+    k("Ctrl+Shift+A", "Open the Acid Lab"),
+    k("Piano keys", "Set step note and advance"),
+    k("Up/Dn, Sh+Up/Dn", "Semitone / octave up-down"),
+    k("A / L / Del", "Accent / slide / rest"),
+    k("Tab / - / =", "Select and turn a knob"),
+    k("F / [ / ]", "Randomize / step length"),
+    k("PgUp / PgDn", "Transpose the line"),
+    k("Space / K", "Play-stop / record knobs"),
 ];
 
 static HELP_BLOCKS: &[HelpBlock] = &[
@@ -1235,6 +1285,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             blocks: BEAT_BLOCKS,
             items: BEAT_ITEMS,
             keys: BEAT_KEYS,
+        },
+        HelpTarget::Acid => HelpTopic {
+            title: "ACID LAB",
+            tagline: "ACID-1 live bass synth + 16-step line",
+            summary: "Live mono bass synth: saw/square into a resonant 4-pole filter with envelope, accent and slide. Steps land in the pattern, so mixer, FX rack and WAV export hear it.",
+            blocks: ACID_BLOCKS,
+            items: ACID_ITEMS,
+            keys: ACID_KEYS,
         },
         HelpTarget::FileOpen => HelpTopic {
             title: "OPEN MODULE / PROJECT",

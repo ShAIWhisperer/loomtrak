@@ -6,6 +6,7 @@ use crate::engine::{Engine, PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME, SCO
 use crate::model::*;
 use crate::synth;
 
+use super::acid_lab::{self, ACID_TEXT};
 use super::app::*;
 use super::beat;
 use super::context_help;
@@ -40,6 +41,7 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
         Screen::Tutorial => draw_tutorial(&mut f, app, &mut spots),
         Screen::Visualizer => visualizer::draw(&mut f, app, eng, &mut spots),
         Screen::Beat => beat::draw(&mut f, app, eng, &mut spots),
+        Screen::Acid => acid_lab::draw(&mut f, app, eng, &mut spots),
     }
     draw_sidebar(&mut f, app, eng, &mut spots);
     draw_status(&mut f, app, eng);
@@ -377,6 +379,15 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         };
         let line4 = format!("LEN {:5}  LOOP {}", s.data.len(), loop_txt);
         f.text_lim(6, y3 + 10, &line4, LGRAY, 27);
+    } else if let Some(patch) = &ins.synth {
+        f.text_lim(
+            6,
+            y3,
+            &format!("{} live synth", patch.engine_label()),
+            ACID_TEXT,
+            27,
+        );
+        f.text_lim(6, y3 + 10, "Edit on ACID: Ctrl+Shift+A", DGRAY, 27);
     } else {
         f.text(6, y3, "No sample in this instrument", DGRAY);
     }
@@ -708,7 +719,7 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
 fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     f.fill(0, TABS_Y, MAIN_W, TABS_H, 0x000010);
     f.hline(0, TABS_Y + TABS_H - 1, MAIN_W, PANEL_LINE_DIM);
-    let tabs: [(Screen, &str, i32); 9] = [
+    let tabs: &[(Screen, &str, i32)] = &[
         (Screen::Pattern, "F2 PATTERN", 88),
         (Screen::Instrument, "F3 INST", 64),
         (Screen::Sample, "F4 SAMPLE", 80),
@@ -718,6 +729,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         (Screen::Help, "MANUAL", 64),
         (Screen::Visualizer, "VIS", 40),
         (Screen::Beat, "BEAT", 40),
+        (Screen::Acid, "ACID", 40),
     ];
     // Squeeze tab padding when the row would crowd out the info text.
     let natural: i32 = tabs.iter().map(|t| t.2 + 1).sum();
@@ -728,7 +740,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         .sum::<i32>();
     let cut = (natural - budget).clamp(0, extra.max(0));
     let mut x = 2;
-    for (scr, label, w) in tabs {
+    for &(scr, label, w) in tabs {
         let slack = w - (label.chars().count() as i32 * 8 + 4);
         let w = w - if extra > 0 { cut * slack / extra } else { 0 };
         f.button(
@@ -821,6 +833,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         Screen::Help => format!("LoomTrak {}", env!("CARGO_PKG_VERSION")),
         Screen::Visualizer => format!("CRT {}", app.crt.label()),
         Screen::Beat => beat::tab_info(app, eng),
+        Screen::Acid => acid_lab::tab_info(app, eng),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -830,7 +843,8 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
             )
         }
     };
-    let room = ((MAIN_W - 4 - x) / 8).clamp(0, 18) as usize;
+    // Keep the readout clear of the tab buttons.
+    let room = ((MAIN_W - 4 - (x + 4)) / 8).clamp(0, 18) as usize;
     let info = take_chars(&info, room);
     let ix = MAIN_W - 4 - info.chars().count() as i32 * 8;
     f.text(ix, TABS_Y + 4, &info, LGRAY);
@@ -850,6 +864,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
         Screen::Tutorial => "Left/Right lessons  Enter next  Esc exit  Ctrl+T tour",
         Screen::Visualizer => "Click scope=mute  Ctrl+G CRT  Ctrl+Shift+G skin  F5 play",
         Screen::Beat => beat::STATUS_HINT,
+        Screen::Acid => acid_lab::STATUS_HINT,
     };
     let (msg, msg_col) = if let Some(m) = app.status_message() {
         (take_chars(m, 58), YELLOW)
@@ -923,6 +938,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
             }
         ),
         Screen::Beat => beat::status_right(app, eng),
+        Screen::Acid => acid_lab::status_right(app, eng),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -4202,6 +4218,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
             info.extend(beat::inspector_lines(app, eng));
             beat::INSPECTOR_TIPS
         }
+        Screen::Acid => acid_lab::inspector(app, eng, &mut info),
     };
     let screen_name = match app.screen {
         Screen::Pattern => "PATTERN",
@@ -4214,6 +4231,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         Screen::Tutorial => "TUTORIAL",
         Screen::Visualizer => "VISUALIZER",
         Screen::Beat => "BEAT LAB",
+        Screen::Acid => "ACID LAB",
     };
     info.insert(0, format!("SCREEN {}", screen_name));
     let text_chars = ((ow - 14) / 8).max(16) as usize;
@@ -4613,7 +4631,7 @@ fn draw_help(f: &mut Frame) {
         ("F5 Play song  F6 Pattern  F7 Cursor", LGRAY),
         ("F8 Stop  F12 Orders  Ctrl+J Live Jam", LGRAY),
         ("F9 Open F10 Save F11 WAV Ctrl+T Tour", LGRAY),
-        ("Ctrl+M Export ProTracker MOD", LGRAY),
+        ("Ctrl+M MOD  Ctrl+Shift+A Acid Lab", LGRAY),
         ("Ctrl+O Open  Ctrl+S Save  Ctrl+N New", LGRAY),
         ("Ctrl+Shift+D Sound Lab  Ctrl+I WAV", LGRAY),
         ("Ctrl+Z/Y Undo/Redo  Ctrl+F Follow", LGRAY),
@@ -4664,7 +4682,7 @@ fn draw_help(f: &mut Frame) {
         ("S/W=vibrato speed/depth  P=pan", LGRAY),
         ("L/R=pan slide  T=tone portamento", LGRAY),
         ("EFFECT LETTERS (e.g. 047, 448, F06)", YELLOW),
-        ("0-9 A-H K L P R T X", LGRAY),
+        ("0-9 A-H K L P R T X  synth: N O Q S", LGRAY),
     ];
     let mut y = 148;
     for (s, c) in left {

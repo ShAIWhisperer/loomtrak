@@ -1,5 +1,6 @@
 //! GUI entry point, argument parsing and the main event loop.
 
+pub mod acid_lab;
 pub mod app;
 pub mod beat;
 pub mod context_help;
@@ -175,6 +176,9 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     );
     if let Some(scr) = screen_override {
         app.screen = scr;
+        if scr == Screen::Acid {
+            app.acid_enter();
+        }
     }
     if let Some(msg) = startup_message {
         app.set_status(msg);
@@ -280,7 +284,12 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             app.beat_action(beat::BeatAction::Voice(0));
             prime_visuals(&mut app);
         }
-        if app.screen == Screen::Visualizer || app.deck_spectrum {
+        if app.screen == Screen::Acid && !app.acid_has_instrument() {
+            // Show the built-in demo line so the screenshot has a pattern,
+            // knobs and a live scope to look at.
+            app.acid_load_demo(false);
+        }
+        if matches!(app.screen, Screen::Visualizer | Screen::Acid) || app.deck_spectrum {
             // Give the analyzer something to show: render a short burst of
             // the song so scopes, spectrum and vectorscope have signal.
             prime_visuals(&mut app);
@@ -537,8 +546,9 @@ fn parse_screen(s: &str) -> Result<Screen, String> {
         "tutorial" | "guide" | "tour" | "t" => Ok(Screen::Tutorial),
         "vis" | "visualizer" | "visualiser" | "scopes" | "v" => Ok(Screen::Visualizer),
         "beat" | "beatlab" | "beat-lab" | "drums" | "b" => Ok(Screen::Beat),
+        "acid" | "acidlab" | "acid-lab" | "synth" | "a" => Ok(Screen::Acid),
         other => Err(format!(
-            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)"
+            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis|beat|acid)"
         )),
     }
 }
