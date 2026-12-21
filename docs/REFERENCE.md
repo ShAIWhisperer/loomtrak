@@ -51,6 +51,8 @@ GUI options (mainly for testing and documentation):
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | beat
 --crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
+--skin NAME              default | amber | phosphor | funky | disco | hiphop | rock | modern |
+                         futuristic | vaporwave (colour skin; also full names like "Retro Amber")
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | masterfx | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
@@ -114,6 +116,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), 40-band spectrum analyzer, stereo vectorscope/correlation, CRT controls; click the deck `SCOPE` box to flip it to a mini spectrum |
 | `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
 | `Ctrl+Shift+B` or the `BEAT` tab | **BEAT** drum machine: 16-step grid of synthesized drums written into the current pattern (see [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab)) |
+| `Ctrl+Shift+G` | Cycle the colour skin (works on every screen, over dialogs and F1 help; saved to `display.conf`) |
 | `Ctrl+B` or the mixer `FX` button | Open the **Master FX** rack (filter, bitcrusher, delay, reverb on the master output and WAV exports); `Ctrl+B` again closes it |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
@@ -825,6 +828,37 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
 
 ![Live Jam clip launcher](../assets/screenshots/jam.png)
 
+### Skins (`Ctrl+Shift+G`)
+
+Ten colour themes: `default`, `amber` (Retro Amber), `phosphor` (Green
+Phosphor), `funky` (Funky 70s), `disco`, `hiphop` (Hip Hop), `rock`, `modern`,
+`futuristic` and `vaporwave`. Select with `Ctrl+Shift+G`, the VIS tab's
+**SKIN** `<` / `>` picker (the name box steps forward; the swatch strip shows
+the palette), `--skin NAME`, or the browser build's **SKIN** button.
+
+- **Pipeline:** `render` → skin remap of the 960×540 frame → CRT post-process.
+  Screens never know about skins; anything drawn later is themed too.
+- **Mapping:** each source colour is converted to OKLab/OKLCH. Its sRGB HSV
+  saturation (unchanged by dimming, so the darkened screen behind a modal maps
+  consistently) separates neutrals from chromatic colours. Neutrals keep their
+  lightness and take the skin's tint; chromatic colours are placed between
+  seven hue anchors of the default look (red, orange, yellow, green, cyan,
+  blue chrome, magenta) and take the skin's colour for those anchors (hue,
+  chroma ratio and part of the lightness ratio). Lightness is then lifted
+  between the skin's background floor and text ceiling and the colour is
+  gamut-clipped by reducing chroma.
+- **Guarantees (tested):** Default is the identity and skips the pass
+  (bit-identical frames); every colour used by every screen and dialog maps to
+  a valid colour in every skin; text/background pairs with at least 4.5:1
+  contrast in the default look keep at least 4.5:1; meter green/yellow/red,
+  the pattern note/instrument/volume/effect colours and the cursor bar vs play
+  row stay distinguishable.
+- **Cost:** a 4096-slot open-addressing cache (allocated once, never per
+  frame) plus run detection over 8-pixel chunks: about 0.3–0.5 ms per frame in
+  release builds.
+- **Persistence:** `display.conf` gains a `skin=KEY` line; files without it
+  load with the Default skin.
+
 ### Master FX rack (`Ctrl+B` / mixer `FX`)
 
 A master effects chain on the stereo bus. Signal flow:
@@ -1193,7 +1227,7 @@ shortcuts, background WAV export progress/cancellation and streaming header
 updates, pattern channel scrollbar arrows/track/thumb drag/Shift+Tab/horizontal
 wheel, aspect-fit mouse coordinate mapping for resized/letterboxed windows, and
 BEAT drum synthesis (deterministic output for every kit voice, no NaN or clipping at extreme knobs, kick pitch drop and TUNE direction, decays ending in silence, closed hat brighter than snare brighter than kick by spectral centroid, multi-burst clap envelope, settings round-trip through sample names) and the BEAT grid (lane/instrument setup, step toggle/accent/undo, shared hat lane choke, ALL BARS, mute/solo lanes, swing `EDx` write/removal and speed cap, step length, kit re-render and knob undo coalescing, randomize/preset value ranges, XM round trip, MOD export and WAV render, playhead follow, Ctrl+Shift+B/tab/F1 topic),
-rendering of every screen and dialog, plus embedded application-icon grid/buffer decoding and X11 `_NET_WM_ICON` layout.
+rendering of every screen and dialog, colour skins (identity Default, every rendered colour of every screen/dialog mapped by every skin, text contrast per skin, meter/column distinguishability, bounded cache, `display.conf` round-trip and old files, `Ctrl+Shift+G`, the VIS picker through CRT curvature and `--skin` screenshots), plus embedded application-icon grid/buffer decoding and X11 `_NET_WM_ICON` layout.
 
 Cross-checks performed during development:
 

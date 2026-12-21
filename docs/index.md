@@ -114,7 +114,8 @@ discoverable.
     Watch the song play: triggered oscilloscopes for every channel (click to
     mute), a 40-band LED spectrum analyzer with falling peak caps, and a
     mid/side stereo vectorscope with a correlation meter. Click the deck
-    **SCOPE** box on any screen to flip it to a mini spectrum.
+    **SCOPE** box on any screen to flip it to a mini spectrum. `Ctrl+Shift+G`
+    recolours everything with ten skins, from Retro Amber to Vaporwave.
 
     [:octicons-arrow-right-24: Visualizer](USER_GUIDE.md#8b-visualizer-and-crt-display-ctrlk-vis-ctrlg)
 

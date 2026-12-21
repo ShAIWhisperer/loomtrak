@@ -23,6 +23,7 @@ use super::crt::{CrtParam, CrtPreset, CrtSettings, LEVEL_MAX};
 use super::fx_assist::{self, FxAssistState};
 use super::layout::*;
 use super::pattern_tools::{ParamKind, PatternToolsState, ToolKind};
+use super::skin::Skin;
 use super::sound_lab::SoundLabState;
 use super::tutorial;
 use super::visualizer::VisState;
@@ -225,6 +226,9 @@ pub enum Action {
     CrtPreset(CrtPreset),
     CrtAdjust(CrtParam, i8),
     CrtSet(CrtParam, u8),
+    /// Step through the colour skins (Ctrl+Shift+G; VIS SKIN `<` / `>`).
+    SkinNext,
+    SkinPrev,
     /// Toggle the deck's master SCOPE between waveform and spectrum.
     DeckScopeToggle,
     PlaySong,
@@ -905,7 +909,9 @@ pub struct App {
     pub crt: CrtSettings,
     /// Output supersampling factor the CRT used for the last frame.
     pub crt_factor: usize,
-    /// Save CRT changes to the preferences file (off for screenshots/tests).
+    /// Colour skin applied to every frame after rendering (display.conf).
+    pub skin: Skin,
+    /// Save CRT/skin changes to the preferences file (off for screenshots/tests).
     pub persist_prefs: bool,
     /// Spectrum analyzer / correlation state for the VIS screen and deck.
     pub vis: VisState,
@@ -1021,6 +1027,7 @@ impl App {
             screenshot_path: None,
             crt: CrtSettings::default(),
             crt_factor: 1,
+            skin: Skin::Default,
             persist_prefs: false,
             vis: VisState::new(),
             deck_spectrum: false,
@@ -1041,9 +1048,7 @@ impl App {
     /// Replace the CRT settings, persist them and report the new look.
     pub fn set_crt(&mut self, crt: CrtSettings) {
         self.crt = crt;
-        if self.persist_prefs {
-            super::prefs::save_crt(&self.crt);
-        }
+        self.save_display_prefs();
         if self.crt.enabled {
             self.set_status(format!(
                 "CRT display: {} (Ctrl+G cycles, VIS tab to fine-tune)",
@@ -1060,14 +1065,32 @@ impl App {
         crt.set(p, value.min(LEVEL_MAX));
         crt.enabled = true;
         self.crt = crt;
-        if self.persist_prefs {
-            super::prefs::save_crt(&self.crt);
-        }
+        self.save_display_prefs();
         self.set_status(format!(
             "CRT {} = {}  ({})",
             p.label(),
             crt.get(p),
             crt.label()
+        ));
+    }
+
+    /// Write the CRT look and skin to display.conf (interactive sessions only).
+    fn save_display_prefs(&self) {
+        if self.persist_prefs {
+            super::prefs::save_display(&super::prefs::DisplayPrefs {
+                crt: self.crt,
+                skin: self.skin,
+            });
+        }
+    }
+
+    /// Switch the colour skin, persist it and report it on the status line.
+    pub fn set_skin(&mut self, skin: Skin) {
+        self.skin = skin;
+        self.save_display_prefs();
+        self.set_status(format!(
+            "Skin: {}  (Ctrl+Shift+G cycles skins)",
+            skin.name()
         ));
     }
 
@@ -6051,6 +6074,8 @@ impl App {
         match action {
             Action::CrtCycle => self.set_crt(self.crt.cycled()),
             Action::Beat(a) => self.beat_action(a),
+            Action::SkinNext => self.set_skin(self.skin.next()),
+            Action::SkinPrev => self.set_skin(self.skin.prev()),
             Action::CrtPreset(p) => {
                 let mut next = CrtSettings::preset(p);
                 if p == CrtPreset::Off {

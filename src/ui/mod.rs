@@ -12,6 +12,7 @@ pub mod layout;
 pub mod pattern_tools;
 pub mod prefs;
 pub mod render;
+pub mod skin;
 pub mod sound_lab;
 pub mod tutorial;
 pub mod visualizer;
@@ -39,6 +40,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut module_path: Option<PathBuf> = None;
     let mut dialog_override: Option<String> = None;
     let mut crt_override: Option<crt::CrtSettings> = None;
+    let mut skin_override: Option<skin::Skin> = None;
     // ARM64 Linux (e.g. Raspberry Pi OS) defaults to the 960x540 window to
     // reduce software-scaling load; pass --scale 2 on a FullHD display.
     let mut initial_scale = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
@@ -72,6 +74,16 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 }
                 crt_override = Some(parse_crt_preset(&args[i])?);
             }
+            "--skin" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err(format!(
+                        "--skin needs a value ({})",
+                        skin::Skin::keys_list()
+                    ));
+                }
+                skin_override = Some(parse_skin(&args[i])?);
+            }
             "--mute-audio" => mute_audio = true,
             "--no-midi" => mute_midi = true,
             "--scale" => {
@@ -100,7 +112,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 dialog_override = Some(args[i].clone());
             }
             "--help" | "-h" => {
-                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--crt off|clean|arcade] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]");
+                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--crt off|clean|arcade] [--skin NAME] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]");
                 return Ok(());
             }
             other if other.starts_with('-') => {
@@ -180,12 +192,15 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         app.set_status("Welcome to LoomTrak - press F1 for help, F5 to play");
     }
     app.screenshot_path = screenshot.clone();
-    // Screenshots stay deterministic: only an explicit --crt applies there.
-    // Interactive sessions load (and save) the CRT look from display.conf.
+    // Screenshots stay deterministic: only an explicit --crt/--skin applies
+    // there. Interactive sessions load (and save) both from display.conf.
     if headless {
         app.crt = crt_override.unwrap_or_default();
+        app.skin = skin_override.unwrap_or_default();
     } else {
-        app.crt = crt_override.unwrap_or_else(prefs::load_crt);
+        let saved = prefs::load_display();
+        app.crt = crt_override.unwrap_or(saved.crt);
+        app.skin = skin_override.unwrap_or(saved.skin);
         app.persist_prefs = true;
     }
 
@@ -273,10 +288,11 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         if app.crt.enabled {
             app.crt_factor = 2;
         }
-        let (frame, _spots) = {
+        let (mut frame, _spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
         };
+        skin::SkinRemap::new().apply(app.skin, &mut frame.px);
         let (w, h) = if app.crt.enabled {
             let mut renderer = crt::CrtRenderer::new();
             // Two passes so phosphor persistence settles like a live frame.
@@ -345,6 +361,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut last_clock = Instant::now();
     let mut clock_carry = 0.0f64;
     let mut crt_renderer = crt::CrtRenderer::new();
+    let mut skin_remap = skin::SkinRemap::new();
 
     while window.is_open() && !app.quit {
         let keys = window.get_keys_pressed(KeyRepeat::No);
@@ -443,11 +460,13 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         if app.crt.enabled {
             app.crt_factor = crt::factor_for_window(ww, wh);
         }
-        let (frame, spots) = {
+        let (mut frame, spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
         };
         app.hotspots = spots;
+        // Colour skin first, so the CRT glows in the skin's colours.
+        skin_remap.apply(app.skin, &mut frame.px);
 
         if app.crt.enabled {
             crt_renderer.process(&frame.px, &app.crt, app.crt_factor);
@@ -532,6 +551,11 @@ fn parse_crt_preset(s: &str) -> Result<crt::CrtSettings, String> {
         "arcade" | "crt" | "on" | "2" => Ok(CrtSettings::preset(CrtPreset::Arcade)),
         other => Err(format!("unknown --crt value '{other}' (off|clean|arcade)")),
     }
+}
+
+fn parse_skin(s: &str) -> Result<skin::Skin, String> {
+    skin::Skin::from_name(s)
+        .ok_or_else(|| format!("unknown --skin value '{s}' ({})", skin::Skin::keys_list()))
 }
 
 /// Play the first ~0.4 s of the song offline so screenshot captures of the

@@ -31,6 +31,9 @@ GUI OPTIONS:
                                           Initial editor screen (for --screenshot)
     --crt off|clean|arcade                CRT monitor look for this session (and --screenshot,
                                           which then writes a 1920x1080 image)
+    --skin NAME                           Colour skin for this session (and --screenshot):
+                                          default|amber|phosphor|funky|disco|hiphop|rock|
+                                          modern|futuristic|vaporwave
     --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|soundlab-chip|lanepicker|info|masterfx|help
                                           Open a dialog/help overlay immediately (handy with --screenshot)
     --mute-audio                          Do not open an audio device (useful for testing)
@@ -42,6 +45,8 @@ the MANUAL tab has the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL  Ctrl+K VIS
     Ctrl+G cycle CRT display look (OFF / CLEAN / ARCADE; fine-tune on the VIS tab)
     Ctrl+Shift+B BEAT drum machine: 16-step grid, synthesized kits, swing, presets, randomize
+    Ctrl+Shift+G cycle colour skins (Retro Amber, Green Phosphor, Funky 70s, Disco,
+             Hip Hop, Rock, Modern, Futuristic, Vaporwave; SKIN picker on the VIS tab)
     Ctrl+B Master FX rack: filter, bitcrusher, delay, reverb on the output and WAV exports
              (presets LO-FI / DUB DELAY / BIG HALL / TELEPHONE / 8-BIT; FX button on MSTR row)
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume

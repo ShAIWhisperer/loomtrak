@@ -11,6 +11,7 @@ use loomtrak::engine::Engine;
 use loomtrak::ui::app::{self, App};
 use loomtrak::ui::crt::{CrtPreset, CrtRenderer, CrtSettings};
 use loomtrak::ui::fb::{SCREEN_H, SCREEN_W};
+use loomtrak::ui::skin::{Skin, SkinRemap};
 use loomtrak::ui::{render, window_mouse_to_logical_curved};
 use minifb::Key;
 use wasm_bindgen::prelude::*;
@@ -31,6 +32,7 @@ struct ButtonEvent {
 pub struct WebTracker {
     app: App,
     crt: CrtRenderer,
+    skin: SkinRemap,
     pressed: Vec<Key>,
     held: Vec<Key>,
     shift: bool,
@@ -66,6 +68,7 @@ impl WebTracker {
         WebTracker {
             app,
             crt: CrtRenderer::new(),
+            skin: SkinRemap::new(),
             pressed: Vec::new(),
             held: Vec::new(),
             shift: false,
@@ -202,6 +205,33 @@ impl WebTracker {
         self.app.crt.enabled
     }
 
+    /// Cycle the colour skin (same as Ctrl+Shift+G).
+    pub fn cycle_skin(&mut self) {
+        let next = self.app.skin.next();
+        self.app.set_skin(next);
+    }
+
+    /// Display name of the active skin ("Retro Amber").
+    pub fn skin_label(&self) -> String {
+        self.app.skin.name().to_string()
+    }
+
+    /// Stable key of the active skin ("amber"), for the page to remember.
+    pub fn skin_key(&self) -> String {
+        self.app.skin.key().to_string()
+    }
+
+    /// Select a skin by key or name; returns false if the name is unknown.
+    pub fn set_skin(&mut self, name: &str) -> bool {
+        match Skin::from_name(name) {
+            Some(skin) => {
+                self.app.skin = skin;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn is_playing(&self) -> bool {
         self.app.lock().playing
     }
@@ -250,11 +280,13 @@ impl WebTracker {
         if self.app.crt.enabled {
             self.app.crt_factor = factor;
         }
-        let (frame, spots) = {
+        let (mut frame, spots) = {
             let eng = self.app.lock();
             render::render(&self.app, &eng)
         };
         self.app.hotspots = spots;
+        // Colour skin before the CRT, as in the desktop build.
+        self.skin.apply(self.app.skin, &mut frame.px);
 
         let (w, h, px_src): (usize, usize, &[u32]) = if self.app.crt.enabled {
             self.crt.process(&frame.px, &self.app.crt, factor);
