@@ -237,6 +237,9 @@ web/build.sh
 python3 -m http.server -d web/dist 8080   # then open http://localhost:8080
 ```
 
+Every push to `main` rebuilds this and publishes it to GitHub Pages
+(`.github/workflows/pages.yml`).
+
 Browser limits: WAV export, saving and MIDI need the desktop app, and the
 browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself. The CRT renders on one
 thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.

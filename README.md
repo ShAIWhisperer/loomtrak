@@ -38,6 +38,9 @@ including the complete [MIDI & Launchkey Mini MK3 guide](docs/MIDI_AND_LAUNCHKEY
 [Building](#building-from-source) · [CLI](#command-line) · [Testing](#testing) ·
 [License & terms](#license-terms-and-third-party-software)
 
+**▶ Play it in your browser: [shaiwhisperer.github.io/loomtrak](https://shaiwhisperer.github.io/loomtrak/)**
+(no install; WAV export, saving and MIDI need the desktop app)
+
 ---
 
 ## Quick start
