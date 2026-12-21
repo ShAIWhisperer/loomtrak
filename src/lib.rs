@@ -10,6 +10,7 @@ pub mod modfile;
 pub mod project;
 pub mod starter;
 pub mod synth;
+pub mod time;
 pub mod ui;
 pub mod wav;
 pub mod wavexport;
@@ -24,28 +25,32 @@ use model::Module;
 /// rather than trusting only the extension.
 pub fn load_module(path: &Path) -> Result<Module> {
     let data = std::fs::read(path)?;
-    if project::is_project_data(&data) {
-        let mut m = project::parse_project(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
-    }
-    if data.len() >= 17 && &data[0..17] == b"Extended Module: " {
-        let mut m = xm::parse_xm(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
-    }
-    if data.len() >= 1084 {
-        let mut m = modfile::parse_mod(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
-    }
-    Err(Ft2Error::Format(format!(
-        "{}: not an XM or MOD module",
-        path.display()
-    )))
+    let mut m = load_module_bytes(&data).map_err(|e| match e {
+        Ft2Error::Format(msg) if msg == NOT_A_MODULE => {
+            Ft2Error::Format(format!("{}: {NOT_A_MODULE}", path.display()))
+        }
+        other => other,
+    })?;
+    m.path = Some(path.to_path_buf());
+    Ok(m)
+}
+
+const NOT_A_MODULE: &str = "not an XM or MOD module";
+
+/// Parse an XM, MOD or native LoomTrak project from memory (used by the
+/// browser build, where modules arrive as dropped/picked file bytes).
+pub fn load_module_bytes(data: &[u8]) -> Result<Module> {
+    let mut m = if project::is_project_data(data) {
+        project::parse_project(data)?
+    } else if data.len() >= 17 && &data[0..17] == b"Extended Module: " {
+        xm::parse_xm(data)?
+    } else if data.len() >= 1084 {
+        modfile::parse_mod(data)?
+    } else {
+        return Err(Ft2Error::Format(NOT_A_MODULE.into()));
+    };
+    m.modified = false;
+    Ok(m)
 }
 
 /// Save a module as standard XM. Any Song Arranger lane overrides are

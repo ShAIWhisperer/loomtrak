@@ -28,6 +28,9 @@ libc = "0.2"
 midir = "0.11.2"
 minifb = "0.29.1"
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+
 
 [package.metadata.deb]
 maintainer = "franticnick <franticnick@users.noreply.github.com>"

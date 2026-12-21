@@ -283,10 +283,32 @@ impl Default for CrtRenderer {
 
 /// Worker threads for the per-pixel passes (the UI thread is one of them).
 fn workers() -> usize {
+    if cfg!(target_arch = "wasm32") {
+        // Browser WebAssembly has no threads.
+        return 1;
+    }
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
         .clamp(1, 4)
+}
+
+type Job<'a> = Box<dyn FnOnce() + Send + 'a>;
+
+/// Run row jobs in parallel on scoped threads, or inline when there is only
+/// one (always the case in the browser build).
+fn run_jobs(jobs: Vec<Job<'_>>) {
+    if jobs.len() <= 1 {
+        for job in jobs {
+            job();
+        }
+        return;
+    }
+    std::thread::scope(|sc| {
+        for job in jobs {
+            sc.spawn(job);
+        }
+    });
 }
 
 impl CrtRenderer {
@@ -377,7 +399,8 @@ impl CrtRenderer {
 
         let rows_per = oh.div_ceil(workers());
         let chunk = rows_per * ow;
-        std::thread::scope(|sc| {
+        {
+            let mut jobs: Vec<Job<'_>> = Vec::new();
             let parts = self
                 .tap
                 .chunks_mut(chunk)
@@ -386,9 +409,12 @@ impl CrtRenderer {
                 .zip(self.glow_tap.chunks_mut(chunk));
             for (k, (((tap, fx), shade), gtap)) in parts.enumerate() {
                 let geo = &geo;
-                sc.spawn(move || geo.fill_rows(k * rows_per, tap, fx, shade, gtap));
+                jobs.push(Box::new(move || {
+                    geo.fill_rows(k * rows_per, tap, fx, shade, gtap)
+                }));
             }
-        });
+            run_jobs(jobs);
+        }
     }
 
     fn update_glow(&mut self, src: &[u32], s: &CrtSettings) {
@@ -400,15 +426,19 @@ impl CrtRenderer {
         let chunk = rows_per * GLOW_QW;
         {
             let [gr, gg, gb] = &mut self.glow;
-            std::thread::scope(|sc| {
+            {
+                let mut jobs: Vec<Job<'_>> = Vec::new();
                 let parts = gr
                     .chunks_mut(chunk)
                     .zip(gg.chunks_mut(chunk))
                     .zip(gb.chunks_mut(chunk));
                 for (k, ((r, g), b)) in parts.enumerate() {
-                    sc.spawn(move || downsample_rows(src, k * rows_per, keep, r, g, b));
+                    jobs.push(Box::new(move || {
+                        downsample_rows(src, k * rows_per, keep, r, g, b)
+                    }));
                 }
-            });
+                run_jobs(jobs);
+            }
         }
         // Blur a copy so the persistent planes keep their sharp history.
         let mut blurred = self.glow.clone();
@@ -423,11 +453,15 @@ impl CrtRenderer {
         let amt = s.glow.min(LEVEL_MAX) as f32 / LEVEL_MAX as f32 * 0.85;
         let rows_per = GLOW_H.div_ceil(n_work);
         let blurred = &blurred;
-        std::thread::scope(|sc| {
+        {
+            let mut jobs: Vec<Job<'_>> = Vec::new();
             for (k, out) in self.glow_add.chunks_mut(rows_per * GLOW_W).enumerate() {
-                sc.spawn(move || upsample_rows(blurred, amt, k * rows_per, out));
+                jobs.push(Box::new(move || {
+                    upsample_rows(blurred, amt, k * rows_per, out)
+                }));
             }
-        });
+            run_jobs(jobs);
+        }
     }
 
     fn compose(&mut self, src: &[u32], glow: bool) {
@@ -437,7 +471,8 @@ impl CrtRenderer {
         let chunk = rows_per * ow;
         let mask = self.mask;
         let glow_add: Option<&[u32]> = if glow { Some(&self.glow_add) } else { None };
-        std::thread::scope(|sc| {
+        {
+            let mut jobs: Vec<Job<'_>> = Vec::new();
             let parts = self
                 .out
                 .chunks_mut(chunk)
@@ -446,9 +481,12 @@ impl CrtRenderer {
                 .zip(self.shade.chunks(chunk))
                 .zip(self.glow_tap.chunks(chunk));
             for ((((out, tap), fx), shade), gtap) in parts {
-                sc.spawn(move || compose_rows(src, glow_add, &mask, ow, out, tap, fx, shade, gtap));
+                jobs.push(Box::new(move || {
+                    compose_rows(src, glow_add, &mask, ow, out, tap, fx, shade, gtap)
+                }));
             }
-        });
+            run_jobs(jobs);
+        }
     }
 }
 

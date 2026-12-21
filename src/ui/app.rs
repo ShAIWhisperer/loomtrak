@@ -1,8 +1,8 @@
 //! Application state, editing operations, file workflows and action dispatch.
 
+use crate::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use crate::demo::build_demo_song;
 use crate::engine::{
@@ -4286,7 +4286,23 @@ impl App {
     }
 
     pub fn load_module_from(&mut self, path: &Path) {
-        match load_module(path) {
+        let result = load_module(path);
+        self.adopt_loaded_module(result, Some(path), &path.display().to_string());
+    }
+
+    /// Load a module from in-memory bytes (browser file picker / drag & drop).
+    pub fn load_module_data(&mut self, label: &str, data: &[u8]) {
+        let result = crate::load_module_bytes(data);
+        self.adopt_loaded_module(result, None, label);
+    }
+
+    fn adopt_loaded_module(
+        &mut self,
+        result: crate::error::Result<Module>,
+        path: Option<&Path>,
+        label: &str,
+    ) {
+        match result {
             Ok(module) => {
                 let name = module.name.clone();
                 {
@@ -4295,7 +4311,7 @@ impl App {
                     eng.stop();
                     eng.set_module(module);
                 }
-                if let Some(parent) = path.parent() {
+                if let Some(parent) = path.and_then(|p| p.parent()) {
                     if !parent.as_os_str().is_empty() {
                         self.last_dir = parent.to_path_buf();
                     }
@@ -4322,7 +4338,7 @@ impl App {
                 self.num_edit = None;
                 self.clamp_all();
                 let shown = if name.is_empty() {
-                    path.display().to_string()
+                    label.to_string()
                 } else {
                     name
                 };
@@ -4474,6 +4490,10 @@ impl App {
     /// playback/editing can continue conceptually and cancelling never leaves
     /// a partial destination file.
     pub fn start_wav_export(&mut self, path: PathBuf) {
+        if cfg!(target_arch = "wasm32") {
+            self.set_status("WAV export needs the desktop app (browser build)");
+            return;
+        }
         let (module, mix) = {
             let eng = self.lock();
             (eng.module.clone(), eng.mix_snapshot())
@@ -4492,6 +4512,10 @@ impl App {
 
     /// Render only the currently selected pattern/order slot to WAV.
     pub fn start_pattern_wav_export(&mut self, path: PathBuf) {
+        if cfg!(target_arch = "wasm32") {
+            self.set_status("WAV export needs the desktop app (browser build)");
+            return;
+        }
         let (module, mix, pat_idx) = {
             let eng = self.lock();
             let pat_idx = self.current_pattern_index(&eng.module);

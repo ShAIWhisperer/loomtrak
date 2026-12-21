@@ -223,6 +223,24 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 
 ---
 
+## Browser build (WebAssembly)
+
+`web/` holds a small crate that compiles LoomTrak to WebAssembly and a page
+that runs it: same screens, CRT and visualizer, Web Audio output, keyboard and
+mouse input, and opening XM / MOD / `.loomtrak` files from a picker or by drag
+and drop.
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+web/build.sh
+python3 -m http.server -d web/dist 8080   # then open http://localhost:8080
+```
+
+Browser limits: WAV export, saving and MIDI need the desktop app, and the
+browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself. The CRT renders on one
+thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.
+
 ## Testing
 
 ```bash
