@@ -33,6 +33,7 @@ pub enum HelpTarget {
     LanePicker,
     SongInfo,
     AudioMonitor,
+    MasterFx,
     Confirm,
     Prompt,
     Message,
@@ -75,6 +76,7 @@ impl HelpTarget {
         HelpTarget::LanePicker,
         HelpTarget::SongInfo,
         HelpTarget::AudioMonitor,
+        HelpTarget::MasterFx,
         HelpTarget::Confirm,
         HelpTarget::Prompt,
         HelpTarget::Message,
@@ -115,6 +117,7 @@ impl HelpTarget {
             Dialog::LanePicker(_) => HelpTarget::LanePicker,
             Dialog::SongInfo => HelpTarget::SongInfo,
             Dialog::AudioMonitor => HelpTarget::AudioMonitor,
+            Dialog::MasterFx => HelpTarget::MasterFx,
         }
     }
 
@@ -285,7 +288,7 @@ static PATTERN_ITEMS: &[HelpItem] = &[
     i("Pattern grid", "Rows x channels (8 visible); centered smooth follow scroll rotates the pattern stream (dimmed neighbours above/below) through a soft red playhead band that lights rows/notes as they pass. Amber=EDIT, red=REC. Drag to select (edge auto-scroll); click a channel header for its track."),
     i("Toolbar & channel bar", "TOOLS, STEP, WRAP, REC, CP, CHORD, EDIT, UNDO/REDO; header click selects track; bar scrolls channels."),
     i("Sidebar Instruments", "All 128 slots with names/sample counts; click or wheel selects one (author messages live here)."),
-    i("Sidebar Mixer", "Volume/fader 0-200%, VU, M mute, S solo; MSTR master. AUDIO strip: DSP/peak/limiter."),
+    i("Sidebar Mixer", "Volume/fader 0-200%, VU, M mute, S solo; MSTR master, FX rack. AUDIO strip: DSP/peak/limiter."),
     i("Inspector", "Live state, selection, clipboard, follow and tools, plus always-visible UNDO/REDO buttons with counts."),
     i("Status bar", "Hints/messages on the left; octave, channel, instrument, edit step, EDIT/REC and copy scope on the right."),
 ];
@@ -950,6 +953,59 @@ static AUDIO_KEYS: &[HelpKey] = &[
     k("F1 / ?", "Contextual help"),
 ];
 
+static MASTER_FX_BLOCKS: &[HelpBlock] = &[
+    b(
+        0.00,
+        0.00,
+        1.00,
+        0.06,
+        "MASTER FX RACK HEADER + ?",
+        Tone::Header,
+    ),
+    b(
+        0.00,
+        0.07,
+        1.00,
+        0.06,
+        "RACK ON/BYPASS + CHAIN + OUT",
+        Tone::Accent,
+    ),
+    b(0.00, 0.14, 1.00, 0.06, "PRESETS 1-6", Tone::Sidebar),
+    b(0.00, 0.21, 0.49, 0.21, "FILTER", Tone::Panel),
+    b(0.51, 0.21, 0.49, 0.21, "CRUSHER", Tone::Panel),
+    b(0.00, 0.44, 0.49, 0.35, "DELAY", Tone::Panel),
+    b(0.51, 0.44, 0.49, 0.35, "REVERB", Tone::Panel),
+    b(
+        0.00,
+        0.81,
+        1.00,
+        0.19,
+        "TEMPO INFO + KEYS + CLOSE",
+        Tone::Header,
+    ),
+];
+static MASTER_FX_ITEMS: &[HelpItem] = &[
+    i("Header", "Opens with Ctrl+B or the FX button on the mixer MSTR row (lit green while the rack colours the sound)."),
+    i("Rack + chain", "RACK ON/BYPASS switches the whole chain. Click a chain box to toggle that module; OUT shows the output peak."),
+    i("Presets", "INIT (all off), LO-FI, DUB DELAY, BIG HALL, TELEPHONE and 8-BIT. Keys 1-6 load them; edit freely afterwards."),
+    i("Filter", "Resonant state-variable LP / HP / BP. CUTOFF sweeps 20 Hz-20 kHz; RESO adds a peak. Changes glide, no clicks."),
+    i("Crusher", "BITS quantises (1-16 bit), RATE holds samples (1/N rate) for aliasing grit, MIX blends with the dry signal."),
+    i("Delay", "TIME syncs to BPM (1/32..1/2, dotted, triplet) or FREE ms. FDBK max 90%, DAMP darkens, PING bounces L/R."),
+    i("Reverb", "Freeverb-style hall: SIZE (decay), DAMP (high cut), PRE delay 0-100 ms and MIX (50% = dry and wet full)."),
+    i("Info + keys", "Shows beat/delay length. The rack runs before the limiter on live output and every WAV export; projects save it."),
+];
+static MASTER_FX_KEYS: &[HelpKey] = &[
+    k("Up / Down", "Select parameter row"),
+    k("Left / Right", "Adjust (Shift = bigger steps)"),
+    k("Space", "Selected module on / off"),
+    k("F / C / D / R", "Filter/Crusher/Delay/Reverb"),
+    k("B", "Bypass the whole rack"),
+    k("1-6", "Load a preset"),
+    k("Esc / Enter", "Close the rack"),
+    k("Ctrl+B", "Open Master FX"),
+    k("F1 / ?", "Contextual help"),
+];
+
 static CONFIRM_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.00, 1.00, 0.16, "CONFIRM HEADER + ?", Tone::Header),
     b(
@@ -1233,6 +1289,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             blocks: AUDIO_BLOCKS,
             items: AUDIO_ITEMS,
             keys: AUDIO_KEYS,
+        },
+        HelpTarget::MasterFx => HelpTopic {
+            title: "MASTER FX RACK",
+            tagline: "Filter, bitcrusher, delay and reverb on the master bus",
+            summary: "A master effects chain on the stereo output: Filter > Crusher > Delay > Reverb, then the limiter. Everything you hear, previews and WAV exports included, passes through it.",
+            blocks: MASTER_FX_BLOCKS,
+            items: MASTER_FX_ITEMS,
+            keys: MASTER_FX_KEYS,
         },
         HelpTarget::Confirm => HelpTopic {
             title: "CONFIRM ACTION",

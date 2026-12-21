@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
-[![Tests: 147 passing](https://img.shields.io/badge/tests-147%20passing-brightgreen.svg)](#testing)
+[![Tests: 167 passing](https://img.shields.io/badge/tests-167%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -212,7 +212,8 @@ mode.
 - **Files & export** — load XM, 31-sample ProTracker MOD and `.loomtrak`
   projects; save XM 1.04; export 4-channel ProTracker MOD; import WAV samples;
   export 16-bit stereo WAV in the background with a progress dialog, safe
-  Cancel, atomic temp-file rename and the live master/channel/mute/solo mix.
+  Cancel, atomic temp-file rename and the live master/channel/mute/solo mix
+  plus the Master FX rack.
   Built-in file browser, overwrite
   confirmation, unsaved-changes prompt and editable Song Info
   (`I` — title, author/tracker, format, counts, engine, arranger overrides and
@@ -229,6 +230,18 @@ mode.
   `%APPDATA%\loomtrak\` on Windows). Rendering is table-driven and
   multithreaded (about 4 ms a frame at 1080p on 4 cores); small windows use a
   960×540 buffer automatically.
+- **Master FX rack (`Ctrl+B` / mixer `FX` button)** — a master effects chain
+  on the stereo output: **Filter** (resonant state-variable LP/HP/BP, 20 Hz–20
+  kHz, glitch-free sweeps) → **Crusher** (1–16 bit quantiser, sample-rate
+  reduction, mix) → **Delay** (tempo-synced 1/32…1/2 incl. dotted/triplet or
+  free ms, feedback up to 90%, damping, ping-pong) → **Reverb** (Freeverb-style
+  comb/allpass hall: size, damping, pre-delay, mix) → limiter. Per-module ON
+  switches, a rack bypass and presets **LO-FI**, **DUB DELAY**, **BIG HALL**,
+  **TELEPHONE** and **8-BIT**. Everything is off by default (bit-identical
+  output), switches crossfade without clicks, previews pass through it, `F11`
+  and pattern WAV exports render it (letting delay/reverb tails ring out), and
+  `.loomtrak` projects remember it. The `FX` button lights green while the rack
+  is colouring the sound.
 - **Visualizer (`Ctrl+K` / `VIS` tab)** — zero-crossing-triggered
   **oscilloscopes for every channel** (click one to mute it), a 40-band **LED
   spectrum analyzer** (2048-point FFT, 30 Hz–18 kHz, falling peak caps), a
@@ -324,7 +337,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 147 tests: 79 unit + 68 UI integration
+cargo test                     # 167 tests: 96 unit + 71 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -383,7 +396,7 @@ GUI options (mainly for testing and documentation):
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
                          the PPM is written at 1920×1080 through the CRT
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | masterfx | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -424,10 +437,11 @@ src/
   model.rs       Module, Pattern, Cell, Instrument, Sample, Envelope, XM effect IDs
   xm.rs          XM 1.04 parser and writer (packed patterns, envelopes, 8/16-bit delta samples)
   modfile.rs     ProTracker-style 31-sample MOD loader and 4-channel MOD exporter
-  project.rs     Native .loomtrak project container (embedded XM + arranger lanes)
+  project.rs     Native .loomtrak project container (embedded XM + arranger lanes + master FX chunk)
   wav.rs         RIFF/WAVE reader (PCM 8/16/24/32, float32, mono/stereo), 16-bit writer and streaming writer
   wavexport.rs   Background WAV song export thread with progress, cancellation and safe rename
   engine.rs      FT2-style tick replayer, envelopes, effects, preview, cubic mixer, Jam mode, VU/scope
+  engine/master_fx.rs  Master FX rack DSP: SVF filter, bitcrusher, tempo-synced delay, Freeverb-style reverb
   midi.rs        Channel-aware MIDI parsing, port classification, Launchkey DAW setup, CC64 sustain
   demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
   starter.rs     Procedural 28-instrument Starter Kit bank (drums, bass, leads, pads/keys, FX)
@@ -451,7 +465,7 @@ src/
     prefs.rs       display.conf preferences (CRT look) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    68 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    71 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, Master FX rack dialog/WAV export/project persistence, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -485,7 +499,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 147 tests: 79 library unit tests + 68 UI integration tests
+cargo test          # 167 tests: 96 library unit tests + 71 UI integration tests
 cargo test --release
 cargo build --release
 ```

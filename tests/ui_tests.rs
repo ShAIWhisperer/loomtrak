@@ -5674,3 +5674,262 @@ fn visualizer_scopes_mute_and_spectrum_reacts_to_playback() {
     assert!(click_spot(&mut app, Action::DeckScopeToggle));
     assert!(!app.deck_spectrum);
 }
+
+// ---- Master FX rack ---------------------------------------------------------
+
+fn short_tone_module() -> Module {
+    let mut m = Module::new(1);
+    m.channels = 1;
+    m.speed = 1;
+    m.bpm = 255;
+    m.orders = vec![0];
+    m.patterns[0] = Pattern::new(4, 1);
+    m.instruments[0] = Instrument {
+        sample_map: [0; 96],
+        samples: vec![Sample {
+            data: (0..600).map(|i| ((i as f32) * 0.15).sin() * 0.5).collect(),
+            volume: 64,
+            bits: 16,
+            ..Sample::default()
+        }],
+        ..Instrument::default()
+    };
+    m.patterns[0].set(
+        0,
+        0,
+        1,
+        Cell {
+            note: 49,
+            instrument: 1,
+            ..Cell::default()
+        },
+    );
+    m
+}
+
+fn wait_for_export(app: &mut App) {
+    let start = Instant::now();
+    while app.wav_export.is_some() {
+        app.poll_wav_export();
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "WAV export did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    app.poll_wav_export();
+}
+
+#[test]
+fn master_fx_dialog_opens_and_edits_the_live_rack() {
+    use loomtrak::engine::master_fx::{FxModule, FxParam, FxPreset, MasterFxSettings};
+    let mut app = make_app(build_demo_song());
+    assert_eq!(app.lock().master_fx(), MasterFxSettings::default());
+    assert!(!app.lock().master_fx_active());
+
+    // The FX button sits on the mixer MSTR row.
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let button = spots
+        .iter()
+        .find(|h| h.action == Action::OpenMasterFx)
+        .expect("mixer FX button");
+    assert_eq!(button.y, SIDEBAR_MASTER_Y);
+    assert!(button.x >= SIDEBAR_MASTER_BAR_X + SIDEBAR_MASTER_BAR_W);
+    assert!(click_spot(&mut app, Action::OpenMasterFx));
+    assert!(matches!(app.dialog, Some(Dialog::MasterFx)));
+    assert_eq!(
+        HelpTarget::for_dialog(app.dialog.as_ref().unwrap()),
+        HelpTarget::MasterFx
+    );
+    app.handle_keys(&[Key::Escape], false, false);
+    assert!(app.dialog.is_none());
+
+    // Ctrl+B opens it from the pattern screen; Ctrl+B again closes it.
+    app.screen = Screen::Pattern;
+    app.handle_keys(&[Key::B], false, true);
+    assert!(matches!(app.dialog, Some(Dialog::MasterFx)));
+
+    // Clicking module switches, presets, steppers and level bars.
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxToggleModule(FxModule::Filter)
+    ));
+    assert!(app.lock().master_fx().filter_on);
+    assert!(app.lock().master_fx_active());
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxSet(FxParam::FilterMode, 2)
+    ));
+    assert_eq!(app.lock().master_fx().filter_mode, 2);
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxToggleModule(FxModule::Filter)
+    ));
+    assert!(!app.lock().master_fx().filter_on);
+
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxPreset(FxPreset::BigHall)
+    ));
+    assert_eq!(app.lock().master_fx(), FxPreset::BigHall.settings());
+    let size = app.lock().master_fx().reverb_size;
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxAdjust(FxParam::ReverbSize, 1)
+    ));
+    assert_eq!(app.lock().master_fx().reverb_size, size + 5);
+    assert_eq!(app.master_fx_sel, FxParam::ReverbSize);
+    // A level-bar segment sets an absolute value (last segment = maximum).
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    let seg_max = spots
+        .iter()
+        .filter_map(|h| match h.action {
+            Action::MasterFxSet(FxParam::ReverbMix, v) => Some(v),
+            _ => None,
+        })
+        .max()
+        .expect("reverb mix level bar");
+    assert_eq!(seg_max, 100);
+    assert!(click_spot(
+        &mut app,
+        Action::MasterFxSet(FxParam::ReverbMix, 100)
+    ));
+    assert_eq!(app.lock().master_fx().reverb_mix, 100);
+
+    // Keyboard: Down moves the focus, Right adjusts, Space toggles the module,
+    // B bypasses the rack, number keys load presets.
+    app.execute_action(Action::MasterFxSelect(FxParam::DelayTime));
+    app.handle_keys(&[Key::Down], false, false);
+    assert_eq!(app.master_fx_sel, FxParam::DelayMs);
+    app.handle_keys(&[Key::Up], false, false);
+    let t = app.lock().master_fx().delay_time;
+    app.handle_keys(&[Key::Right], false, false);
+    assert_eq!(app.lock().master_fx().delay_time, t + 1);
+    assert!(!app.lock().master_fx().delay_on);
+    app.handle_keys(&[Key::Space], false, false);
+    assert!(app.lock().master_fx().delay_on);
+    app.handle_keys(&[Key::B], false, false);
+    assert!(!app.lock().master_fx().enabled);
+    assert!(!app.lock().master_fx_active());
+    app.handle_keys(&[Key::B], false, false);
+    assert!(app.lock().master_fx_active());
+    app.handle_keys(&[Key::Key2], false, false);
+    assert_eq!(app.lock().master_fx(), FxPreset::LoFi.settings());
+    app.handle_keys(&[Key::R], false, false);
+    assert!(!app.lock().master_fx().reverb_on);
+
+    // Contextual help covers the dialog, and the rack renders while playing.
+    app.open_context_help();
+    assert_eq!(
+        app.context_help.as_ref().map(|h| h.target),
+        Some(HelpTarget::MasterFx)
+    );
+    app.close_context_help();
+    app.execute_action(Action::PlaySong);
+    {
+        let mut eng = app.lock();
+        let mut buf = vec![0.0f32; 2048];
+        eng.render(&mut buf);
+        assert!(buf.iter().all(|v| v.is_finite()));
+    }
+    let (frame, _) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert_eq!(frame.px.len(), SCREEN_W * SCREEN_H);
+    app.execute_action(Action::Stop);
+
+    // Close via the CLOSE button; Ctrl+B also closes when open.
+    assert!(click_spot(&mut app, Action::MasterFxClose));
+    assert!(app.dialog.is_none());
+    app.handle_keys(&[Key::B], false, true);
+    assert!(matches!(app.dialog, Some(Dialog::MasterFx)));
+    app.handle_keys(&[Key::B], false, true);
+    assert!(app.dialog.is_none());
+    // The rack stays as configured after closing (session mixer setting).
+    assert_eq!(
+        app.lock().master_fx().crush_on,
+        FxPreset::LoFi.settings().crush_on
+    );
+}
+
+#[test]
+fn wav_exports_honour_the_master_fx_rack() {
+    use loomtrak::engine::master_fx::{FxPreset, MasterFxSettings};
+    let dir = temp_dir("masterfx_export");
+    let mut app = make_app(short_tone_module());
+    let mut export = |app: &mut App, name: &str, fx: MasterFxSettings, pattern: bool| {
+        app.lock().set_master_fx(fx);
+        let path = dir.join(name);
+        let mode = if pattern {
+            FileMode::ExportPatternWav
+        } else {
+            FileMode::ExportWav
+        };
+        app.perform_save(path.clone(), mode);
+        assert!(matches!(app.dialog, Some(Dialog::WavExport)));
+        wait_for_export(app);
+        loomtrak::wav::load_wav_file(&path).unwrap().samples
+    };
+    let dry = export(&mut app, "dry.wav", MasterFxSettings::default(), false);
+    let crushed_fx = MasterFxSettings {
+        crush_on: true,
+        crush_bits: 3,
+        crush_down: 2,
+        crush_mix: 100,
+        ..MasterFxSettings::default()
+    };
+    let crushed = export(&mut app, "crushed.wav", crushed_fx, false);
+    assert!(dry.iter().any(|v| v.abs() > 0.01));
+    assert_eq!(dry.len(), crushed.len());
+    assert_ne!(dry, crushed, "F11 export must include the rack");
+    let hall = export(&mut app, "hall.wav", FxPreset::BigHall.settings(), false);
+    assert!(
+        hall.len() > dry.len(),
+        "reverb tail should ring out in the export"
+    );
+    let bypass = export(
+        &mut app,
+        "bypass.wav",
+        MasterFxSettings {
+            enabled: false,
+            ..FxPreset::BigHall.settings()
+        },
+        false,
+    );
+    assert_eq!(bypass, dry, "bypassed rack must leave the export untouched");
+
+    // Pattern WAV export copies the rack the same way.
+    let pat_dry = export(&mut app, "p_dry.wav", MasterFxSettings::default(), true);
+    let pat_fx = export(&mut app, "p_fx.wav", crushed_fx, true);
+    assert_ne!(pat_dry, pat_fx, "pattern export must include the rack");
+}
+
+#[test]
+fn projects_remember_the_master_fx_rack() {
+    use loomtrak::engine::master_fx::{FxPreset, MasterFxSettings};
+    let dir = temp_dir("masterfx_project");
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::MasterFxPreset(FxPreset::DubDelay));
+    let path = dir.join("song.loomtrak");
+    app.perform_save(path.clone(), FileMode::SaveProject);
+    assert!(path.exists());
+
+    // Loading the project restores its rack ...
+    app.lock().set_master_fx(MasterFxSettings::default());
+    app.load_module_from(&path);
+    assert_eq!(app.lock().master_fx(), FxPreset::DubDelay.settings());
+
+    // ... while XM files keep the current session rack.
+    let xm = dir.join("song.xm");
+    app.perform_save(xm.clone(), FileMode::SaveModule);
+    app.execute_action(Action::MasterFxPreset(FxPreset::Telephone));
+    app.load_module_from(&xm);
+    assert_eq!(app.lock().master_fx(), FxPreset::Telephone.settings());
+}

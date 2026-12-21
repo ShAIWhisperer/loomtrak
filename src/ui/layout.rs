@@ -55,7 +55,10 @@ pub const SIDEBAR_MASTER_VAL_W: i32 = 32;
 pub const SIDEBAR_MASTER_INC_X: i32 = SIDEBAR_MIX_OX + 88;
 pub const SIDEBAR_MASTER_STEP_W: i32 = 14;
 pub const SIDEBAR_MASTER_BAR_X: i32 = SIDEBAR_MIX_OX + 106;
-pub const SIDEBAR_MASTER_BAR_W: i32 = 160;
+pub const SIDEBAR_MASTER_BAR_W: i32 = 124;
+/// Master FX rack button at the end of the MSTR row (lit while active).
+pub const SIDEBAR_MASTER_FX_X: i32 = SIDEBAR_MASTER_BAR_X + SIDEBAR_MASTER_BAR_W + 4;
+pub const SIDEBAR_MASTER_FX_W: i32 = 32;
 pub const SIDEBAR_INSPECTOR_Y: i32 = 380;
 pub const SIDEBAR_INSPECTOR_H: i32 = 142;
 

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::demo::build_demo_song;
+use crate::engine::master_fx::{FxModule, FxParam, FxPreset, MasterFxSettings};
 use crate::engine::{
     Engine, PlayMode, DEFAULT_CHANNEL_VOLUME, DEFAULT_MASTER_VOLUME, MAX_CHANNEL_VOLUME,
     MAX_MASTER_VOLUME,
@@ -245,6 +246,19 @@ pub enum Action {
     AudioResetCounters,
     AudioLowerMaster,
     AudioClose,
+    /// Open the Master FX rack dialog (Ctrl+B or the mixer `FX` button).
+    OpenMasterFx,
+    MasterFxClose,
+    /// Rack master switch (bypass the whole chain).
+    MasterFxToggleRack,
+    MasterFxToggleModule(FxModule),
+    MasterFxPreset(FxPreset),
+    /// Step a parameter by `delta` steps (see `FxParam::step`).
+    MasterFxAdjust(FxParam, i32),
+    /// Set a parameter to an absolute value (level-bar click).
+    MasterFxSet(FxParam, i32),
+    /// Focus a parameter row for keyboard editing.
+    MasterFxSelect(FxParam),
     SoundLabSelectPreset(usize),
     SoundLabStep(usize, i32),
     SoundLabPreview,
@@ -469,6 +483,8 @@ pub enum Dialog {
     LanePicker(LanePickerState),
     /// Read-only song metadata overview with rename actions.
     SongInfo,
+    /// Master FX rack: filter, bitcrusher, delay and reverb on the output.
+    MasterFx,
     /// Live audio diagnostics (DSP load, peak, limiter/clip counters) and
     /// anti-clipping protection settings.
     AudioMonitor,
@@ -870,6 +886,9 @@ pub struct App {
     /// Contextual help overlay (F1 / dialog `?`); sits above dialog and screen.
     pub context_help: Option<ContextHelpState>,
 
+    /// Keyboard-focused parameter row in the Master FX dialog.
+    pub master_fx_sel: FxParam,
+
     // Screenshot mode
     pub screenshot_path: Option<PathBuf>,
 
@@ -983,6 +1002,7 @@ impl App {
             launchkey_led_cache: [0xFF; 16],
             launchkey_led_mode: 0xFF,
             context_help: None,
+            master_fx_sel: FxParam::FilterCutoff,
             status: None,
             last_dir,
             audio_ok,
@@ -4294,6 +4314,11 @@ impl App {
                     let mut eng = __engine_arc.lock().unwrap_or_else(|p| p.into_inner());
                     eng.stop();
                     eng.set_module(module);
+                    // Projects remember the master FX rack; XM/MOD files and
+                    // older projects keep the current (session) rack.
+                    if let Some(fx) = crate::project::read_project_master_fx(path) {
+                        eng.set_master_fx(fx);
+                    }
                 }
                 if let Some(parent) = path.parent() {
                     if !parent.as_os_str().is_empty() {
@@ -4341,8 +4366,11 @@ impl App {
     pub fn perform_save(&mut self, path: PathBuf, mode: FileMode) {
         match mode {
             FileMode::SaveProject => {
-                let module = { self.lock().module.clone() };
-                let result = crate::project::write_project(&path, &module);
+                let (module, fx) = {
+                    let eng = self.lock();
+                    (eng.module.clone(), eng.master_fx())
+                };
+                let result = crate::project::write_project_with_fx(&path, &module, Some(&fx));
                 if result.is_ok() {
                     let mut eng = self.lock();
                     eng.module.path = Some(path.clone());
@@ -5582,6 +5610,113 @@ impl App {
         self.set_status("Audio monitor: L limiter  Left/Right ceiling  M mstr -5%  R reset");
     }
 
+    // ---- Master FX rack ---------------------------------------------------
+
+    pub fn open_master_fx(&mut self) {
+        self.dialog = Some(Dialog::MasterFx);
+        self.set_status("Master FX: arrows edit, Space on/off, B bypass");
+    }
+
+    pub fn close_master_fx(&mut self) {
+        self.dialog = None;
+        let fx = self.lock().master_fx();
+        self.set_status(format!("Master FX closed ({})", fx.active_summary()));
+    }
+
+    /// Apply new rack settings to the live engine (exports copy them from
+    /// there through the mixer snapshot).
+    pub fn set_master_fx(&mut self, fx: MasterFxSettings) {
+        self.lock().set_master_fx(fx);
+    }
+
+    fn update_master_fx(&mut self, fx: MasterFxSettings, changed: Option<FxParam>) {
+        self.set_master_fx(fx);
+        match changed {
+            Some(p) => self.master_fx_param_status(&fx, p),
+            None => self.set_status(format!("Master FX: {}", fx.active_summary())),
+        }
+    }
+
+    fn master_fx_param_status(&mut self, fx: &MasterFxSettings, p: FxParam) {
+        let bpm = self.lock().bpm;
+        let module = p.module();
+        let state = if fx.module_on(module) {
+            ""
+        } else {
+            " (module OFF)"
+        };
+        self.set_status(format!(
+            "{} {}: {}{}",
+            module.label(),
+            p.label(),
+            p.display(fx, bpm),
+            state
+        ));
+    }
+
+    pub fn toggle_master_fx_rack(&mut self) {
+        let mut fx = self.lock().master_fx();
+        fx.enabled = !fx.enabled;
+        self.set_master_fx(fx);
+        self.set_status(if fx.enabled {
+            format!("Master FX rack ON ({})", fx.active_summary())
+        } else {
+            "Master FX rack BYPASSED - dry output".to_string()
+        });
+    }
+
+    pub fn toggle_master_fx_module(&mut self, m: FxModule) {
+        let mut fx = self.lock().master_fx();
+        let on = !fx.module_on(m);
+        fx.set_module_on(m, on);
+        if on && !fx.enabled {
+            // Switching a module on should be audible right away.
+            fx.enabled = true;
+        }
+        self.set_master_fx(fx);
+        self.set_status(format!(
+            "Master FX {} {}  [{}]",
+            m.label(),
+            if on { "ON" } else { "OFF" },
+            fx.active_summary()
+        ));
+    }
+
+    pub fn apply_master_fx_preset(&mut self, p: FxPreset) {
+        self.set_master_fx(p.settings());
+        self.set_status(format!(
+            "Master FX preset {}  [{}]",
+            p.label(),
+            p.settings().active_summary()
+        ));
+    }
+
+    pub fn adjust_master_fx_param(&mut self, p: FxParam, steps: i32) {
+        let mut fx = self.lock().master_fx();
+        let (lo, hi) = p.range();
+        let next = if p.is_discrete() && p.range() == (0, 1) {
+            // Two-state switches toggle with either direction.
+            if steps == 0 {
+                p.get(&fx)
+            } else {
+                1 - p.get(&fx)
+            }
+        } else {
+            (p.get(&fx) + steps * p.step()).clamp(lo, hi)
+        };
+        p.set(&mut fx, next);
+        self.update_master_fx(fx, Some(p));
+    }
+
+    /// Move the keyboard focus through the rack's parameter rows.
+    pub fn step_master_fx_selection(&mut self, delta: i32) {
+        let n = FxParam::ALL.len() as i32;
+        let idx = (self.master_fx_sel.index() as i32 + delta).rem_euclid(n);
+        self.master_fx_sel = FxParam::ALL[idx as usize];
+        let fx = self.lock().master_fx();
+        self.master_fx_param_status(&fx, self.master_fx_sel);
+    }
+
     pub fn toggle_audio_limiter(&mut self) {
         let enabled = {
             let mut eng = self.lock();
@@ -5944,6 +6079,26 @@ impl App {
             Action::AudioClose => {
                 self.dialog = None;
                 self.set_status("Audio monitor closed");
+            }
+            Action::OpenMasterFx => self.open_master_fx(),
+            Action::MasterFxClose => self.close_master_fx(),
+            Action::MasterFxToggleRack => self.toggle_master_fx_rack(),
+            Action::MasterFxToggleModule(m) => self.toggle_master_fx_module(m),
+            Action::MasterFxPreset(p) => self.apply_master_fx_preset(p),
+            Action::MasterFxAdjust(p, delta) => {
+                self.master_fx_sel = p;
+                self.adjust_master_fx_param(p, delta);
+            }
+            Action::MasterFxSet(p, v) => {
+                self.master_fx_sel = p;
+                let mut fx = self.lock().master_fx();
+                p.set(&mut fx, v);
+                self.update_master_fx(fx, Some(p));
+            }
+            Action::MasterFxSelect(p) => {
+                self.master_fx_sel = p;
+                let fx = self.lock().master_fx();
+                self.master_fx_param_status(&fx, p);
             }
             Action::SoundLabSelectPreset(idx) => self.sound_lab_select_preset(idx),
             Action::SoundLabStep(param, delta) => self.sound_lab_step(param, delta),

@@ -92,7 +92,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|help)"
+                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|masterfx|help)"
                             .into(),
                     );
                 }
@@ -218,6 +218,14 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             "prompt" => app.open_rename_module(),
             "info" | "songinfo" => app.open_song_info(),
             "audio" | "audiomonitor" | "monitor" => app.open_audio_monitor(),
+            "masterfx" | "master-fx" | "rack" | "mfx" => {
+                if headless {
+                    // Show a preset so screenshots demonstrate live modules.
+                    app.lock()
+                        .set_master_fx(crate::engine::master_fx::FxPreset::DubDelay.settings());
+                }
+                app.open_master_fx();
+            }
             "tools" | "patterntools" => {
                 app.screen = Screen::Pattern;
                 app.open_pattern_tools();

@@ -93,7 +93,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
 | `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
 | `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis` |
 | `--crt LOOK` | CRT display look for this session: `off`, `clean`, `arcade` (overrides the saved look; with `--screenshot` the PPM is 1920×1080 through the CRT) |
-| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `audio`, `help` |
+| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
 | `--no-midi` | Do not connect MIDI input ports |
 | `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2; default **1 on Linux ARM64**); the window is freely resizable with aspect-fit scaling |
@@ -226,7 +226,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 ## Testing
 
 ```bash
-cargo test               # 147 tests: 79 library unit + 68 UI integration
+cargo test               # 167 tests: 96 library unit + 71 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -282,6 +282,7 @@ current release. Most screens have a direct headless command:
 ./target/release/loomtrak --screenshot instrument.ppm --screen instrument
 ./target/release/loomtrak --screenshot fx-assist.ppm --dialog fxassist
 ./target/release/loomtrak --screenshot audio-monitor.ppm --dialog audio
+./target/release/loomtrak --screenshot master-fx.ppm --dialog masterfx
 ```
 
 Live states (`playing.png`, an active `audio-monitor.png` and `wav-export.png`)

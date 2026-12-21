@@ -15,8 +15,8 @@ details, test coverage and known differences from the original trackers.
 
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
 2. [Controls](#controls) — global keys, contextual help, MIDI keyboard, tutorial, Song Info, dual engine,
-   pattern editing, FX Assist, instruments/samples, Orders, Song Arranger and
-   Live Jam
+   pattern editing, FX Assist, instruments/samples, Orders, Song Arranger,
+   Live Jam and the [Master FX rack](#master-fx-rack-ctrlb--mixer-fx)
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
 4. [ProTracker MOD support](#protracker-mod-support) — loading, playback and
    [4-channel MOD export](#protracker-mod-export)
@@ -47,7 +47,7 @@ GUI options (mainly for testing and documentation):
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | masterfx | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -109,6 +109,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Ctrl+J` or the `JAM` tab | Live Jam clip launcher |
 | `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), spectrum analyzer, stereo vectorscope/correlation, CRT controls |
 | `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
+| `Ctrl+B` or the mixer `FX` button | Open the **Master FX** rack (filter, bitcrusher, delay, reverb on the master output and WAV exports); `Ctrl+B` again closes it |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
 | `I`, or click the song name in the top bar | Open **Song Info**: name, author/tracker, format, source path/size, engine, channels, speed/BPM, patterns/orders, instruments/samples, arranger overrides and estimated length, with **Rename Name** and **Edit Author** buttons |
@@ -135,6 +136,8 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | Sidebar mixer volume bar / numeric readout | Drag channel fader 0–200%; click the number to reset that channel to 100% |
 | Sidebar `MSTR` strip | Drag master output 0–200%; `-`/`+` step 5%; click the percentage to reset 100% |
 | Sidebar `AUDIO` strip | Smoothed DSP load bar, held/slow-release pre-limiter peak (`-inf`/whole dBFS, 8 Hz refresh), limiter-hit `L` and hard-clip `C` counts; click to open **Audio Monitor & Limiter** |
+| Sidebar `FX` button (end of the `MSTR` row) | Opens the Master FX rack; lit green while the rack is enabled with at least one module on (yellow: modules on but rack bypassed) |
+| Master FX dialog | `Up`/`Down` select a parameter, `Left`/`Right` adjust (`Shift` = bigger steps), `Space` toggles the selected module, `F`/`C`/`D`/`R` toggle Filter/Crusher/Delay/Reverb, `B` bypasses the rack, `1`–`6` load presets, `Esc`/`Enter`/CLOSE; click chain boxes/`ON` buttons, `-`/`+` steppers or level-bar segments |
 | Audio Monitor & Limiter dialog | `L` toggle limiter, `Left`/`Right` ceiling preset (-0.2/-1/-3/-6 dBFS), `M` lower MSTR by 5%, `R` reset counters, `Esc`/`Enter`/CLOSE |
 | Window edges/corners | Resize freely; 16:9 content scales with aspect-fit letterboxing |
 
@@ -767,6 +770,43 @@ effect memory, follows, jumps/breaks, mute/solo and FX Assist continue to work.
 
 ![Live Jam clip launcher](../assets/screenshots/jam.png)
 
+### Master FX rack (`Ctrl+B` / mixer `FX`)
+
+A master effects chain on the stereo bus. Signal flow:
+`mix → MSTR gain → FILTER → CRUSHER → DELAY → REVERB → lookahead limiter → output`.
+The limiter and peak meter see the FX output, so resonant or wet settings stay
+protected. Sample/instrument previews (keyjazz, Sound Lab) pass through the
+rack too, so what you audition matches what you will hear.
+
+| Module | Parameters | Notes |
+|---|---|---|
+| FILTER | `MODE` LP/HP/BP, `CUTOFF` 0–100 (log 20 Hz–20 kHz), `RESO` 0–100% (Q 0.5–16) | Topology-preserving state-variable filter; cutoff, resonance and even mode changes are smoothed per sample (no zipper noise) |
+| CRUSHER | `BITS` 1–16, `RATE` FULL…1/32 (sample-and-hold factor), `MIX` 0–100% | `n` bits give exactly 2ⁿ signed levels; silence stays silent |
+| DELAY | `TIME` 1/32, 1/16, 1/16., 1/8T, 1/8, 1/8., 1/4T, 1/4, 1/4., 1/2 or FREE; `FREE` 10–2000 ms; `FDBK` 0–90%; `DAMP` 0–100%; `MIX`; `PING` | Synced times use the live song BPM (one beat = 60/BPM s, so `Fxx` tempo changes glide the echo); damping is a low-pass in the feedback path; ping-pong feeds a mono sum left, then bounces right/left |
+| REVERB | `SIZE`, `DAMP`, `PRE` 0–100 ms, `MIX` | Freeverb topology (8 damped combs + 4 allpasses per side, sample-rate scaled); wet level is trimmed by size; the dialog shows an RT60 estimate |
+
+`MIX` on Delay/Reverb is an equal-level balance: 0% dry only, 50% dry and wet
+both at full level, 100% wet only. Every module has an `ON` switch and the
+rack has a master `RACK ON`/`BYPASS` switch; all switches crossfade over about
+12 ms. Presets: `INIT` (all off), `LO-FI`, `DUB DELAY`, `BIG HALL`,
+`TELEPHONE`, `8-BIT`.
+
+- **Defaults:** every module is off, which is a bit-exact passthrough (playback
+  and exports are identical to a build without the rack).
+- **Realtime safety:** delay (4 s) and reverb buffers are allocated when the
+  engine is created or the output rate changes; processing never allocates.
+- **Tails:** stopping playback, starting a song and loading a module clear the
+  FX memory; pausing freezes it. After a preview note or the natural end of
+  the song, delay/reverb tails keep ringing until they fall below about
+  −100 dBFS.
+- **WAV export:** `F11` and pattern WAV exports copy the live rack (with the
+  master/channel mix) into the export engine and keep rendering up to 10 s of
+  delay/reverb tail after the song ends.
+- **Persistence:** the rack is a session mixer setting kept across song loads.
+  `.loomtrak` projects store it in an optional `MSFX` chunk after the embedded
+  XM (older LoomTrak builds ignore it; opening a project restores it). XM and
+  MOD files cannot store it, so opening them keeps the current rack.
+
 ## Supported effects
 
 | Effect | Meaning |
@@ -882,7 +922,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (147 tests)
+cargo test                 # library unit tests + UI integration tests (167 tests)
 cargo build --release
 ```
 

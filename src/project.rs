@@ -3,13 +3,22 @@
 //! A project embeds a standard XM image (all patterns, samples and instruments)
 //! plus the non-destructive Song Arranger lane matrix that XM/MOD cannot store.
 //! Files remain self-contained: nothing else is needed to reopen a project.
+//!
+//! Optional extension chunks may follow the XM image (`tag[4] + u32 length +
+//! payload`). Readers skip unknown chunks, and older LoomTrak builds ignore
+//! everything after the XM image, so chunks never break compatibility. The
+//! only chunk today is `MSFX`: the master FX rack settings.
 
 use std::fs;
 use std::path::Path;
 
+use crate::engine::master_fx::MasterFxSettings;
 use crate::error::{format_err, Result};
 use crate::model::*;
 use crate::xm;
+
+/// Extension chunk holding [`MasterFxSettings`].
+const CHUNK_MASTER_FX: &[u8; 4] = b"MSFX";
 
 const MAGIC: &[u8; 16] = b"LOOMTRAK-PROJECT";
 const VERSION: u32 = 1;
@@ -41,6 +50,14 @@ fn read_u16(data: &[u8], pos: &mut usize) -> Result<u16> {
 }
 
 pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
+    encode_project_with_fx(module, None)
+}
+
+/// Encode a project, optionally appending the master FX rack settings.
+pub fn encode_project_with_fx(
+    module: &Module,
+    master_fx: Option<&MasterFxSettings>,
+) -> Result<Vec<u8>> {
     let xm_bytes = xm::write_xm(module)?;
     let mut out = Vec::with_capacity(64 + xm_bytes.len());
     out.extend_from_slice(MAGIC);
@@ -75,10 +92,23 @@ pub fn encode_project(module: &Module) -> Result<Vec<u8>> {
         _ => out.push(0),
     }
     out.extend_from_slice(&xm_bytes);
+    if let Some(fx) = master_fx {
+        let payload = fx.to_bytes();
+        out.extend_from_slice(CHUNK_MASTER_FX);
+        push_u32(&mut out, payload.len() as u32);
+        out.extend_from_slice(&payload);
+    }
     Ok(out)
 }
 
-pub fn parse_project(data: &[u8]) -> Result<Module> {
+/// Header layout of a project: arranger lanes plus the XM image location.
+struct ProjectLayout {
+    arranger: Option<Arranger>,
+    xm_start: usize,
+    xm_len: usize,
+}
+
+fn parse_layout(data: &[u8]) -> Result<ProjectLayout> {
     if !is_project_data(data) {
         return format_err("not a LoomTrak project file");
     }
@@ -126,14 +156,62 @@ pub fn parse_project(data: &[u8]) -> Result<Module> {
     if pos + xm_len > data.len() {
         return format_err("truncated LoomTrak project module data");
     }
-    let mut module = xm::parse_xm(&data[pos..pos + xm_len])?;
-    module.arranger = arranger;
+    Ok(ProjectLayout {
+        arranger,
+        xm_start: pos,
+        xm_len,
+    })
+}
+
+pub fn parse_project(data: &[u8]) -> Result<Module> {
+    let layout = parse_layout(data)?;
+    let mut module = xm::parse_xm(&data[layout.xm_start..layout.xm_start + layout.xm_len])?;
+    module.arranger = layout.arranger;
     module.sanitize();
     Ok(module)
 }
 
+/// Master FX rack settings stored in a project, if any. Projects saved
+/// before the rack existed (or without the chunk) return `None`.
+pub fn parse_project_master_fx(data: &[u8]) -> Option<MasterFxSettings> {
+    let layout = parse_layout(data).ok()?;
+    let mut pos = layout.xm_start + layout.xm_len;
+    while pos + 8 <= data.len() {
+        let tag = &data[pos..pos + 4];
+        let len = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().ok()?) as usize;
+        let start = pos + 8;
+        let end = start.checked_add(len)?;
+        if end > data.len() {
+            return None;
+        }
+        if tag == CHUNK_MASTER_FX {
+            return MasterFxSettings::from_bytes(&data[start..end]);
+        }
+        pos = end;
+    }
+    None
+}
+
+/// Read only the master FX chunk of a project file on disk.
+pub fn read_project_master_fx(path: &Path) -> Option<MasterFxSettings> {
+    let data = fs::read(path).ok()?;
+    if !is_project_data(&data) {
+        return None;
+    }
+    parse_project_master_fx(&data)
+}
+
 pub fn write_project(path: &Path, module: &Module) -> Result<()> {
-    let bytes = encode_project(module)?;
+    write_project_with_fx(path, module, None)
+}
+
+/// Write a project file including the master FX rack settings.
+pub fn write_project_with_fx(
+    path: &Path,
+    module: &Module,
+    master_fx: Option<&MasterFxSettings>,
+) -> Result<()> {
+    let bytes = encode_project_with_fx(module, master_fx)?;
     fs::write(path, bytes)?;
     Ok(())
 }
@@ -160,6 +238,38 @@ mod tests {
         assert_eq!(loaded.lane_ref(1, 0), LaneRef::Off);
         assert_eq!(loaded.lane_ref(0, 0), LaneRef::Primary);
         assert_eq!(loaded.arranger_override_count(), 2);
+    }
+
+    #[test]
+    fn project_master_fx_chunk_roundtrips_and_old_files_still_load() {
+        use crate::engine::master_fx::FxPreset;
+        let mut m = Module::new(4);
+        m.name = "FX Test".into();
+        m.set_lane_ref(0, 1, LaneRef::Off);
+        // Old-style project: no chunk, loads exactly as before.
+        let old = encode_project(&m).unwrap();
+        assert_eq!(parse_project_master_fx(&old), None);
+        assert_eq!(parse_project(&old).unwrap().name, "FX Test");
+        // New project carries the rack after the XM image.
+        let fx = FxPreset::DubDelay.settings();
+        let bytes = encode_project_with_fx(&m, Some(&fx)).unwrap();
+        assert_eq!(bytes.len(), old.len() + 8 + fx.to_bytes().len());
+        assert_eq!(&bytes[..old.len()], &old[..]);
+        let loaded = parse_project(&bytes).unwrap();
+        assert_eq!(loaded.name, "FX Test");
+        assert_eq!(loaded.lane_ref(0, 1), LaneRef::Off);
+        assert_eq!(parse_project_master_fx(&bytes), Some(fx));
+        // Unknown chunks before it are skipped; truncated chunks are ignored.
+        let mut with_unknown = old.clone();
+        with_unknown.extend_from_slice(b"ZZZZ");
+        with_unknown.extend_from_slice(&3u32.to_le_bytes());
+        with_unknown.extend_from_slice(&[1, 2, 3]);
+        with_unknown.extend_from_slice(&bytes[old.len()..]);
+        assert_eq!(parse_project_master_fx(&with_unknown), Some(fx));
+        assert!(parse_project(&with_unknown).is_ok());
+        let truncated = &bytes[..bytes.len() - 3];
+        assert_eq!(parse_project_master_fx(truncated), None);
+        assert!(parse_project(truncated).is_ok());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Screen rendering for the tracker UI, written into a 960x540 logical framebuffer.
 
+use crate::engine::master_fx::{FxModule, FxParam, FxPreset, MasterFxSettings};
 use crate::engine::{Engine, PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME, SCOPE_LEN};
 use crate::model::*;
 use crate::synth;
@@ -3800,6 +3801,43 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         master,
         MAX_MASTER_VOLUME,
     );
+    // Master FX rack button doubles as the "FX active" indicator.
+    let fx = eng.master_fx();
+    let fx_active = fx.is_active();
+    let fx_fg = if fx_active {
+        LGREEN
+    } else if fx.any_module_on() {
+        YELLOW
+    } else {
+        LGRAY
+    };
+    f.button(
+        SIDEBAR_MASTER_FX_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_FX_W,
+        SIDEBAR_MASTER_H,
+        "FX",
+        fx_fg,
+        if fx_active { 0x0A3A1A } else { 0x000066 },
+        false,
+    );
+    if fx_active {
+        f.rect(
+            SIDEBAR_MASTER_FX_X,
+            SIDEBAR_MASTER_Y,
+            SIDEBAR_MASTER_FX_W,
+            SIDEBAR_MASTER_H,
+            LGREEN,
+        );
+    }
+    spot(
+        spots,
+        SIDEBAR_MASTER_FX_X,
+        SIDEBAR_MASTER_Y,
+        SIDEBAR_MASTER_FX_W,
+        SIDEBAR_MASTER_H,
+        Action::OpenMasterFx,
+    );
 
     // ---- Inspector ------------------------------------------------------
     let iy = SIDEBAR_INSPECTOR_Y;
@@ -4626,6 +4664,7 @@ fn draw_help(f: &mut Frame) {
         ("Instruments sidebar: click/wheel.", LGRAY),
         ("Mixer: drag vol bars, M/S, wheel page.", LGRAY),
         ("MSTR = master; click value resets 100%.", LGRAY),
+        ("FX / Ctrl+B = Master FX rack.", LGRAY),
         ("", BLACK),
         ("PATTERN BLOCK TIPS", YELLOW),
         ("Selections span visible channels.", LGRAY),
@@ -4634,7 +4673,6 @@ fn draw_help(f: &mut Frame) {
         ("Transpose clamps notes to range.", LGRAY),
         ("Undo/redo covers block operations.", LGRAY),
         ("Enter opens FX Assist on any cell.", LGRAY),
-        ("", BLACK),
     ];
     let right_more: [(&str, u32); 16] = [
         ("LIVE JAM & SCALE LOCK", YELLOW),
@@ -4842,6 +4880,349 @@ fn draw_modal(f: &mut Frame, app: &App, eng: &Engine, dialog: &Dialog, spots: &m
         Dialog::LanePicker(state) => draw_lane_picker_modal(f, eng, state, spots),
         Dialog::SongInfo => draw_song_info_modal(f, app, eng, spots),
         Dialog::AudioMonitor => draw_audio_monitor_modal(f, eng, spots),
+        Dialog::MasterFx => draw_master_fx_modal(f, app, eng, spots),
+    }
+}
+
+/// Accent colour of each rack module (header text and level bars).
+fn fx_module_color(m: FxModule) -> u32 {
+    match m {
+        FxModule::Filter => LCYAN,
+        FxModule::Crusher => LMAGENTA,
+        FxModule::Delay => YELLOW,
+        FxModule::Reverb => LGREEN,
+    }
+}
+
+fn blend_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |sh: u32| {
+        let ca = ((a >> sh) & 0xFF) as f32;
+        let cb = ((b >> sh) & 0xFF) as f32;
+        (ca + (cb - ca) * t).round() as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// Master FX rack dialog geometry (shared with tests through hotspots).
+const MFX_W: i32 = 760;
+const MFX_H: i32 = 322;
+const MFX_COL_W: i32 = 362;
+const MFX_ROW_H: i32 = 16;
+
+fn draw_master_fx_modal(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
+    let fx = eng.master_fx();
+    let bpm = eng.bpm;
+    let w = MFX_W;
+    let h = MFX_H;
+    let x = (SCREEN_W as i32 - w) / 2;
+    let y = (SCREEN_H as i32 - h) / 2;
+    modal_frame(f, spots, x, y, w, h, "MASTER FX RACK");
+    let rack_live = fx.enabled;
+
+    // ---- Rack switch + signal chain --------------------------------------
+    let ry = y + 22;
+    f.button(
+        x + 14,
+        ry,
+        84,
+        16,
+        if rack_live { "RACK ON" } else { "BYPASS" },
+        if rack_live { LGREEN } else { LRED },
+        0x000044,
+        rack_live && fx.any_module_on(),
+    );
+    spot(spots, x + 14, ry, 84, 16, Action::MasterFxToggleRack);
+    let mut cx = x + 108;
+    f.text(cx, ry + 4, "MSTR", DGRAY);
+    cx += 34;
+    for m in FxModule::ALL {
+        f.text(cx, ry + 4, ">", PANEL_LINE_DIM + 0x303030);
+        cx += 10;
+        let on = fx.module_on(m);
+        let lit = on && rack_live;
+        let bw = 72;
+        let (bg, fg, edge) = if lit {
+            (
+                blend_rgb(0x000018, fx_module_color(m), 0.28),
+                WHITE,
+                fx_module_color(m),
+            )
+        } else if on {
+            (0x101828, LGRAY, DGRAY)
+        } else {
+            (0x05081A, DGRAY, PANEL_LINE_DIM)
+        };
+        f.fill(cx, ry, bw, 16, bg);
+        f.rect(cx, ry, bw, 16, edge);
+        // Status LED.
+        f.fill(
+            cx + 4,
+            ry + 6,
+            4,
+            4,
+            if lit { fx_module_color(m) } else { 0x202838 },
+        );
+        f.text_lim(cx + 11, ry + 4, m.label(), fg, 7);
+        spot(spots, cx, ry, bw, 16, Action::MasterFxToggleModule(m));
+        cx += bw + 2;
+    }
+    f.text(cx, ry + 4, ">", PANEL_LINE_DIM + 0x303030);
+    cx += 10;
+    f.text(
+        cx,
+        ry + 4,
+        "LIMIT",
+        if eng.limiter_enabled() { LGRAY } else { DGRAY },
+    );
+    cx += 46;
+    let peak_db = eng.meter_peak_db();
+    let peak_frac = ((peak_db + 48.0) / 48.0).clamp(0.0, 1.0);
+    let meter_w = x + w - 14 - cx;
+    if meter_w > 16 {
+        draw_audio_bar(f, cx, ry + 4, meter_w, 8, peak_frac);
+    }
+
+    // ---- Presets ------------------------------------------------------------
+    let py = y + 44;
+    f.text(x + 14, py + 4, "PRESET", LBLUE);
+    let current = fx.matching_preset();
+    let n = FxPreset::ALL.len() as i32;
+    let bx0 = x + 78;
+    let gap = 4;
+    let pbw = (x + w - 14 - bx0 - gap * (n - 1)) / n;
+    for (i, p) in FxPreset::ALL.into_iter().enumerate() {
+        let bx = bx0 + i as i32 * (pbw + gap);
+        let label = format!("{} {}", i + 1, p.label());
+        f.button(bx, py, pbw, 16, &label, WHITE, 0x000044, current == Some(p));
+        spot(spots, bx, py, pbw, 16, Action::MasterFxPreset(p));
+    }
+
+    // ---- Module panels ----------------------------------------------------------
+    let col_l = x + 14;
+    let col_r = x + w - 14 - MFX_COL_W;
+    let top = y + 66;
+    let top_h = 18 + 3 * MFX_ROW_H + 4;
+    let bot = top + top_h + 6;
+    let bot_h = 18 + 6 * MFX_ROW_H + 4;
+    let panels = [
+        (FxModule::Filter, col_l, top, top_h),
+        (FxModule::Crusher, col_r, top, top_h),
+        (FxModule::Delay, col_l, bot, bot_h),
+        (FxModule::Reverb, col_r, bot, bot_h),
+    ];
+    for (m, px, py, ph) in panels {
+        draw_master_fx_panel(f, app, &fx, bpm, m, px, py, MFX_COL_W, ph, spots);
+    }
+
+    // ---- Info + footer ------------------------------------------------------------
+    let iy = bot + bot_h + 8;
+    let beat_ms = 60_000.0 / bpm.max(1) as f32;
+    let delay_ms = crate::engine::master_fx::delay_seconds(&fx, bpm) * 1000.0;
+    f.text_lim(
+        x + 14,
+        iy,
+        &format!(
+            "TEMPO {bpm} BPM: beat {beat_ms:.0} ms, delay {delay_ms:.0} ms   STATE {}",
+            fx.active_summary()
+        ),
+        if fx.is_active() { LCYAN } else { 0x557799 },
+        90,
+    );
+    f.text_lim(
+        x + 14,
+        iy + 12,
+        "Live output, previews and F11 / pattern WAV exports all pass through the rack.",
+        0x557799,
+        90,
+    );
+    f.text_lim(
+        x + 14,
+        y + h - 22,
+        "Up/Dn row  Lf/Rt adjust  Space on/off  F C D R modules  B bypass  1-6 preset",
+        0x446688,
+        78,
+    );
+    f.button(
+        x + w - 88,
+        y + h - 26,
+        74,
+        16,
+        "CLOSE",
+        WHITE,
+        0x000066,
+        false,
+    );
+    spot(spots, x + w - 88, y + h - 26, 74, 16, Action::MasterFxClose);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_master_fx_panel(
+    f: &mut Frame,
+    app: &App,
+    fx: &MasterFxSettings,
+    bpm: u32,
+    m: FxModule,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    spots: &mut Vec<Hotspot>,
+) {
+    let on = fx.module_on(m);
+    let lit = on && fx.enabled;
+    let accent = fx_module_color(m);
+    f.fill(x, y, w, h, PANEL_BG);
+    f.rect(x, y, w, h, if lit { accent } else { PANEL_LINE });
+    let head_bg = if lit {
+        blend_rgb(0x000018, accent, 0.22)
+    } else {
+        0x000044
+    };
+    f.fill(x + 1, y + 1, w - 2, 15, head_bg);
+    f.fill(x + 6, y + 6, 5, 5, if lit { accent } else { 0x202838 });
+    f.text(x + 16, y + 4, m.label(), if lit { WHITE } else { LGRAY });
+    let note = match m {
+        FxModule::Filter => "resonant SVF",
+        FxModule::Crusher => "bits + rate",
+        FxModule::Delay => "tempo synced",
+        FxModule::Reverb => "comb + allpass",
+    };
+    f.text(x + 16 + 8 * 9, y + 4, note, if lit { LGRAY } else { DGRAY });
+    let bw = 46;
+    let bx = x + w - bw - 3;
+    f.button(
+        bx,
+        y + 2,
+        bw,
+        12,
+        if on { "ON" } else { "OFF" },
+        if on { LGREEN } else { DGRAY },
+        0x000028,
+        on,
+    );
+    spot(spots, bx, y + 2, bw, 12, Action::MasterFxToggleModule(m));
+
+    let label_x = x + 6;
+    let minus_x = x + 58;
+    let bar_x = minus_x + 14;
+    let value_chars = 11;
+    let plus_x = x + w - 6 - value_chars * 8 - 4 - 12;
+    let bar_w = plus_x - 2 - bar_x;
+    let mut ry = y + 18;
+    for &p in m.params() {
+        let selected = app.master_fx_sel == p;
+        let relevant = p.relevant(fx);
+        if selected {
+            f.fill(x + 2, ry - 1, w - 4, MFX_ROW_H - 2, 0x00205A);
+        }
+        spot(
+            spots,
+            x + 2,
+            ry - 1,
+            w - 4,
+            MFX_ROW_H - 2,
+            Action::MasterFxSelect(p),
+        );
+        let label_col = if selected {
+            YELLOW
+        } else if lit && relevant {
+            LGRAY
+        } else {
+            DGRAY
+        };
+        f.text(label_x, ry + 2, p.label(), label_col);
+        f.button(minus_x, ry, 12, 12, "-", LGRAY, 0x000028, false);
+        spot(spots, minus_x, ry, 12, 12, Action::MasterFxAdjust(p, -1));
+        f.fill(bar_x, ry, bar_w, 12, 0x050A18);
+        let (lo, hi) = p.range();
+        if p.is_discrete() {
+            let count = (hi - lo + 1).max(1);
+            let sw = bar_w / count;
+            let cur = p.get(fx);
+            for k in 0..count {
+                let v = lo + k;
+                let sx = bar_x + k * sw;
+                let active = v == cur;
+                let c = if active {
+                    if lit {
+                        accent
+                    } else {
+                        0x56607A
+                    }
+                } else {
+                    0x101830
+                };
+                f.fill(sx + 1, ry + 2, sw - 2, 8, c);
+                let label = match p {
+                    FxParam::FilterMode => Some(["LP", "HP", "BP"][k as usize]),
+                    FxParam::DelayPingPong => Some(["OFF", "ON"][k as usize]),
+                    _ => None,
+                };
+                if let Some(t) = label {
+                    let tw = t.len() as i32 * 8;
+                    f.text(
+                        sx + (sw - tw) / 2,
+                        ry + 2,
+                        t,
+                        if active { BLACK } else { DGRAY },
+                    );
+                }
+                spot(spots, sx, ry, sw, 12, Action::MasterFxSet(p, v));
+            }
+        } else {
+            let segs = 20;
+            let sw = bar_w / segs;
+            let frac = p.fraction(fx);
+            let lit_segs = (frac * segs as f32).round() as i32;
+            for k in 0..segs {
+                let on_seg = k < lit_segs.max(if frac > 0.0 { 1 } else { 0 });
+                let c = if on_seg {
+                    if lit && relevant {
+                        blend_rgb(
+                            blend_rgb(accent, 0x203060, 0.45),
+                            accent,
+                            k as f32 / segs as f32,
+                        )
+                    } else {
+                        0x3A4458
+                    }
+                } else {
+                    0x101830
+                };
+                f.fill(bar_x + k * sw + 1, ry + 3, sw - 2, 6, c);
+                spot(
+                    spots,
+                    bar_x + k * sw,
+                    ry,
+                    sw,
+                    12,
+                    Action::MasterFxSet(p, p.value_for_segment(k as usize, segs as usize)),
+                );
+            }
+        }
+        f.button(plus_x, ry, 12, 12, "+", LGRAY, 0x000028, false);
+        spot(spots, plus_x, ry, 12, 12, Action::MasterFxAdjust(p, 1));
+        f.text_lim(
+            plus_x + 16,
+            ry + 2,
+            &p.display(fx, bpm),
+            if lit && relevant { YELLOW } else { DGRAY },
+            value_chars as usize,
+        );
+        ry += MFX_ROW_H;
+    }
+    if m == FxModule::Reverb {
+        // Spare rows in the reverb panel: show the estimated decay time.
+        let decay = crate::engine::master_fx::reverb_decay_seconds(fx);
+        let fy = y + h - 4 - MFX_ROW_H - 2;
+        f.hline(x + 6, fy - 4, w - 12, PANEL_LINE_DIM);
+        f.text(
+            label_x,
+            fy,
+            &format!("DECAY ~{decay:.1} s   PRE-DELAY {} ms", fx.reverb_predelay),
+            if lit { LCYAN } else { DGRAY },
+        );
     }
 }
 

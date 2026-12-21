@@ -10,6 +10,10 @@ use std::time::Duration;
 
 use crate::model::*;
 
+pub mod master_fx;
+
+use master_fx::{MasterFx, MasterFxSettings};
+
 pub const SCOPE_LEN: usize = 512;
 /// Length of the per-channel and stereo visualizer ring buffers (power of two
 /// so the spectrum analyzer can run a radix-2 FFT over the full window).
@@ -31,6 +35,9 @@ const LIMITER_CEILING: f32 = 0.98;
 /// default ceiling of 0.98.
 pub const LIMITER_CEILING_PRESETS: [f32; 4] =
     [LIMITER_CEILING, 0.891_250_9, 0.707_945_8, 0.501_187_2];
+/// Peak level (about -100 dBFS) below which a ringing master FX tail counts
+/// as finished once nothing else is sounding.
+const FX_TAIL_SILENCE: f32 = 1e-5;
 /// Lookahead window of the output limiter in seconds. Two milliseconds is
 /// short enough to feel instantaneous while giving gain reduction time to
 /// ramp smoothly for every over-ceiling peak.
@@ -142,13 +149,15 @@ impl LookaheadLimiter {
 }
 
 /// Snapshot of the user mixer state, used to make background WAV exports
-/// match the live mix (fader levels, master volume, mute and solo).
+/// match the live mix (fader levels, master volume, mute and solo, and the
+/// master FX rack).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MixSnapshot {
     pub master_volume: u8,
     pub channel_volume: [u8; MAX_CHANNELS],
     pub mute: [bool; MAX_CHANNELS],
     pub solo: [bool; MAX_CHANNELS],
+    pub master_fx: MasterFxSettings,
 }
 
 impl Default for MixSnapshot {
@@ -158,6 +167,7 @@ impl Default for MixSnapshot {
             channel_volume: [DEFAULT_CHANNEL_VOLUME; MAX_CHANNELS],
             mute: [false; MAX_CHANNELS],
             solo: [false; MAX_CHANNELS],
+            master_fx: MasterFxSettings::default(),
         }
     }
 }
@@ -602,6 +612,9 @@ pub struct Engine {
     /// stereo output, written once per mixed frame while playing.
     pub vis: VisTap,
     limiter: LookaheadLimiter,
+    /// Master FX rack (filter, crusher, delay, reverb) between the master
+    /// gain and the limiter. All modules are off by default.
+    fx: MasterFx,
     // Audio diagnostics / protection metrics
     /// Smoothed engine render load (render time / audio buffer duration).
     pub dsp_load: f32,
@@ -669,6 +682,7 @@ impl Engine {
             scope_pos: 0,
             vis: VisTap::new(),
             limiter: LookaheadLimiter::new(mix_rate),
+            fx: MasterFx::new(mix_rate),
             dsp_load: 0.0,
             meter_peak: 0.0,
             peak_display_db: -120.0,
@@ -683,6 +697,7 @@ impl Engine {
     pub fn set_mix_rate(&mut self, rate: u32) {
         self.mix_rate = rate.max(8000);
         self.limiter.configure(self.mix_rate);
+        self.fx.configure(self.mix_rate);
         for i in 0..self.module.channels {
             self.update_channel(i);
         }
@@ -793,6 +808,9 @@ impl Engine {
     /// peak and counter diagnostics.
     #[inline]
     fn process_output(&mut self, l: f32, r: f32, block_peak: &mut f32) -> (f32, f32) {
+        // Master FX rack sits between the master gain and the limiter, so
+        // the peak meter and limiter see (and protect against) FX output.
+        let (l, r) = self.fx.process(l, r);
         let peak = l.abs().max(r.abs());
         if peak > *block_peak {
             *block_peak = peak;
@@ -886,6 +904,7 @@ impl Engine {
         self.scope_pos = 0;
         self.vis.clear();
         self.limiter.reset();
+        self.fx.reset();
         self.meter_peak = 0.0;
         self.peak_display_db = -120.0;
         self.audio_display_frames = 0;
@@ -973,6 +992,7 @@ impl Engine {
         self.finished = false;
         self.paused = false;
         self.limiter.reset();
+        self.fx.reset();
         self.queued_jam_order = None;
         self.preview = None;
         self.raw_preview = None;
@@ -1105,6 +1125,7 @@ impl Engine {
             channel_volume: self.channel_volume,
             mute: self.mute,
             solo: self.solo,
+            master_fx: self.fx.settings(),
         }
     }
 
@@ -1120,6 +1141,37 @@ impl Engine {
         }
         self.mute = mix.mute;
         self.solo = mix.solo;
+        self.set_master_fx(mix.master_fx);
+    }
+
+    /// Current master FX rack settings.
+    pub fn master_fx(&self) -> MasterFxSettings {
+        self.fx.settings()
+    }
+
+    /// Change the master FX rack. Cheap and realtime-safe: buffers are
+    /// pre-allocated, and parameter/on-off changes are smoothed per sample.
+    /// While nothing is sounding the new values apply immediately.
+    pub fn set_master_fx(&mut self, settings: MasterFxSettings) {
+        self.fx.set_settings(settings);
+        if !self.playing
+            && self.preview.is_none()
+            && self.raw_preview.is_none()
+            && !self.fx.ringing()
+        {
+            self.fx.settle();
+        }
+    }
+
+    /// True when the rack is enabled and at least one module is on.
+    pub fn master_fx_active(&self) -> bool {
+        self.fx.is_active()
+    }
+
+    /// True while a delay or reverb tail may still be sounding (the engine
+    /// keeps rendering it after playback or previews end).
+    pub fn master_fx_ringing(&self) -> bool {
+        self.fx.ringing()
     }
 
     pub fn channel_is_active(&self, ch: usize) -> bool {
@@ -2655,6 +2707,30 @@ impl Engine {
         if frames == 0 {
             return;
         }
+        self.fx.set_bpm(self.bpm);
+        if !self.playing
+            && self.preview.is_none()
+            && self.raw_preview.is_none()
+            && self.fx.ringing()
+        {
+            // Nothing is sounding, but a delay/reverb tail is: let it ring
+            // out (after a preview note or the natural end of the song), then
+            // drop back to the cheap silent path once it is inaudible.
+            let mut block_peak = 0.0f32;
+            let mut out_peak = 0.0f32;
+            for f in 0..frames {
+                let (l, r) = self.process_output(0.0, 0.0, &mut block_peak);
+                out[f * 2] = l;
+                out[f * 2 + 1] = r;
+                out_peak = out_peak.max(l.abs()).max(r.abs());
+                self.vis.push_output(l, r);
+            }
+            self.fx
+                .note_tail_block(block_peak.max(out_peak), frames, FX_TAIL_SILENCE);
+            self.decay_vu();
+            self.finish_audio_block(block_peak, frames);
+            return;
+        }
         if !self.playing && self.preview.is_none() && self.raw_preview.is_none() {
             self.limiter.reset();
             for s in out.iter_mut().take(frames * 2) {
@@ -2994,6 +3070,96 @@ mod tests {
             right > left * 4.0,
             "panning envelope should shift preview right: L={left} R={right}"
         );
+    }
+
+    fn render_frames(e: &mut Engine, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; frames * 2];
+        for chunk in out.chunks_mut(512) {
+            e.render(chunk);
+        }
+        out
+    }
+
+    #[test]
+    fn master_fx_rack_is_transparent_when_off_and_audible_when_on() {
+        use master_fx::{FxPreset, MasterFxSettings};
+        let song = build_demo_song();
+        let play = |fx: MasterFxSettings| -> Vec<f32> {
+            let mut e = Engine::new(song.clone(), 44100);
+            e.set_master_fx(fx);
+            e.play_song(0, 0);
+            render_frames(&mut e, 44100)
+        };
+        let plain = {
+            let mut e = Engine::new(song.clone(), 44100);
+            e.play_song(0, 0);
+            render_frames(&mut e, 44100)
+        };
+        assert_eq!(play(MasterFxSettings::default()), plain);
+        let bypassed = MasterFxSettings {
+            enabled: false,
+            ..FxPreset::DubDelay.settings()
+        };
+        assert_eq!(play(bypassed), plain, "rack bypass must be bit-exact");
+        for preset in [
+            FxPreset::LoFi,
+            FxPreset::DubDelay,
+            FxPreset::BigHall,
+            FxPreset::Telephone,
+            FxPreset::EightBit,
+        ] {
+            let out = play(preset.settings());
+            assert_ne!(out, plain, "{preset:?} should change the output");
+            assert!(out.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+        }
+        // The snapshot carries the rack to an export engine.
+        let mut e = Engine::new(song.clone(), 44100);
+        e.set_master_fx(FxPreset::BigHall.settings());
+        let snap = e.mix_snapshot();
+        let mut other = Engine::new(song, 44100);
+        other.apply_mix_snapshot(&snap);
+        assert_eq!(other.master_fx(), FxPreset::BigHall.settings());
+        assert!(other.master_fx_active());
+    }
+
+    #[test]
+    fn master_fx_tail_rings_after_song_end_and_stop_clears_it() {
+        let mut m = dc_module();
+        m.patterns[0] = Pattern::new(2, 1);
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let mut e = Engine::new(m, 44100);
+        e.set_master_fx(master_fx::FxPreset::BigHall.settings());
+        e.stop_at_end = true;
+        e.play_song(0, 0);
+        render_frames(&mut e, 4096);
+        assert!(!e.playing, "short song should have ended");
+        assert!(e.master_fx_ringing());
+        let tail = render_frames(&mut e, 4096);
+        assert!(
+            tail.iter().any(|v| v.abs() > 1e-4),
+            "reverb tail should keep sounding after the song ends"
+        );
+        // Pausing keeps the tail frozen (no reset) ...
+        e.stop_at_end = false;
+        e.play_song(0, 0);
+        render_frames(&mut e, 2048);
+        assert_eq!(e.toggle_pause(), Some(true));
+        assert!(render_frames(&mut e, 512).iter().all(|&v| v == 0.0));
+        assert!(e.master_fx_ringing(), "pause must not clear the FX state");
+        assert_eq!(e.toggle_pause(), Some(false));
+        // ... while Stop clears it so nothing bleeds into the next play.
+        e.stop();
+        assert!(!e.master_fx_ringing());
+        assert!(render_frames(&mut e, 2048).iter().all(|&v| v == 0.0));
     }
 
     fn dc_module() -> Module {

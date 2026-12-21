@@ -714,6 +714,49 @@ mini spectrum.
 
 ---
 
+## 8c. Master FX rack (`Ctrl+B` / mixer `FX`)
+
+Give the whole song a sound: lo-fi grit, dub echoes, a big hall. Press
+**`Ctrl+B`** or click the **FX** button at the end of the mixer's **MSTR** row
+to open the **MASTER FX RACK**. The chain runs on the stereo output in this
+order, after the master volume and before the limiter:
+
+**FILTER → CRUSHER → DELAY → REVERB → limiter**
+
+- **FILTER** — resonant low-pass / high-pass / band-pass. Sweep **CUTOFF**
+  (20 Hz–20 kHz) while the song plays; **RESO** adds a peak. Changes glide
+  smoothly, so live sweeps never click.
+- **CRUSHER** — **BITS** (1–16) for crunchy quantisation, **RATE** (1/2…1/32)
+  for aliasing sample-and-hold grit, **MIX** to blend with the clean sound.
+- **DELAY** — **TIME** locks to the song BPM: 1/32, 1/16, dotted 1/16, 1/8
+  triplet, 1/8, dotted 1/8, 1/4 triplet, 1/4, dotted 1/4, 1/2, or **FREE**
+  (then the **FREE** row sets milliseconds). **FDBK** (up to 90%) sets the
+  number of repeats, **DAMP** darkens each repeat, **PING** bounces echoes
+  between left and right.
+- **REVERB** — **SIZE** (decay; the panel shows an estimated decay time),
+  **DAMP** (darker tail), **PRE** pre-delay 0–100 ms and **MIX**.
+
+For Delay and Reverb, **MIX 50%** keeps the dry sound at full level and adds
+the effect at full level; 100% is effect only.
+
+**Using it:** click a module's **ON** button (or its box in the chain line at
+the top) to switch it on; **RACK ON / BYPASS** switches the whole chain for
+quick A/B listening. Use the **−**/**+** steppers or click a level bar
+segment. Keyboard: `Up`/`Down` pick a row, `Left`/`Right` adjust (`Shift` for
+bigger steps), `Space` toggles the selected module, `F` `C` `D` `R` toggle
+Filter/Crusher/Delay/Reverb, `B` bypasses, `1`–`6` load the presets **INIT**,
+**LO-FI**, **DUB DELAY**, **BIG HALL**, **TELEPHONE** and **8-BIT**.
+`Esc`/`Enter` (or `Ctrl+B` again) closes the rack; it keeps running.
+
+The **FX** button glows green while the rack is changing the sound. Everything
+is off by default. What you hear is what you export: `F11` and pattern WAV
+exports render through the same rack and let delay/reverb tails ring out after
+the last row. Stop clears echoes and reverb tails; Pause freezes them.
+The rack stays as you set it when you load another song, and `.loomtrak`
+projects save it (XM/MOD files cannot).
+
+---
+
 ## 9. Mixer, engine and Song Info
 
 - Sidebar **MIXER** and deck **CHANNELS** page through 10-channel banks with
@@ -780,14 +823,14 @@ mini spectrum.
 - **`F10` Save XM:** standard XM 1.04. If arranger overrides are active they
   are flattened into full patterns and orders (status bar notes this).
 - **`Ctrl+Shift+S` Save Project:** native `.loomtrak` file storing XM data plus
-  the non-destructive arranger matrix. `Ctrl+S` quick-saves in the format of the
+  the non-destructive arranger matrix and the Master FX rack settings. `Ctrl+S` quick-saves in the format of the
   current path (`.loomtrak` stays native; XM stays XM).
 - **`Ctrl+M` Export MOD:** 4-channel 31-sample 8-bit MOD with conversion
   warnings. Arranger lanes are flattened first. MOD limits apply (64 rows,
   octave folding, loss of envelopes/panning/unsupported effects).
 - **`F11` Export WAV:** 44.1 kHz 16-bit stereo render. Render uses the mixer
-  state at the moment export starts (master volume, per-channel faders and
-  mute/solo), so the file matches what you hear. Runs on a background thread
+  state at the moment export starts (master volume, per-channel faders,
+  mute/solo and the Master FX rack), so the file matches what you hear. Runs on a background thread
   with the **EXPORTING WAV** dialog: segmented progress bar, rendered seconds
   vs. estimated length, extended-render mode for looping songs hitting the
   600 s cap, and **CANCEL EXPORT** (`Esc`). Cancel/error leaves an existing
@@ -895,6 +938,7 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+J` | Live Jam |
 | `Ctrl+K` | Visualizer (channel scopes, spectrum, vectorscope, CRT panel) |
 | `Ctrl+G` | Cycle CRT display look: OFF / CLEAN / ARCADE |
+| `Ctrl+B` | Master FX rack: filter, bitcrusher, delay, reverb (also the mixer `FX` button) |
 | `Ctrl+Shift+M` | Song Arranger / Matrix |
 | `Ctrl+Shift+S` | Save native `.loomtrak` project |
 | `Ctrl+M` | Export ProTracker MOD |

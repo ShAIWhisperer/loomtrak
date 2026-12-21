@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use minifb::Key;
 
+use crate::engine::master_fx::{FxModule, FxPreset};
 use crate::engine::{PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME};
 use crate::midi::{MidiEvent, MidiInputEvent, MidiPortKind};
 use crate::model::*;
@@ -988,6 +989,10 @@ impl App {
             }
             if key == Key::K {
                 self.execute_action(Action::Tab(Screen::Visualizer));
+                return;
+            }
+            if key == Key::B {
+                self.execute_action(Action::OpenMasterFx);
                 return;
             }
             if key == Key::T {
@@ -2192,6 +2197,33 @@ impl App {
                 Key::M => self.lower_master_five(),
                 _ => {}
             },
+            Dialog::MasterFx => self.handle_master_fx_key(key, shift, ctrl),
+        }
+    }
+
+    fn handle_master_fx_key(&mut self, key: Key, shift: bool, ctrl: bool) {
+        let sel = self.master_fx_sel;
+        let big = if shift && !sel.is_discrete() { 4 } else { 1 };
+        match key {
+            Key::Escape | Key::Enter => self.close_master_fx(),
+            Key::B if ctrl => self.close_master_fx(),
+            Key::B => self.toggle_master_fx_rack(),
+            Key::Up => self.step_master_fx_selection(-1),
+            Key::Down | Key::Tab => self.step_master_fx_selection(1),
+            Key::Left | Key::Minus | Key::NumPadMinus => self.adjust_master_fx_param(sel, -big),
+            Key::Right | Key::Equal | Key::NumPadPlus => self.adjust_master_fx_param(sel, big),
+            Key::Space => self.toggle_master_fx_module(sel.module()),
+            Key::F => self.toggle_master_fx_module(FxModule::Filter),
+            Key::C => self.toggle_master_fx_module(FxModule::Crusher),
+            Key::D => self.toggle_master_fx_module(FxModule::Delay),
+            Key::R => self.toggle_master_fx_module(FxModule::Reverb),
+            _ => {
+                if let Some(n) = number_key_value(key) {
+                    if (1..=FxPreset::ALL.len()).contains(&n) {
+                        self.apply_master_fx_preset(FxPreset::ALL[n - 1]);
+                    }
+                }
+            }
         }
     }
 

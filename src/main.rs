@@ -28,7 +28,7 @@ GUI OPTIONS:
                                           Initial editor screen (for --screenshot)
     --crt off|clean|arcade                CRT monitor look for this session (and --screenshot,
                                           which then writes a 1920x1080 image)
-    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help
+    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|masterfx|help
                                           Open a dialog/help overlay immediately (handy with --screenshot)
     --mute-audio                          Do not open an audio device (useful for testing)
     --no-midi                             Do not connect MIDI input ports
@@ -38,6 +38,8 @@ GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 the MANUAL tab has the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL  Ctrl+K VIS
     Ctrl+G cycle CRT display look (OFF / CLEAN / ARCADE; fine-tune on the VIS tab)
+    Ctrl+B Master FX rack: filter, bitcrusher, delay, reverb on the output and WAV exports
+             (presets LO-FI / DUB DELAY / BIG HALL / TELEPHONE / 8-BIT; FX button on MSTR row)
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
     F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
     Ctrl+Shift+W export current pattern WAV   Ctrl+Shift+R rescan MIDI inputs (top bar PAT WAV / RESCAN)

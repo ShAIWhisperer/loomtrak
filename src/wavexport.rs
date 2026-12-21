@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use crate::engine::master_fx::FX_TAIL_MAX_SECONDS;
 use crate::engine::{Engine, MixSnapshot};
 use crate::model::Module;
 use crate::wav::WavStreamWriter;
@@ -248,8 +249,18 @@ fn render_stream(
     let mut pending: Vec<f32> = Vec::with_capacity((CHUNK_FRAMES + fade_frames) * 2);
     let mut buf = vec![0.0f32; CHUNK_FRAMES * 2];
     let mut rendered_frames: u64 = 0;
+    // After the song ends, keep rendering while a master FX delay/reverb tail
+    // is still ringing (bounded), so exports end like live playback does.
+    let tail_max_frames = (FX_TAIL_MAX_SECONDS * sample_rate as f64) as u64;
+    let mut tail_frames: u64 = 0;
 
-    while eng.playing && rendered_frames < max_frames {
+    loop {
+        let rendering_song = eng.playing;
+        let rendering_tail =
+            !rendering_song && eng.master_fx_ringing() && tail_frames < tail_max_frames;
+        if !(rendering_song || rendering_tail) || rendered_frames >= max_frames {
+            break;
+        }
         if cancel.load(Ordering::Relaxed) {
             return Ok(RenderEnd::Cancelled);
         }
@@ -268,6 +279,9 @@ fn render_stream(
             pending.drain(..split);
         }
         rendered_frames += want as u64;
+        if rendering_tail {
+            tail_frames += want as u64;
+        }
         let done_seconds = rendered_frames as f64 / sample_rate as f64;
         let extended = done_seconds > est_seconds * 1.05;
         let fraction = if extended {
@@ -445,6 +459,85 @@ mod tests {
             silent.iter().all(|v| v.abs() < 1e-4),
             "0% master should render silence"
         );
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn master_fx_travel_into_export_and_tail_rings_out() {
+        use crate::engine::master_fx::{FxPreset, MasterFxSettings};
+        let mut m = Module::new(1);
+        m.channels = 1;
+        m.speed = 1;
+        m.bpm = 255;
+        m.orders = vec![0];
+        m.patterns[0] = Pattern::new(4, 1);
+        m.instruments[0] = Instrument {
+            sample_map: [0; 96],
+            samples: vec![Sample {
+                data: (0..400).map(|i| ((i as f32) * 0.2).sin() * 0.5).collect(),
+                volume: 64,
+                bits: 16,
+                ..Sample::default()
+            }],
+            ..Instrument::default()
+        };
+        m.patterns[0].set(
+            0,
+            0,
+            1,
+            Cell {
+                note: 49,
+                instrument: 1,
+                ..Cell::default()
+            },
+        );
+        let dir = std::env::temp_dir().join(format!("loomtrak_export_fx_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let render = |name: &str, fx: MasterFxSettings| -> Vec<f32> {
+            let path = dir.join(name);
+            let mix = MixSnapshot {
+                master_fx: fx,
+                ..MixSnapshot::default()
+            };
+            let mut job = spawn_wav_export_mix(m.clone(), path.clone(), 44100, 30.0, mix);
+            match wait(&mut job) {
+                WavExportOutcome::Completed(_) => {}
+                other => panic!("export failed: {other:?}"),
+            }
+            let wav = crate::wav::load_wav_file(&path).unwrap();
+            let _ = fs::remove_file(&path);
+            wav.samples
+        };
+        let dry = render("dry.wav", MasterFxSettings::default());
+        let bypassed = render(
+            "bypassed.wav",
+            MasterFxSettings {
+                enabled: false,
+                ..FxPreset::BigHall.settings()
+            },
+        );
+        assert_eq!(dry, bypassed, "a bypassed rack must not change the export");
+        let crushed = render(
+            "crushed.wav",
+            MasterFxSettings {
+                crush_on: true,
+                crush_bits: 3,
+                crush_down: 1,
+                crush_mix: 100,
+                ..MasterFxSettings::default()
+            },
+        );
+        assert_eq!(crushed.len(), dry.len(), "no tail without delay/reverb");
+        assert_ne!(crushed, dry, "crusher must colour the export");
+        let hall = render("hall.wav", FxPreset::BigHall.settings());
+        assert!(
+            hall.len() > dry.len() + 44100,
+            "reverb tail should extend the export: {} vs {}",
+            hall.len(),
+            dry.len()
+        );
+        let tail_energy: f32 = hall[dry.len()..].iter().map(|v| v * v).sum();
+        assert!(tail_energy > 1e-3, "tail should contain reverb");
         let _ = fs::remove_dir(&dir);
     }
 
