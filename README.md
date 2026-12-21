@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-shaiwhisperer.github.io%2Floomtrak-blue.svg)](https://shaiwhisperer.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
+[![Version 0.6.3](https://img.shields.io/badge/version-0.6.3-informational.svg)](Cargo.toml)
 [![Tests: 205 passing](https://img.shields.io/badge/tests-205%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
@@ -534,9 +534,9 @@ breaks/jumps, envelope and panning/volume behavior, ping-pong playback, pattern
 editing and block operations, playback follow, dual-engine toggle, FX Assist
 mapping and UI flow, instrument/sample editing, Live Jam, Arranger lanes and
 `.loomtrak` projects, pause/resume, Song Info, guided tutorial, contextual help
-topics/maps/dialog `?` navigation, interactive scrollbars, background WAV export
-progress/cancel, aspect-fit mouse mapping for resized windows, every
-screen/dialog render, and application-icon decoding.
+topics/maps/dialog `?` navigation, visualizer FFT/scopes/spectrum, interactive
+scrollbars, background WAV export progress/cancel, aspect-fit mouse mapping for
+resized windows, every screen/dialog render, and application-icon decoding.
 
 Detailed compatibility cross-checks performed during development (libopenmpt /
 ffmpeg decode checks, ProTracker MOD comparisons against libxmp test modules,
@@ -602,6 +602,10 @@ Issues, bug reports and pull requests are welcome on
   [`THIRD_PARTY.md`](THIRD_PARTY.md); verbatim license and notice texts are in
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). No GPL/LGPL/AGPL code is
   required or copied by this repository's build.
+- **Community credits:** the **Visualizer** (VIS tab: channel scopes, 40-band
+  FFT spectrum, stereo vectorscope and deck SCOPE toggle) was ported from
+  [ShAIWhisperer's LoomTrak fork](https://github.com/ShAIWhisperer/loomtrak)
+  (MIT) — thank you!
 - **Name & independence:** LoomTrak is an independent project and is not
   affiliated with or endorsed by the authors or rights holders of FastTracker
   II or ProTracker. “FastTracker”, “FastTracker II” and “ProTracker” are used

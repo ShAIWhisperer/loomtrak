@@ -415,6 +415,7 @@ jobs:
 
           ## What's new
 
+          - **Visualizer (\`Ctrl+K\` / \`VIS\` tab):** triggered zero-crossing oscilloscopes for every channel (click a scope to mute/unmute), a 40-band LED FFT spectrum analyzer with falling peak caps, and a mid/side stereo vectorscope with phase correlation meter; click the deck \`SCOPE\` box on any screen to flip it to a mini spectrum. Ported from ShAIWhisperer's community fork (MIT) — thank you!
           - **Clean, transparent audio output:** replaced the old waveshaping soft limiter (which coloured multi-channel songs above 0.8) with a stereo-linked lookahead peak limiter — 2 ms lookahead, 0.98 ceiling, 80 ms release, fully linear below the ceiling — for clean live playback, WAV/pattern exports and CLI renders
           - **Smooth continuous playback follow:** the whole pattern grid now scrolls continuously in pixel steps using sub-row playback progress; a soft translucent red playhead band glides smoothly instead of jumping rows
           - **Playhead illumination:** rows, row numbers and every cell column (note, instrument, volume and effect) brighten smoothly toward warm golden-cream light as they pass through the band; unplayed rows are dimmed 20% during playback for contrast; pausing/stopping snaps the view to the exact row line and restores the yellow selected-row highlight
@@ -451,6 +452,7 @@ jobs:
           - FX Assist effect picker/editor, instrument and sample editors
           - Non-destructive Song Arranger / Pattern Matrix and native \`.loomtrak\` projects
           - Live Jam clip launcher, pause/resume, Song Info, guided tutorial
+          - Visualizer: channel scopes, 40-band spectrum and stereo vectorscope
           - XM/MOD/WAV export (WAV export with background progress and cancel)
 
           See \`README.md\`, \`docs/USER_GUIDE.md\`, and \`docs/REFERENCE.md\` for usage,

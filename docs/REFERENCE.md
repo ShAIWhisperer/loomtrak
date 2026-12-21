@@ -16,7 +16,7 @@ details, test coverage and known differences from the original trackers.
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
 2. [Controls](#controls) — global keys, contextual help, MIDI keyboard, tutorial, Song Info, dual engine,
    pattern editing, FX Assist, instruments/samples, Orders, Song Arranger,
-   Live Jam and the [Master FX rack](#master-fx-rack-ctrlb--mixer-fx)
+   Live Jam and the [Master FX rack](#master-fx-rack-ctrlb-mixer-fx)
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
 4. [ProTracker MOD support](#protracker-mod-support) — loading, playback and
    [4-channel MOD export](#protracker-mod-export)
@@ -110,7 +110,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `F1` | Toggle contextual visual help for the current screen or dialog (top-bar `? HELP F1` and dialog `?` buttons do the same) |
 | `F2` / `F3` / `F4` / `F12` | Pattern editor / Instrument editor / Sample editor / Orders & song settings |
 | `Ctrl+J` or the `JAM` tab | Live Jam clip launcher |
-| `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), spectrum analyzer, stereo vectorscope/correlation, CRT controls |
+| `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), 40-band spectrum analyzer, stereo vectorscope/correlation, CRT controls; click the deck `SCOPE` box to flip it to a mini spectrum |
 | `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
 | `Ctrl+B` or the mixer `FX` button | Open the **Master FX** rack (filter, bitcrusher, delay, reverb on the master output and WAV exports); `Ctrl+B` again closes it |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |

@@ -257,7 +257,8 @@ The suite covers XM/MOD/WAV parsers and round-trips, pattern machinery
 playback, pattern editing and block operations, playback follow, dual-engine
 toggle, FX Assist mapping and UI flow, instrument/sample editing, Live Jam,
 Arranger lanes and `.loomtrak` projects, pause/resume, Song Info, guided
-tutorial, contextual help topics/maps/dialog `?`/navigation, interactive
+tutorial, contextual help topics/maps/dialog `?`/navigation, visualizer FFT/
+scopes/spectrum, interactive
 scrollbars, mixer volume/master scaling and fader drag/reset, Launchkey
 mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
 mapping, single-pattern WAV export, sample-map paint/MAP ALL, instrument/sample
