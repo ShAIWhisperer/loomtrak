@@ -25,9 +25,6 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # GitHub's Apple Silicon runners are often short on capacity and the job
-    # can be cancelled before it starts; that must not fail the whole run.
-    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,11 +33,6 @@ jobs:
             os: ubuntu-22.04
             artifact: loomtrak-linux-x64
             exe: loomtrak
-          - name: macOS (Apple Silicon)
-            os: macos-latest
-            artifact: loomtrak-macos-arm64
-            exe: loomtrak
-            optional: true
           - name: Windows x64
             os: windows-latest
             artifact: loomtrak-windows-x64
@@ -81,5 +73,39 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # GitHub's Apple Silicon runners are often out of capacity: queued jobs get
+  # cancelled before they start, which marked every push as failed. macOS is
+  # therefore built only on demand ("Run workflow" on the Actions tab);
+  # tagged releases still build it in release.yml.
+  build-macos:
+    name: macOS (Apple Silicon)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          STAGE="dist/loomtrak-macos-arm64"
+          mkdir -p "$STAGE"
+          cp target/release/loomtrak README.md LICENSE "$STAGE/"
+          tar -C dist -czf dist/loomtrak-macos-arm64.tar.gz loomtrak-macos-arm64
+
+      - name: Upload build
+        uses: actions/upload-artifact@v6
+        with:
+          name: loomtrak-macos-arm64
+          path: dist/loomtrak-macos-arm64.tar.gz
           if-no-files-found: error
           retention-days: 14
