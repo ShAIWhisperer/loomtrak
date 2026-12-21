@@ -25,6 +25,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # GitHub's Apple Silicon runners are often short on capacity and the job
+    # can be cancelled before it starts; that must not fail the whole run.
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -37,6 +40,7 @@ jobs:
             os: macos-latest
             artifact: loomtrak-macos-arm64
             exe: loomtrak
+            optional: true
           - name: Windows x64
             os: windows-latest
             artifact: loomtrak-windows-x64
