@@ -1,11 +1,11 @@
 site_name: LoomTrak
-site_url: https://franticnick.github.io/loomtrak/
+site_url: https://shaiwhisperer.github.io/loomtrak/
 site_description: >-
   LoomTrak — a dual-engine retro tracker for FastTracker II XM and ProTracker
   MOD modules, built from scratch in Rust.
 site_author: LoomTrak contributors
-repo_url: https://github.com/franticnick/loomtrak
-repo_name: franticnick/loomtrak
+repo_url: https://github.com/ShAIWhisperer/loomtrak
+repo_name: ShAIWhisperer/loomtrak
 edit_uri: edit/main/docs/
 copyright: MIT licensed · © LoomTrak contributors
 docs_dir: docs
@@ -63,6 +63,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Play in your browser: https://shaiwhisperer.github.io/loomtrak/play/
   - User Guide: USER_GUIDE.md
   - MIDI & Launchkey: MIDI_AND_LAUNCHKEY.md
   - Reference: REFERENCE.md

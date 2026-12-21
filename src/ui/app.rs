@@ -1,8 +1,8 @@
 //! Application state, editing operations, file workflows and action dispatch.
 
+use crate::time::{Duration, Instant};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use crate::demo::build_demo_song;
 use crate::engine::master_fx::{FxModule, FxParam, FxPreset, MasterFxSettings};
@@ -4306,7 +4306,30 @@ impl App {
     }
 
     pub fn load_module_from(&mut self, path: &Path) {
-        match load_module(path) {
+        let result = load_module(path);
+        let fx = crate::project::read_project_master_fx(path);
+        self.adopt_loaded_module(result, fx, Some(path), &path.display().to_string());
+    }
+
+    /// Load a module from in-memory bytes (browser file picker / drag & drop).
+    pub fn load_module_data(&mut self, label: &str, data: &[u8]) {
+        let result = crate::load_module_bytes(data);
+        let fx = if crate::project::is_project_data(data) {
+            crate::project::parse_project_master_fx(data)
+        } else {
+            None
+        };
+        self.adopt_loaded_module(result, fx, None, label);
+    }
+
+    fn adopt_loaded_module(
+        &mut self,
+        result: crate::error::Result<Module>,
+        master_fx: Option<crate::engine::master_fx::MasterFxSettings>,
+        path: Option<&Path>,
+        label: &str,
+    ) {
+        match result {
             Ok(module) => {
                 let name = module.name.clone();
                 {
@@ -4316,11 +4339,11 @@ impl App {
                     eng.set_module(module);
                     // Projects remember the master FX rack; XM/MOD files and
                     // older projects keep the current (session) rack.
-                    if let Some(fx) = crate::project::read_project_master_fx(path) {
+                    if let Some(fx) = master_fx {
                         eng.set_master_fx(fx);
                     }
                 }
-                if let Some(parent) = path.parent() {
+                if let Some(parent) = path.and_then(|p| p.parent()) {
                     if !parent.as_os_str().is_empty() {
                         self.last_dir = parent.to_path_buf();
                     }
@@ -4347,7 +4370,7 @@ impl App {
                 self.num_edit = None;
                 self.clamp_all();
                 let shown = if name.is_empty() {
-                    path.display().to_string()
+                    label.to_string()
                 } else {
                     name
                 };
@@ -4502,6 +4525,10 @@ impl App {
     /// playback/editing can continue conceptually and cancelling never leaves
     /// a partial destination file.
     pub fn start_wav_export(&mut self, path: PathBuf) {
+        if cfg!(target_arch = "wasm32") {
+            self.set_status("WAV export needs the desktop app (browser build)");
+            return;
+        }
         let (module, mix) = {
             let eng = self.lock();
             (eng.module.clone(), eng.mix_snapshot())
@@ -4520,6 +4547,10 @@ impl App {
 
     /// Render only the currently selected pattern/order slot to WAV.
     pub fn start_pattern_wav_export(&mut self, path: PathBuf) {
+        if cfg!(target_arch = "wasm32") {
+            self.set_status("WAV export needs the desktop app (browser build)");
+            return;
+        }
         let (module, mix, pat_idx) = {
             let eng = self.lock();
             let pat_idx = self.current_pattern_index(&eng.module);

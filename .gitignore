@@ -28,3 +28,7 @@ Thumbs.db
 # Python bytecode (MkDocs hook)
 __pycache__/
 *.pyc
+
+# Browser build output
+/web/target/
+/web/dist/

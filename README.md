@@ -5,7 +5,7 @@
 **A dual-engine retro tracker for FastTracker II XM and ProTracker MOD modules — built from scratch in Rust.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
+[![Documentation](https://img.shields.io/badge/docs-shaiwhisperer.github.io%2Floomtrak-blue.svg)](https://shaiwhisperer.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
 [![Tests: 167 passing](https://img.shields.io/badge/tests-167%20passing-brightgreen.svg)](#testing)
@@ -30,13 +30,16 @@ oscilloscopes, an LED spectrum analyzer and a stereo vectorscope:
 
 ![The VIS screen through the ARCADE CRT look](assets/screenshots/crt-arcade.jpg)
 
-**Full documentation site:** **[franticnick.github.io/loomtrak](https://franticnick.github.io/loomtrak/)** —
+**Full documentation site:** **[shaiwhisperer.github.io/loomtrak](https://shaiwhisperer.github.io/loomtrak/)** —
 including the complete [MIDI & Launchkey Mini MK3 guide](docs/MIDI_AND_LAUNCHKEY.md).
 
 **Jump to:** [Quick start](#quick-start) · [Features](#whats-inside) ·
 [Screenshots](#screenshots) · [Documentation](#documentation) ·
 [Building](#building-from-source) · [CLI](#command-line) · [Testing](#testing) ·
 [License & terms](#license-terms-and-third-party-software)
+
+**▶ Play it in your browser: [shaiwhisperer.github.io/loomtrak/play](https://shaiwhisperer.github.io/loomtrak/play/)**
+(no install; WAV export, saving and MIDI need the desktop app)
 
 ---
 
@@ -290,7 +293,7 @@ picker, file dialogs and more).
 
 | Document | What it covers |
 |---|---|
-| [Documentation website](https://franticnick.github.io/loomtrak/) | Searchable GitHub Pages site built with MkDocs Material: home, User Guide, MIDI & Launchkey, Reference, Help & Tutorial, Building & CLI, Project & License. |
+| [Documentation website](https://shaiwhisperer.github.io/loomtrak/) | Searchable GitHub Pages site built with MkDocs Material: home, User Guide, MIDI & Launchkey, Reference, Help & Tutorial, Building & CLI, Project & License. |
 | [Quick start](#quick-start) | Install prerequisites, build in two commands, first 60 seconds in the app. |
 | [User Guide](docs/USER_GUIDE.md) | Friendly walkthrough from first launch to arranging, jamming and exporting, with workflow recipes and a key-reference table. |
 | [MIDI & Launchkey Mini MK3](docs/MIDI_AND_LAUNCHKEY.md) | Exhaustive MIDI keyboard + Launchkey integration guide: every message, preview/step/live-record rule, sustain, pads, LED colors, knobs, Shift modifiers and troubleshooting. |
@@ -303,7 +306,7 @@ picker, file dialogs and more).
 | [Third-party notices](THIRD_PARTY.md) | Full dependency inventory (all 156 lockfile packages + the 41 in the Linux build), licenses, system libraries and references. |
 | [License texts](THIRD_PARTY_LICENSES.md) | Verbatim license/notice files from the pinned third-party crates. |
 
-> **Documentation website:** [franticnick.github.io/loomtrak](https://franticnick.github.io/loomtrak/)
+> **Documentation website:** [shaiwhisperer.github.io/loomtrak](https://shaiwhisperer.github.io/loomtrak/)
 > is built with MkDocs Material from the Markdown sources in `docs/` and deployed
 > by `.github/workflows/docs.yml`. For first-time publishing, open
 > **Settings → Pages → Build and deployment** and set **Source** to

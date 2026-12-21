@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoomTrak in the browser</title>
+<meta name="claude:search" content="LoomTrak, a retro FastTracker II / ProTracker style music tracker running in the browser through WebAssembly. Play the built-in demo song, edit patterns with the keyboard, load your own XM or MOD modules, and watch channel oscilloscopes and a spectrum analyzer through a curved, scanlined CRT monitor effect. A chiptune and demoscene style music editor.">
+<style>
+:root{color-scheme:dark;--bg:#07070c;--case:#1b1b24;--case2:#26263a;--ink:#d8dcff;--dim:#8a8fb8;--accent:#55ffff;--hot:#ff55ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(ellipse at 50% 0%,#15152a 0%,var(--bg) 70%);color:var(--ink);font:16px/1.45 ui-monospace,Menlo,Consolas,monospace;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:12px}
+h1{font-size:44px;line-height:1.05;margin:0;color:var(--accent);font-weight:400;text-shadow:0 0 12px #55ffff66}
+header p{margin:0;color:var(--dim);font-size:20px}
+.case{background:linear-gradient(180deg,var(--case2),var(--case));border-radius:22px;padding:18px 18px 12px;box-shadow:0 20px 60px #000c,inset 0 1px 0 #ffffff14}
+.screen{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:16/9;box-shadow:inset 0 0 0 2px #000,0 0 0 1px #33334a}
+canvas{display:block;width:100%;height:100%;outline:none;cursor:crosshair;image-rendering:auto}
+canvas.flat{image-rendering:pixelated}
+#power{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle,#0b1030 0%,#000 75%);border:0;color:var(--ink);cursor:pointer;font:inherit}
+#power span{display:block;text-align:center}
+#power b{display:block;font-size:56px;color:var(--accent);font-weight:400;text-shadow:0 0 18px #55ffffaa}
+#power i{font-style:normal;font-size:24px;color:var(--dim)}
+#power:focus-visible{outline:3px solid var(--hot);outline-offset:-6px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+button.k,label.k{font:inherit;font-size:22px;min-height:44px;padding:6px 16px;border-radius:10px;border:1px solid #44446a;background:#11111c;color:var(--ink);cursor:pointer}
+button.k:hover,label.k:hover{border-color:var(--accent);color:var(--accent)}
+button.k:focus-visible,label.k:focus-within{outline:3px solid var(--hot);outline-offset:2px}
+label.k input{position:absolute;width:1px;height:1px;opacity:0}
+.led{display:inline-block;width:10px;height:10px;border-radius:50%;background:#333;margin-right:8px;vertical-align:middle}
+.led.on{background:#55ff7a;box-shadow:0 0 10px #55ff7a}
+#status{margin-left:auto;color:var(--dim);font-size:20px}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 18px;margin:16px 4px 0;color:var(--dim);font-size:20px}
+.keys b{color:var(--ink);font-weight:400}
+.note{margin:14px 4px 0;color:#6d7299;font-size:18px}
+.drop .screen{box-shadow:0 0 0 3px var(--hot)}
+@media(max-width:600px){h1{font-size:34px}.case{padding:10px;border-radius:14px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>LoomTrak</h1>
+    <p>a dual-engine XM / MOD tracker, running in your browser</p>
+  </header>
+  <div class="case" id="case">
+    <div class="screen">
+      <canvas id="screen" width="960" height="540" tabindex="0" aria-label="LoomTrak tracker screen"></canvas>
+      <button id="power" type="button"><span><b>&#9211; POWER ON</b><i id="powerhint">click to start the tracker and sound</i></span></button>
+    </div>
+    <div class="bar">
+      <button class="k" id="play" type="button"><span class="led" id="playled"></span>Play / Stop</button>
+      <label class="k">Load XM / MOD&hellip;<input id="file" type="file" accept=".xm,.mod,.loomtrak"></label>
+      <button class="k" id="crt" type="button">CRT: ARCADE</button>
+      <button class="k" id="full" type="button">Fullscreen</button>
+      <span id="status">loading&hellip;</span>
+    </div>
+  </div>
+  <div class="keys">
+    <span><b>F5</b> play song &middot; <b>F8</b> stop</span>
+    <span><b>F1</b> help for this screen</span>
+    <span><b>Ctrl+K</b> visualizer &middot; <b>Ctrl+G</b> CRT &middot; <b>Ctrl+B</b> FX rack</span>
+    <span><b>F2 F3 F4 F12</b> editors &middot; <b>Ctrl+J</b> jam</span>
+    <span><b>Z S X D C&hellip;</b> play notes (piano keys)</span>
+    <span><b>Space</b> edit mode &middot; arrows move</span>
+  </div>
+  <p class="note">Click the screen first so it gets your keyboard. Drop an .xm or .mod file on the screen to play it. The browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself, and saving and WAV export need the desktop app.</p>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>
