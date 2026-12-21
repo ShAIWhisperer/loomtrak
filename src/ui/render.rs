@@ -1,5 +1,6 @@
 //! Screen rendering for the tracker UI, written into a 960x540 logical framebuffer.
 
+use crate::chipsynth;
 use crate::engine::master_fx::{FxModule, FxParam, FxPreset, MasterFxSettings};
 use crate::engine::{Engine, PlayMode, MAX_CHANNEL_VOLUME, MAX_MASTER_VOLUME, SCOPE_LEN};
 use crate::model::*;
@@ -6014,6 +6015,15 @@ fn draw_pattern_tools_modal(
     );
 }
 
+fn sound_model_color(model: synth::SoundModel) -> u32 {
+    match model {
+        synth::SoundModel::Synth => LCYAN,
+        synth::SoundModel::Drum => YELLOW,
+        synth::SoundModel::Fx => LMAGENTA,
+        synth::SoundModel::Chip => LGREEN,
+    }
+}
+
 fn draw_sound_lab_modal(
     f: &mut Frame,
     app: &App,
@@ -6037,23 +6047,54 @@ fn draw_sound_lab_modal(
     );
     modal_frame(f, spots, x, y, w, h, &title);
 
-    // Preset list.
+    // Category tabs (SYNTH / DRUM / FX / CHIP) above the preset list.
     let lx = x + 10;
-    let ly = y + 24;
     let lw = 190;
-    let row_h = 19;
-    let count = synth::preset_count();
+    let tab_w = (lw - 6) / 4;
+    for (ti, model) in synth::SoundModel::ALL.iter().enumerate() {
+        let tx = lx + ti as i32 * (tab_w + 2);
+        let active = *model == state.model();
+        let col = sound_model_color(*model);
+        f.fill(
+            tx,
+            y + 24,
+            tab_w,
+            16,
+            if active { CURSOR_BG } else { 0x000008 },
+        );
+        f.rect(
+            tx,
+            y + 24,
+            tab_w,
+            16,
+            if active { YELLOW } else { PANEL_LINE_DIM },
+        );
+        let label = model.label();
+        let lw_px = label.len() as i32 * 8;
+        f.text(
+            tx + (tab_w - lw_px) / 2,
+            y + 28,
+            label,
+            if active { YELLOW } else { col },
+        );
+        spot(spots, tx, y + 24, tab_w, 16, Action::SoundLabCategory(ti));
+    }
+
+    // Preset list: the presets of the current category.
+    let ly = y + 44;
+    let list_h = (y + h - 38) - ly;
+    let indices: Vec<usize> = (0..synth::preset_count())
+        .filter(|&i| synth::preset_info(i).model == state.model())
+        .collect();
+    let count = indices.len().max(1);
+    let row_h = (list_h / count as i32).clamp(12, 19);
     f.fill(lx, ly, lw, count as i32 * row_h, 0x000008);
     f.rect(lx, ly, lw, count as i32 * row_h, PANEL_LINE);
-    for i in 0..count {
+    for (row, &i) in indices.iter().enumerate() {
         let info = synth::preset_info(i);
-        let ry = ly + i as i32 * row_h;
+        let ry = ly + row as i32 * row_h;
         let selected = i == state.preset_index;
-        let model_col = match info.model {
-            synth::SoundModel::Synth => LCYAN,
-            synth::SoundModel::Drum => YELLOW,
-            synth::SoundModel::Fx => LMAGENTA,
-        };
+        let model_col = sound_model_color(info.model);
         f.fill(
             lx + 1,
             ry,
@@ -6061,7 +6102,7 @@ fn draw_sound_lab_modal(
             row_h - 1,
             if selected {
                 CURSOR_BG
-            } else if i % 2 == 0 {
+            } else if row % 2 == 0 {
                 0x000C1C
             } else {
                 PANEL_BG
@@ -6074,11 +6115,12 @@ fn draw_sound_lab_modal(
             row_h - 1,
             if selected { YELLOW } else { PANEL_LINE_DIM },
         );
-        f.text(
+        f.text_lim(
             lx + 6,
-            ry + 5,
+            ry + (row_h - 9) / 2,
             &format!("{:02} {}", i + 1, info.name),
             if selected { YELLOW } else { model_col },
+            23,
         );
         spot(
             spots,
@@ -6097,44 +6139,101 @@ fn draw_sound_lab_modal(
     let rh = 320;
     f.fill(rx, ry, rw, rh, PANEL_BG);
     f.rect(rx, ry, rw, rh, PANEL_LINE);
-    let model_col = match state.model() {
-        synth::SoundModel::Synth => LCYAN,
-        synth::SoundModel::Drum => YELLOW,
-        synth::SoundModel::Fx => LMAGENTA,
-    };
+    let model_col = sound_model_color(state.model());
+    let chip = state.model() == synth::SoundModel::Chip;
     f.text(rx + 10, ry + 6, state.preset_name(), YELLOW);
-    f.text_lim(rx + rw - 78, ry + 6, state.model().label(), model_col, 8);
+    let badge = if chip {
+        chipsynth::chip_name(state.params.chip.chip)
+    } else {
+        state.model().label()
+    };
+    f.text_lim(
+        rx + rw - 10 - badge.len() as i32 * 8,
+        ry + 6,
+        badge,
+        model_col,
+        10,
+    );
 
     // Waveform preview (generated from current parameters).
     let preview = synth::generate_sound(&state.params, state.preset_name());
+    let looped = preview.loop_type != LoopType::None;
+    let loop_range = looped.then(|| {
+        let ls = preview.loop_start as usize;
+        (ls, ls + preview.loop_length as usize)
+    });
     let wx = rx + 10;
     let wy = ry + 20;
     let ww = rw - 20;
     let wh = 68;
-    f.fill(wx, wy, ww, wh, SCOPE_BG);
-    f.rect(wx, wy, ww, wh, PANEL_LINE);
+    // CHIP shows the whole sample plus a zoom on two waveform cycles so the
+    // 4-bit steps and duty cycles are visible.
+    let zoom_w = if chip { 150 } else { 0 };
+    let main_w = if chip { ww - zoom_w - 6 } else { ww };
+    f.fill(wx, wy, main_w, wh, SCOPE_BG);
+    f.rect(wx, wy, main_w, wh, PANEL_LINE);
     draw_waveform_view(
         f,
         wx + 1,
         wy + 1,
-        ww - 2,
+        main_w - 2,
         wh - 2,
         &preview.data,
-        None,
+        if chip { loop_range } else { None },
         LCYAN,
         true,
     );
-    let loop_txt = if preview.loop_type == LoopType::None {
-        "ONE-SHOT"
+    let loop_txt = if !looped {
+        "ONE-SHOT".to_string()
+    } else if chip {
+        let (ls, le) = loop_range.unwrap_or((0, 0));
+        format!("LOOP {}-{}", ls, le)
     } else {
-        "LOOP"
+        "LOOP".to_string()
     };
-    f.text(
-        wx + 5,
-        wy + 4,
-        &format!("{} FR  {}", preview.data.len(), loop_txt),
-        0x6688AA,
-    );
+    let info_txt = format!("{} FR  {}", preview.data.len(), loop_txt);
+    if chip {
+        // Dense chip loops fill the view: keep the label readable.
+        f.text_lim_bg(wx + 5, wy + 4, &info_txt, 0x88AACC, SCOPE_BG, 40);
+    } else {
+        f.text(wx + 5, wy + 4, &info_txt, 0x6688AA);
+    }
+    if chip {
+        let zx = wx + main_w + 6;
+        f.fill(zx, wy, zoom_w, wh, SCOPE_BG);
+        f.rect(zx, wy, zoom_w, wh, PANEL_LINE);
+        let span = chipsynth::BASE_PERIOD * 2;
+        let len = preview.data.len();
+        let start = match loop_range {
+            Some((ls, _)) => ls,
+            None => (len / 8).min(len.saturating_sub(span)),
+        };
+        let end = (start + span).min(len);
+        if end > start {
+            let zoom: Vec<f32> = (start..start + span)
+                .map(|i| {
+                    // Wrap through the loop so short loops still fill the view.
+                    let i = match loop_range {
+                        Some((ls, le)) if i >= le && le > ls => ls + (i - ls) % (le - ls),
+                        _ => i.min(len - 1),
+                    };
+                    preview.data[i]
+                })
+                .collect();
+            draw_waveform_view(
+                f,
+                zx + 1,
+                wy + 1,
+                zoom_w - 2,
+                wh - 2,
+                &zoom,
+                None,
+                LGREEN,
+                true,
+            );
+        }
+        f.text_lim_bg(zx + 5, wy + 4, "2 CYCLES", 0x88AACC, SCOPE_BG, 10);
+    }
     let sample_count = ins.map(|i| i.samples.len()).unwrap_or(0);
     let ins_display = ins
         .map(|i| i.name.as_str())
@@ -6161,10 +6260,43 @@ fn draw_sound_lab_modal(
         66,
     );
 
-    // Parameter controls.
+    // Parameter controls. CHIP groups its parameters into pages; Tab walks
+    // through every control and flips pages as it goes.
     let controls = state.controls();
     let mut cy = ry + 112;
+    let active_page = state.active_page();
+    if chip {
+        let pages = state.pages();
+        let mut tx = rx + 10;
+        for &page in &pages {
+            let label = synth::CHIP_PAGES[page];
+            let tw = label.len() as i32 * 8 + 16;
+            let active = page == active_page;
+            f.fill(
+                tx,
+                cy - 4,
+                tw,
+                15,
+                if active { CURSOR_BG } else { 0x000008 },
+            );
+            f.rect(
+                tx,
+                cy - 4,
+                tw,
+                15,
+                if active { YELLOW } else { PANEL_LINE_DIM },
+            );
+            f.text(tx + 8, cy, label, if active { YELLOW } else { LGREEN });
+            spot(spots, tx, cy - 4, tw, 15, Action::SoundLabPage(page));
+            tx += tw + 4;
+        }
+        f.text(tx + 6, cy, "Tab: next field", 0x6688AA);
+        cy += 22;
+    }
     for (ci, ctrl) in controls.iter().enumerate() {
+        if chip && synth::chip_page(ctrl.param) != active_page {
+            continue;
+        }
         let active = ci == state.active_control;
         let prefix = if active { "> " } else { "  " };
         f.text_lim(
@@ -6174,7 +6306,7 @@ fn draw_sound_lab_modal(
             if active { YELLOW } else { LBLUE },
             24,
         );
-        let val_txt = synth::format_param(ctrl.param, state.params.get_param(ctrl.param));
+        let val_txt = state.params.format_param(ctrl.param);
         let plus_x = rx + rw - 26;
         let val_x = plus_x - 2 - 92;
         let minus_x = val_x - 2 - 14;
@@ -6212,6 +6344,26 @@ fn draw_sound_lab_modal(
             Action::SoundLabStep(ctrl.param.index(), 1),
         );
         cy += 18;
+    }
+    if chip {
+        // How the sample is tuned: C-4 plays the 33452 Hz render (REL +24).
+        f.text_lim(
+            rx + 10,
+            ry + rh - 30,
+            &format!(
+                "C-4 = {} Hz  REL {:+}  FT {:+}  {}",
+                chipsynth::CHIP_SR as u32,
+                preview.rel_note,
+                preview.finetune,
+                if looped {
+                    "seamless sustain loop"
+                } else {
+                    "one-shot"
+                }
+            ),
+            0x6688AA,
+            64,
+        );
     }
     if !state.message.is_empty() {
         f.text_lim(rx + 10, ry + rh - 14, &state.message, LRED, 64);
@@ -6256,7 +6408,7 @@ fn draw_sound_lab_modal(
     f.text(
         x + 12,
         y + h - 12,
-        "Up/Dn preset Tab field L/R adjust Enter=ADD Shift+Enter=REPLACE Space=preview R=reseed",
+        "Up/Dn preset PgUp/Dn type Tab field L/R adjust Enter=ADD Shift+Enter=REPLACE Space=play",
         0x88AACC,
     );
 }

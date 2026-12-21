@@ -93,7 +93,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
 | `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
 | `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis` |
 | `--crt LOOK` | CRT display look for this session: `off`, `clean`, `arcade` (overrides the saved look; with `--screenshot` the PPM is 1920×1080 through the CRT) |
-| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
+| `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `soundlab-chip`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
 | `--no-midi` | Do not connect MIDI input ports |
 | `--scale 1\|2` | Initial window scale: `1` = 960×540, `2` = 1920×1080 (default 2; default **1 on Linux ARM64**); the window is freely resizable with aspect-fit scaling |
@@ -247,7 +247,7 @@ thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.
 ## Testing
 
 ```bash
-cargo test               # 170 tests: 101 library unit + 69 UI integration
+cargo test               # 205 tests: 130 library unit + 75 UI integration
 cargo test --release
 cargo build --release
 ```

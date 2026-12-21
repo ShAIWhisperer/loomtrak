@@ -35,6 +35,10 @@ pub struct WebTracker {
     held: Vec<Key>,
     shift: bool,
     ctrl: bool,
+    /// Modifiers that were held when a key in `pressed` went down. A quick
+    /// Ctrl+key tap can be released before the next frame reads `ctrl`.
+    shift_latched: bool,
+    ctrl_latched: bool,
     /// Pointer position in canvas CSS pixels plus the canvas CSS size.
     pointer: (f32, f32, f32, f32),
     left_down: bool,
@@ -66,6 +70,8 @@ impl WebTracker {
             held: Vec::new(),
             shift: false,
             ctrl: false,
+            shift_latched: false,
+            ctrl_latched: false,
             pointer: (-1.0, -1.0, 1.0, 1.0),
             left_down: false,
             right_down: false,
@@ -99,6 +105,10 @@ impl WebTracker {
             Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown
         );
         if !repeat || repeats {
+            if !is_modifier(key) {
+                self.ctrl_latched |= self.ctrl;
+                self.shift_latched |= self.shift;
+            }
             self.pressed.push(key);
         }
         true
@@ -208,7 +218,9 @@ impl WebTracker {
             self.app.crt.curve_k(),
         );
         let pressed = std::mem::take(&mut self.pressed);
-        self.app.handle_keys(&pressed, self.shift, self.ctrl);
+        let shift = self.shift || std::mem::take(&mut self.shift_latched);
+        let ctrl = self.ctrl || std::mem::take(&mut self.ctrl_latched);
+        self.app.handle_keys(&pressed, shift, ctrl);
         self.app.update_preview_hold(&self.held);
 
         // Replay button transitions in order so a quick click that went down
@@ -293,6 +305,20 @@ impl WebTracker {
             right[i] = self.mix[i * 2 + 1];
         }
     }
+}
+
+fn is_modifier(key: Key) -> bool {
+    matches!(
+        key,
+        Key::LeftShift
+            | Key::RightShift
+            | Key::LeftCtrl
+            | Key::RightCtrl
+            | Key::LeftSuper
+            | Key::RightSuper
+            | Key::LeftAlt
+            | Key::RightAlt
+    )
 }
 
 /// Map a DOM `KeyboardEvent.code` to the minifb key LoomTrak's input code uses.

@@ -3,6 +3,7 @@
 //! converting them into the XM-shaped song model.
 
 pub mod audio;
+pub mod chipsynth;
 pub mod demo;
 pub mod engine;
 pub mod error;

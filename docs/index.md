@@ -85,8 +85,8 @@ discoverable.
 
     ---
 
-    Design mono samples offline with Synth, Drum and FX models, preview them
-    raw or from MIDI, and Add/Replace them into instruments. The framed 96-note
+    Design mono samples offline with Synth, Drum, FX and CHIP (NES 2A03, C64
+    SID, 4-bit wavetable) models, preview them raw or from MIDI, and Add/Replace them into instruments. The framed 96-note
     sample map supports click-cycle, drag-paint and **MAP ALL**, with
     New/Duplicate/Move instrument buttons. The 28-instrument Starter Kit provides drums,
     basses, leads, pads and FX — all procedural.

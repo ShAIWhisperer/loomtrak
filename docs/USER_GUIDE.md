@@ -561,10 +561,15 @@ snapshot.
   external audio assets. From a terminal, `loomtrak samplepack DIR` exports the
   same kit as mono WAV files plus a loadable `starter.xm`.
 - **Sound Lab (`Ctrl+Shift+D` or the `Sound Lab` header button):** an offline
-  sample designer with 15 presets across three models:
+  sample designer with 33 presets across four categories, picked with the
+  **SYNTH / DRUM / FX / CHIP** tabs above the list (or `PgUp`/`PgDn`):
   - *Synth:* Sub Sine, Saw Bass, Pulse Lead, Chip Square, Synth Pluck, Soft Bell
   - *Drum:* Kick, Snare, Clap, Hat, Tom
   - *FX:* Riser, Downlifter, Noise Sweep, Laser
+  - *Chip:* NES Pulse Lead 25%, NES Thin Pulse 12.5%, NES Triangle Bass, NES
+    Noise Hat, NES Noise Snare, NES Metal Snare, 8-bit Kick, Laser Zap, Chip Arp
+    Major, Chip Arp Minor, SID PWM Lead, SID Filter Bass, SID Saw Brass, SID
+    Saw+Tri Lead, SID Noise Snare, GB Wave Bass, Wavetable Bell, Wave Morph Organ
 
   Use `Up`/`Down` (or click) to choose a preset, `Tab` to switch controls,
   `Left`/`Right` (or the `-`/`+` buttons; hold `Shift` for 5× steps) to edit,
@@ -588,6 +593,31 @@ snapshot.
   - *Drum:* Pitch Start/End (Hz), Pitch Decay, Length, Body Decay, Noise Mix,
     Noise Decay, Noise Tone, Click, Seed.
   - *FX:* Duration, Start Hz, End Hz, Tone Mix, Noise Filter, Seed.
+  - *Chip:* authentic 8-bit voices rendered as samples, with parameters on
+    **TONE / ENV / FILTER / MOD** page tabs (click a tab or just keep pressing
+    `Tab` — the page flips as you go; only the controls that apply to the chosen
+    chip and waveform are shown):
+    - **NES 2A03** — pulse with the hardware 12.5/25/50/75% duty sequences, the
+      32-step 4-bit stepped triangle (no volume control, just like the real
+      chip), and LFSR noise in long (32767-step) or short 93-step "metallic"
+      mode at the NTSC noise period rates (`Noise Rate` $0–$F). Volume 1–15,
+      hardware-style Decay (one 4-bit step every n/240 s) down to a Sustain
+      level, and a 4-bit Volume toggle for stepped or smooth fades.
+    - **C64 SID** — pulse with Pulse Width and a PWM sweep (Depth/Rate), saw,
+      triangle, 23-bit LFSR noise and the AND-combined SAW+TRI, PULSE+TRI and
+      PULSE+SAW waveforms; SID-table Attack/Decay/Sustain/Release; a resonant
+      LOW/BAND/HIGH-PASS filter whose cutoff sweeps from Cutoff to Cutoff End.
+    - **WAVETABLE** (Game Boy / Namco style) — 32-step 4-bit tables (SINE,
+      TRIANGLE, SAW, SQUARE, PULSE 25%, BELL, ORGAN, BASS) with optional
+      morphing to a second table (one-shots morph once, loops ping-pong).
+    - **MOD page** for every chip — baked Arpeggio (0-4-7 major, 0-3-7 minor,
+      octave, fifth, sus, dim, 7th…) at 1–12 frames per step, Pitch Sweep
+      (±48 semitones gliding onto the note — kicks and lasers) and Vibrato.
+
+    Chip samples play **in tune at C-4** (they render at 33452 Hz with relative
+    note +24 and a small finetune shown as `FT` under the controls), and
+    sustained sounds loop on exact waveform/modulation cycles so held notes
+    never click. The waveform view marks the loop and adds a 2-cycle zoom.
 
   Generated samples are ordinary mono XM samples; Add appends as the next
   sample slot (auto-mapping all notes when it becomes sample `00` of an empty
@@ -872,7 +902,7 @@ loomtrak version                                      Show version
 ```
 
 GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders|arranger|jam|help|tutorial`,
-`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|help`,
+`--dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|soundlab-chip|lanepicker|info|audio|help`,
 `--mute-audio`, `--scale 1|2`.
 
 ---

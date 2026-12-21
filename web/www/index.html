@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LoomTrak in the browser</title>
-<meta name="claude:search" content="LoomTrak, a retro FastTracker II / ProTracker style music tracker running in the browser through WebAssembly. Play the built-in demo song, edit patterns with the keyboard, load your own XM or MOD modules, and watch channel oscilloscopes and a spectrum analyzer through a curved, scanlined CRT monitor effect. A chiptune and demoscene style music editor.">
+<meta name="claude:search" content="LoomTrak, a retro FastTracker II / ProTracker style music tracker running in the browser through WebAssembly. Play the built-in demo song, edit patterns with the keyboard, load your own XM, MOD, S3M or IT modules, and watch channel oscilloscopes and a spectrum analyzer through a curved, scanlined CRT monitor effect. A chiptune and demoscene style music editor.">
 <style>
 :root{color-scheme:dark;--bg:#07070c;--case:#1b1b24;--case2:#26263a;--ink:#d8dcff;--dim:#8a8fb8;--accent:#55ffff;--hot:#ff55ff}
 *{box-sizing:border-box;min-width:0}
@@ -43,7 +43,7 @@ label.k input{position:absolute;width:1px;height:1px;opacity:0}
 <main>
   <header>
     <h1>LoomTrak</h1>
-    <p>a dual-engine XM / MOD tracker, running in your browser</p>
+    <p>a retro XM / MOD tracker that also opens S3M and IT, running in your browser</p>
   </header>
   <div class="case" id="case">
     <div class="screen">
@@ -52,7 +52,7 @@ label.k input{position:absolute;width:1px;height:1px;opacity:0}
     </div>
     <div class="bar">
       <button class="k" id="play" type="button"><span class="led" id="playled"></span>Play / Stop</button>
-      <label class="k">Load XM / MOD&hellip;<input id="file" type="file" accept=".xm,.mod,.loomtrak"></label>
+      <label class="k">Load module&hellip;<input id="file" type="file" accept=".xm,.mod,.s3m,.it,.loomtrak"></label>
       <button class="k" id="crt" type="button">CRT: ARCADE</button>
       <button class="k" id="full" type="button">Fullscreen</button>
       <span id="status">loading&hellip;</span>
@@ -66,7 +66,7 @@ label.k input{position:absolute;width:1px;height:1px;opacity:0}
     <span><b>Z S X D C&hellip;</b> play notes (piano keys)</span>
     <span><b>Space</b> edit mode &middot; arrows move</span>
   </div>
-  <p class="note">Click the screen first so it gets your keyboard. Drop an .xm or .mod file on the screen to play it. The browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself, and saving and WAV export need the desktop app.</p>
+  <p class="note">Click the screen first so it gets your keyboard. Drop an .xm, .mod, .s3m or .it file on the screen to play it. The browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself, and saving and WAV export need the desktop app.</p>
 </main>
 <script type="module" src="main.js"></script>
 </body>

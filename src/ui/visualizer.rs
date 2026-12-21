@@ -481,8 +481,8 @@ fn draw_vectorscope(f: &mut Frame, app: &App, eng: &Engine, x: i32, y: i32, w: i
         let rf = r as f32;
         for i in 0..n {
             // Mid/side rotation: mono content draws a vertical line.
-            let side = (right[i] - left[i]) * 0.7071;
-            let mid = (left[i] + right[i]) * 0.7071;
+            let side = (right[i] - left[i]) * std::f32::consts::FRAC_1_SQRT_2;
+            let mid = (left[i] + right[i]) * std::f32::consts::FRAC_1_SQRT_2;
             let px = cx + (side.clamp(-1.0, 1.0) * rf) as i32;
             let py = cy - (mid.clamp(-1.0, 1.0) * rf) as i32;
             let age = i as f32 / n as f32;
