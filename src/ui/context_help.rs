@@ -659,7 +659,7 @@ static FILE_BLOCKS: &[HelpBlock] = &[
 static FILE_ITEMS: &[HelpItem] = &[
     i("Header", "Title tells you the mode (open, save, export, import). `?` or F1 opens this help; F1/Esc closes help only."),
     i("Current directory", "Shows the folder being browsed. Up button or Backspace moves to the parent directory."),
-    i("File list", "Directories show [DIR]; xm/mod/loomtrak or wav files by mode. Click or use arrows/PgUp/PgDn; scrollbar drags."),
+    i("File list", "Directories show [DIR]; xm/mod/s3m/it/loomtrak or wav files by mode. Click or use arrows/PgUp/PgDn; scrollbar drags."),
     i("Filename field", "Save/export modes: press Tab to focus, type the filename; Tab returns to the list; existing files ask to overwrite."),
     i("Hint / error", "Contextual instructions or validation error. Check the target folder and filename extension."),
     i("Footer buttons", "Up goes to parent; confirm button (Open/Import/Save/Export) or Enter executes; Cancel or Esc closes."),
@@ -1037,7 +1037,7 @@ static MESSAGE_KEYS: &[HelpKey] = &[
 // Topic lookup
 // ---------------------------------------------------------------------------
 
-static FILE_OPEN_SUMMARY: &str = "Pick an XM, MOD or .loomtrak file to load. Folders open with Enter or click; unsaved changes are confirmed before replacing the song.";
+static FILE_OPEN_SUMMARY: &str = "Pick an XM, MOD, S3M, IT or .loomtrak file to load. S3M/IT are converted on load and save as XM. Folders open with Enter or click; unsaved changes are confirmed first.";
 static FILE_SAVE_SUMMARY: &str = "Save the song as standard FastTracker II XM 1.04. Enter a filename; saving over an existing file asks for confirmation.";
 static FILE_PROJECT_SUMMARY: &str = "Save a native .loomtrak project containing the XM data plus the non-destructive Song Arranger matrix.";
 static FILE_WAV_SUMMARY: &str = "Choose the destination filename for a 44.1 kHz 16-bit stereo WAV mixdown. Rendering runs on a background thread with progress.";
@@ -1121,7 +1121,7 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
         },
         HelpTarget::FileOpen => HelpTopic {
             title: "OPEN MODULE / PROJECT",
-            tagline: "Load XM, MOD or .loomtrak",
+            tagline: "Load XM, MOD, S3M, IT or .loomtrak",
             summary: FILE_OPEN_SUMMARY,
             blocks: FILE_BLOCKS,
             items: FILE_ITEMS,

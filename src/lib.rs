@@ -1,13 +1,17 @@
 //! LoomTrak: a dual-engine retro tracker (XM + ProTracker MOD) written in Rust.
+//! It also opens Scream Tracker 3 (S3M) and Impulse Tracker (IT) modules by
+//! converting them into the XM-shaped song model.
 
 pub mod audio;
 pub mod demo;
 pub mod engine;
 pub mod error;
+pub mod it;
 pub mod midi;
 pub mod model;
 pub mod modfile;
 pub mod project;
+pub mod s3m;
 pub mod starter;
 pub mod synth;
 pub mod ui;
@@ -20,32 +24,56 @@ use std::path::Path;
 use error::{Ft2Error, Result};
 use model::Module;
 
-/// Load an XM, MOD or native LoomTrak project module, sniffing the file content
-/// rather than trusting only the extension.
+/// Load an XM, MOD, S3M, IT or native LoomTrak project module, sniffing the
+/// file content rather than trusting only the extension.
 pub fn load_module(path: &Path) -> Result<Module> {
+    load_module_with_notes(path).map(|(m, _)| m)
+}
+
+/// Like [`load_module`], but also returns notes about lossy conversions made
+/// while importing S3M/IT modules (empty for XM, MOD and projects).
+pub fn load_module_with_notes(path: &Path) -> Result<(Module, Vec<String>)> {
     let data = std::fs::read(path)?;
-    if project::is_project_data(&data) {
-        let mut m = project::parse_project(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
+    let (mut m, notes) = parse_module_bytes(&data).map_err(|e| match e {
+        Ft2Error::Format(msg) if msg == NOT_A_MODULE => Ft2Error::Format(format!(
+            "{}: not an XM, MOD, S3M or IT module",
+            path.display()
+        )),
+        other => other,
+    })?;
+    m.path = Some(path.to_path_buf());
+    m.modified = false;
+    Ok((m, notes))
+}
+
+const NOT_A_MODULE: &str = "not an XM, MOD, S3M or IT module";
+
+/// Parse module bytes of any supported format (content sniffing).
+pub fn parse_module_bytes(data: &[u8]) -> Result<(Module, Vec<String>)> {
+    if project::is_project_data(data) {
+        return Ok((project::parse_project(data)?, Vec::new()));
     }
     if data.len() >= 17 && &data[0..17] == b"Extended Module: " {
-        let mut m = xm::parse_xm(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
+        return Ok((xm::parse_xm(data)?, Vec::new()));
+    }
+    if it::is_it_data(data) {
+        return it::parse_it_with_notes(data);
+    }
+    if s3m::is_s3m_data(data) {
+        return s3m::parse_s3m_with_notes(data);
     }
     if data.len() >= 1084 {
-        let mut m = modfile::parse_mod(&data)?;
-        m.path = Some(path.to_path_buf());
-        m.modified = false;
-        return Ok(m);
+        return Ok((modfile::parse_mod(data)?, Vec::new()));
     }
-    Err(Ft2Error::Format(format!(
-        "{}: not an XM or MOD module",
-        path.display()
-    )))
+    Err(Ft2Error::Format(NOT_A_MODULE.into()))
+}
+
+/// Source format of a module file, judged by its extension (used to decide
+/// whether a quick save may overwrite it in place).
+pub fn path_is_native_save_format(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.eq_ignore_ascii_case("xm") || e.eq_ignore_ascii_case("loomtrak"))
+        .unwrap_or(false)
 }
 
 /// Save a module as standard XM. Any Song Arranger lane overrides are

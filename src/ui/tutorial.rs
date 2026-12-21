@@ -165,7 +165,7 @@ pub static STEPS: &[TutorialStep] = &[
         body: &[
             "The top-bar badge shows XM-LIN (FastTracker II linear periods) or PT-AMI (ProTracker/Amiga periods). Click it, or use Orders > Engine, to switch. XM files load XM-LIN; MOD files load PT-AMI.",
             "Only the pitch/period math changes: slides, vibrato and tone portamento respond differently because the period table changes. Timing, effects, envelopes, mixer and Jam are identical. Switch while stopped for clean A/B listening.",
-            "You have finished the tour! Press F1 for visual context help on any screen or dialog, open the MANUAL tab for the full key reference, or read docs/USER_GUIDE.md for recipes and deeper explanations. Load your own XM/MOD with F9, or keep experimenting with Neon Circuit.",
+            "You have finished the tour! Press F1 for visual context help on any screen or dialog, open the MANUAL tab for the full key reference, or read docs/USER_GUIDE.md for recipes and deeper explanations. Load your own XM/MOD/S3M/IT with F9, or keep experimenting with Neon Circuit.",
         ],
         try_it: &[
             "Click the XM-LIN / PT-AMI badge to compare both engines.",

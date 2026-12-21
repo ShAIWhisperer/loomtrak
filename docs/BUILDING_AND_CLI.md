@@ -85,7 +85,7 @@ playback, VU meters and scopes continue in a silent clock-driven mode.
 ## GUI options
 
 ```text
-loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
 ```
 
 | Option | Description |
@@ -118,9 +118,9 @@ strip, Mixer and Inspector visible on every screen.
 ## CLI commands
 
 ```text
-loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]   Open GUI
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]   Open GUI
 loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
-loomtrak info <FILE>                                  Print module metadata
+loomtrak info <FILE>                                  Print module metadata (+ S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
 loomtrak demo [OUT.xm]                                Write built-in demo XM
 loomtrak samplepack [DIR]                             Export Starter Kit WAVs + starter.xm

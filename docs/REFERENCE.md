@@ -20,20 +20,23 @@ details, test coverage and known differences from the original trackers.
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
 4. [ProTracker MOD support](#protracker-mod-support) — loading, playback and
    [4-channel MOD export](#protracker-mod-export)
-5. [Testing and verification](#testing-and-verification) — test coverage and
+5. [S3M and IT import](#s3m-and-it-import) — Scream Tracker 3 / Impulse
+   Tracker loading, effect conversion and what is approximated
+6. [Testing and verification](#testing-and-verification) — test coverage and
    compatibility cross-checks
-6. [Scope and known differences from the original trackers](#scope-and-known-differences-from-the-original-trackers)
+7. [Scope and known differences from the original trackers](#scope-and-known-differences-from-the-original-trackers)
 
 ---
 
 ## Command line
 
 ```text
-loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
                                              Open the tracker GUI (optionally with a module/project)
 loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
                                              Render a module to 16-bit stereo WAV
 loomtrak info <FILE>                         Print module, pattern and instrument details
+                                             (plus S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]      Export a module as 4-channel ProTracker MOD
 loomtrak demo [OUT.xm]                       Write the built-in "Neon Circuit" as XM
 loomtrak samplepack [DIR]                    Export Starter Kit WAV samples + starter.xm
@@ -286,8 +289,8 @@ overlay for the selected `--screen` in headless screenshots.
 ### Song info and author metadata
 
 Press `I` or click the module name in the top bar to open **Song Info**. It
-shows the module name, author/tracker field, format (`.xm`, `.mod`,
-`.loomtrak` or unsaved), source path and file size, modified state, frequency
+shows the module name, author/tracker field, format (`.xm`, `.mod`, `.s3m`,
+`.it`, `.loomtrak` or unsaved), source path and file size, modified state, frequency
 engine, channel count, speed/BPM, pattern/order counts, used instruments and
 samples, arranger lane overrides and estimated song length. **Rename Name**
 edits the 20-character module title; **Edit Author** edits the 20-character
@@ -297,7 +300,8 @@ XM has no dedicated author field: it stores a 20-character module name and a
 20-character tracker string, and many XM authors put their name in the tracker
 string. LoomTrak labels that field **Author/Tracker** and writes it back to the
 XM header and to `.loomtrak` projects. MOD files only store a 20-character
-title, so the loader marks their tracker as `MOD import`; editing it is kept in
+title, so the loader marks their tracker as `MOD import` (S3M and IT files
+are marked `S3M import` / `IT import`); editing it is kept in
 memory/projects only and is not written to exported `.mod` files (MOD has no
 field for it). From a terminal, `loomtrak info FILE` also prints module
 details including tracker, counts, speed/BPM, engine, duration, order list,
@@ -877,6 +881,123 @@ loss-aware and reports every conversion it made:
 - Export notes appear in a GUI dialog or on stderr from the CLI, and the written
   MOD is validated by the round-trip test suite and decodable by libopenmpt.
 
+## S3M and IT import
+
+Scream Tracker 3 (`.s3m`) and Impulse Tracker (`.it`) modules open everywhere
+a module can be opened: `loomtrak song.s3m`, `F9` in the GUI (the Open dialog
+lists `.xm`, `.mod`, `.s3m`, `.it` and `.loomtrak`), `loomtrak info`,
+`loomtrak render` and `loomtrak export-mod`. The file type is detected from its
+content (`SCRM` at offset 0x2C for S3M, `IMPM` at offset 0 for IT), not only the
+extension.
+
+LoomTrak's replayer is FastTracker II-style, so S3M/IT songs are **converted
+into the XM song model on load** (like MODs). After loading, the song plays,
+edits and renders like any XM, and it **saves as XM** (or as a `.loomtrak`
+project). Quick save (`Ctrl+S`) never writes XM data over the original
+`.s3m`/`.it`/`.mod` file: it opens *Save XM* with `<name>.xm` in the same
+folder instead. Song Info shows the source format (*Scream Tracker 3 S3M* /
+*Impulse Tracker IT*), the Author/Tracker field reads `S3M import` / `IT
+import`, and `loomtrak info` prints a list of **import notes** describing every
+lossy conversion that was made. Truncated or corrupt files are rejected with an
+error instead of being loaded partially.
+
+### What is read
+
+**S3M:** song name, order list (`+++` markers skipped, stops at `---`), initial
+speed, tempo and global volume, stereo/mono flag, channel settings (disabled
+channels are dropped; only channels that carry pattern data are kept and
+compacted, rounded up to an even count) and the default channel pan table,
+PCM instruments (8/16-bit, signed/unsigned per the file-format field, stereo
+mixed down to mono, forward loops, default volume, C2Spd), packed 64-row
+patterns with notes, note cuts, instruments, volumes and effects.
+
+**IT:** song name, order list, initial speed/tempo/global volume, linear/Amiga
+slide flag, stereo flag, channel panning (surround → centre; muted channels
+dropped; more than 32 used channels keeps the first 32), sample mode and
+instrument mode, IT 2.x and old IT 1.x instrument headers, the 120-key
+note→sample table, volume and panning envelopes (loop and sustain), fadeout,
+auto-vibrato, IT samples (8/16-bit, signed/unsigned, big-endian, delta,
+**IT 2.14 and IT 2.15 compressed** 8- and 16-bit samples, stereo mixed down,
+forward/ping-pong loops, sustain loops, C5Speed, default volume/pan, sample and
+instrument global volume) and packed patterns of any row count up to 1024,
+including the volume column.
+
+### Effect conversion
+
+| S3M / IT | Becomes (XM) | Notes |
+| --- | --- | --- |
+| `Axx` speed | `Fxx` | capped at 31 |
+| `Bxx` jump | `Bxx` | |
+| `Cxx` break | `Dxx` | S3M row is BCD, IT row is decimal; rows > 63 break to row 0 |
+| `Dxy` volume slide | `Axy`, `EAx` / `EBx` | `DxF` / `DFx` fine slides become `EAx` / `EBx` |
+| `Exx` / `Fxx` portamento | `2xx` / `1xx`, `E2x` / `E1x`, `X2x` / `X1x` | `EFx` fine, `EEx` extra fine |
+| `Gxx` tone portamento | `3xx` | |
+| `Hxy` / `Uxy` vibrato | `4xy` | `U` (fine) is ¼ depth, rounded; IT without *Old Effects* is ½ depth |
+| `Ixy` tremor | `Txy` | on/off times shifted by one tick (XM counts x+1/y+1) |
+| `Jxy` arpeggio | `0xy` | |
+| `Kxy` / `Lxy` | `6xy` / `5xy` | fine slide variants become `400`/`300` + volume-column fine slide |
+| `Oxx` offset | `9xx` | |
+| `Pxy` (IT) pan slide | `Pxy` | nibbles swapped and scaled; fine pan slides dropped |
+| `Qxy` retrigger | `Rxy` | |
+| `Rxy` tremolo | `7xy` | |
+| `S1x` `S2x` `S3x` `S4x` | `E3x` `E5x` `E4x` `E7x` | |
+| `S8x` pan | `8xx` | `x × 17` |
+| `SBx` `SCx` `SDx` `SEx` | `E6x` `ECx` `EDx` `EEx` | |
+| `Txx` tempo (≥ 0x20) | `Fxx` | IT tempo slides `T0x`/`T1x` dropped |
+| `Vxx` global volume | `Gxx` | IT 0–128 halved |
+| `Wxy` (IT) global vol slide | `Hxy` | halved; fine variants dropped |
+| `Xxx` pan | `8xx` | S3M `X00`–`X80` doubled, `XA4` surround → centre |
+| note cut `^^^` | `EC0` | or volume 0 / key off when the effect column is busy |
+| IT note off / note fade | key off | |
+
+IT volume column: volume, fine and normal volume slides, panning and vibrato
+depth map to the XM volume column; pitch slides (`e`/`f`) and tone portamento
+(`g`) move to the effect column when it is free (tone portamento otherwise
+falls back to the coarser XM volume-column `Fx`).
+
+### What is approximated
+
+- **Effect memory.** ST3 shares one "last parameter" per channel, IT shares
+  memory between `D`/`K`/`L`, `E`/`F` and `H`/`U`; XM keeps separate memories.
+  Zero parameters (`D00`, `E00`, `F00`, `J00`, `K00`, `I00`, `H00`, …) are
+  resolved at load time by walking each pattern channel top to bottom. Memory
+  is reset at every pattern start, so a zero parameter that relies on a
+  previous pattern falls back to XM's own memory.
+- **Channel default panning.** XM has no per-channel pan (a sample's pan is
+  applied whenever an instrument is triggered), so the S3M/IT channel pan is
+  written as a volume-column `Px` (16 steps) — or `8xx` when the volume column
+  is busy — on rows that trigger an instrument without its own default pan.
+  Pan changes made by effects are tracked only within the same pattern.
+- **Initial global volume** becomes `Gxx` on row 0 of the first pattern in the
+  order list (when an effect slot is free).
+- **C2Spd / C5Speed** become an XM relative note + finetune (1/128 semitone).
+- **IT instruments:** per-key transposition in the note→sample table is kept by
+  giving each (sample, transpose) pair its own sample slot while the
+  instrument needs at most 16 slots, and dropped otherwise; keys mapped to no
+  sample play an empty (silent) slot. Envelopes with more than 12 nodes are
+  reduced to the 12 most significant ones (loop and sustain nodes kept); an
+  IT sustain *loop* becomes an XM sustain point at its start. Fadeout is scaled
+  ×32 (capped at XM's 0xFFF). Instruments with fadeout but no volume envelope
+  get a flat sustained envelope so key off fades instead of cutting.
+- **Volumes:** IT sample and instrument global volume are folded into the
+  sample data. Channel volume (`Mxx`/`Nxy`, channel volume table), mix volume
+  and pan separation are ignored.
+- **Samples:** stereo samples are mixed down to mono; an IT sustain loop is used
+  as the normal loop when there is no normal loop (it then keeps looping after
+  key off). Samples longer than 131,070 frames are truncated.
+- **Fast volume slides** (ST3 3.00 / S3M flag 0x40) are converted as normal
+  slides; IT `Hxy`/`Rxy` depth scaling and auto-vibrato sweep are approximate.
+
+### Not supported
+
+Adlib/OPL FM instruments in S3M (kept as named, empty placeholder
+instruments), packed (ADPCM) S3M samples, IT new-note actions / duplicate
+checks, pitch and filter envelopes, resonant filters and MIDI macros (`Zxx`,
+`S9x`), panbrello (`Yxy`, `S5x`), random volume/pan variation, high sample
+offset (`SAx`), fine pattern delay (`S6x`), `S7x` envelope/NNA controls, tempo
+slides, and the IT song message (the XM model has no comment field). Each
+dropped feature is listed in the import notes.
+
 ## Testing and verification
 
 ```bash
@@ -884,7 +1005,15 @@ cargo test                 # library unit tests + UI integration tests (139 test
 cargo build --release
 ```
 
-The suite covers the XM/MOD/WAV parsers, XM round-trips (16-bit, 8-bit,
+The suite covers the XM/MOD/WAV parsers, S3M/IT import (synthetic S3M and
+IT files built in memory: headers, orders with `+++`/`---` markers, 8/16-bit
+signed/unsigned/stereo/looped samples, packed patterns with IT mask/last-value
+reuse, effect and volume-column conversion, channel panning, instrument
+keyboard maps and envelope reduction, rendering and XM save/re-parse; IT2.14/
+IT2.15 decompression against hand-derived bit-level vectors and a test-only
+reference compressor round-tripping random, smooth and extreme 8/16-bit data
+across block boundaries with all three bit-width change methods; truncation at
+every byte length and random corruption never panic), XM round-trips (16-bit, 8-bit,
 ping-pong loops, envelopes, sample maps), MOD round-trips/conversions, pattern
 machinery (loops, delays, breaks, jumps, out-of-range `Bxx`), envelope
 sustain/loop, panning/volume effects, ping-pong playback, pattern
@@ -940,6 +1069,7 @@ reconstruction of either 1990s binary:
   the pattern and Jam grids extend down to the status bar, and the deck/sidebar
   mixer pages through 10-channel banks.
 - File support covers XM load/save, 31-sample ProTracker-style MOD load/export,
+  S3M and IT loading (converted to XM, see [S3M and IT import](#s3m-and-it-import)),
   native `.loomtrak` projects, and WAV import/export. It does not implement XI
   instrument files, ADPCM/OXM compressed XM samples, XM stereo samples (skipped
   on load), 15-sample Soundtracker MODs, Startrekker `FLT8` split-pattern MODs,

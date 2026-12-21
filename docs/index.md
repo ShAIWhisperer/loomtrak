@@ -12,7 +12,8 @@ description: LoomTrak is a dual-engine retro tracker for FastTracker II XM and P
 
 Play and edit XM and MOD songs in real time, design instruments and samples,
 arrange with a non-destructive Pattern Matrix, launch clips in Live Jam, and
-export to XM, MOD and WAV.
+export to XM, MOD and WAV. Scream Tracker 3 (S3M) and Impulse Tracker (IT)
+modules open too, converted into the XM engine on load.
 
 <div class="lt-buttons">
 <a class="md-button md-button--primary" href="BUILDING_AND_CLI/#quick-start">Get started</a>

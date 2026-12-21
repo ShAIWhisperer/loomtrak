@@ -5079,18 +5079,7 @@ fn draw_song_info_modal(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<
     };
     row!("Author/Tracker", tracker, WHITE);
 
-    let path_ext = module
-        .path
-        .as_ref()
-        .and_then(|p| p.extension())
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    let format = match path_ext.as_str() {
-        "loomtrak" => "LoomTrak project (XM data + arranger matrix)",
-        "xm" => "FastTracker II XM 1.04 module",
-        "mod" => "ProTracker 31-sample MOD (loaded as LoomTrak module)",
-        _ => "New / unsaved LoomTrak module",
-    };
+    let format = source_format_label(module);
     row!("Format", format, LGRAY);
     if let Some(path) = &module.path {
         row!("Source", &path.display().to_string(), LCYAN);
@@ -6440,4 +6429,28 @@ fn draw_file_modal(
     spot(spots, x + w - 190, by, 86, 17, Action::FileConfirm);
     f.button(x + w - 96, by, 84, 17, "Cancel", WHITE, 0x000066, false);
     spot(spots, x + w - 96, by, 84, 17, Action::FileCancel);
+}
+
+/// Song Info "Format" label: the source file format of the loaded module.
+pub fn source_format_label(module: &Module) -> &'static str {
+    let path_ext = module
+        .path
+        .as_ref()
+        .and_then(|p| p.extension())
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match path_ext.as_str() {
+        "loomtrak" => "LoomTrak project (XM data + arranger matrix)",
+        "xm" => "FastTracker II XM 1.04 module",
+        "mod" => "ProTracker 31-sample MOD (loaded as LoomTrak module)",
+        "s3m" => "Scream Tracker 3 S3M (converted; saves as XM)",
+        "it" => "Impulse Tracker IT (converted; saves as XM)",
+        _ if module.path.is_some() && module.tracker == "S3M import" => {
+            "Scream Tracker 3 S3M (converted; saves as XM)"
+        }
+        _ if module.path.is_some() && module.tracker == "IT import" => {
+            "Impulse Tracker IT (converted; saves as XM)"
+        }
+        _ => "New / unsaved LoomTrak module",
+    }
 }

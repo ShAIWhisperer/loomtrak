@@ -89,7 +89,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 dialog_override = Some(args[i].clone());
             }
             "--help" | "-h" => {
-                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod]");
+                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod|FILE.s3m|FILE.it]");
                 return Ok(());
             }
             other if other.starts_with('-') => {
