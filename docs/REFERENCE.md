@@ -898,8 +898,11 @@ project). Quick save (`Ctrl+S`) never writes XM data over the original
 folder instead. Song Info shows the source format (*Scream Tracker 3 S3M* /
 *Impulse Tracker IT*), the Author/Tracker field reads `S3M import` / `IT
 import`, and `loomtrak info` prints a list of **import notes** describing every
-lossy conversion that was made. Truncated or corrupt files are rejected with an
-error instead of being loaded partially.
+lossy conversion that was made. Like other players, LoomTrak keeps a song
+whose sample data is cut off by the end of the file (the sample is shortened)
+or whose compressed sample is damaged (that sample is left silent); both are
+listed as import notes. Files with broken headers or pattern data are rejected
+with an error.
 
 ### What is read
 

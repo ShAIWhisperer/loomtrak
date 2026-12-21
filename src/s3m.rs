@@ -791,7 +791,7 @@ fn parse_s3m_instrument(
         return Ok(ins);
     }
     let ptr = ((h[0x0D] as usize) << 16 | u16::from_le_bytes([h[0x0E], h[0x0F]]) as usize) * 16;
-    let length = u32::from_le_bytes([h[0x10], h[0x11], h[0x12], h[0x13]]) as usize;
+    let mut length = u32::from_le_bytes([h[0x10], h[0x11], h[0x12], h[0x13]]) as usize;
     let loop_begin = u32::from_le_bytes([h[0x14], h[0x15], h[0x16], h[0x17]]) as usize;
     let loop_end = u32::from_le_bytes([h[0x18], h[0x19], h[0x1A], h[0x1B]]) as usize;
     let volume = h[0x1C].min(64);
@@ -814,12 +814,23 @@ fn parse_s3m_instrument(
         notes.add("packed (ADPCM) S3M samples are not supported and were left empty");
     } else if length > 0 && ptr > 0 {
         let bps = if sixteen { 2 } else { 1 };
-        let plane = length
+        let mut plane = length
             .checked_mul(bps)
             .ok_or_else(|| Ft2Error::Format("sample length overflow".into()))?;
-        let total = plane
+        let mut stereo = stereo;
+        let mut total = plane
             .checked_mul(if stereo { 2 } else { 1 })
             .ok_or_else(|| Ft2Error::Format("sample length overflow".into()))?;
+        // A sample cut off by the end of the file is shortened to the data
+        // that is there (as other players do) instead of failing the song.
+        let avail = data.len().saturating_sub(ptr);
+        if avail < total {
+            notes.add("samples cut short by the end of the file were shortened");
+            stereo = false;
+            length = length.min(avail / bps);
+            plane = length * bps;
+            total = plane;
+        }
         let bytes = rd_slice(data, ptr, total, "sample data")?;
         let decode = |b: &[u8]| -> Vec<f32> {
             if sixteen {
@@ -1470,13 +1481,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn s3m_truncated_files_error_without_panic() {
+    fn s3m_truncated_files_never_panic_and_only_load_with_a_note() {
         let data = sample_s3m();
+        let mut shortened = 0;
         for len in 0..data.len() {
-            let r = std::panic::catch_unwind(|| parse_s3m(&data[..len]));
+            let r = std::panic::catch_unwind(|| parse_s3m_with_notes(&data[..len]));
             let r = r.unwrap_or_else(|_| panic!("panic at length {len}"));
-            assert!(r.is_err(), "truncated S3M at {len} bytes loaded");
+            // Cut inside sample data, the song loads with the sample
+            // shortened, and says so; anywhere else it fails.
+            if let Ok((_, notes)) = r {
+                shortened += 1;
+                assert!(
+                    notes.iter().any(|n| n.contains("shortened")),
+                    "truncated S3M at {len} bytes loaded without a note"
+                );
+            }
         }
+        assert!(shortened > 0, "no truncated length kept its song");
         assert!(parse_s3m(&data).is_ok());
     }
 
