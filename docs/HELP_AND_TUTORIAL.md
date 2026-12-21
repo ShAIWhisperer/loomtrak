@@ -51,7 +51,7 @@ current screen/dialog without changing anything underneath.
 | Close help and return | `Esc` or `F1` (or `CLOSE [F1]`) |
 | Open the full MANUAL screen | `MANUAL` button (available when no dialog is underneath) |
 | Open LoomTrak Academy | `TOUR` button (available when no dialog is underneath) |
-| Cycle through screens | Prev/Next visits Pattern, Instrument, Sample, Orders, Arranger, Jam, Manual, Tutorial; a dialog topic is appended when help was opened over a dialog |
+| Cycle through screens | Prev/Next visits Pattern, Instrument, Sample, Orders, Arranger, Jam, Manual, Tutorial, Visualizer; a dialog topic is appended when help was opened over a dialog |
 
 - **Your state is preserved.** Opening help over a screen never changes the
   screen; opening help over a dialog keeps the dialog and all unsaved input
@@ -66,7 +66,7 @@ current screen/dialog without changing anything underneath.
 ### Covered topics
 
 **Screens:** Pattern, Instrument, Sample, Orders, Arranger / Matrix, Live Jam,
-Manual, Guided Tutorial.
+Manual, Guided Tutorial, Visualizer.
 
 **Dialogs:**
 

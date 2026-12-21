@@ -26,7 +26,7 @@ export to XM, MOD and WAV.
 <span class="lt-pill">Rust 1.85+</span>
 <span class="lt-pill">XM + ProTracker MOD</span>
 <span class="lt-pill">Linux · macOS · Windows</span>
-<span class="lt-pill">v0.6.2</span>
+<span class="lt-pill">v0.6.3</span>
 </div>
 
 </div>
@@ -105,6 +105,17 @@ discoverable.
     **Audio Monitor & Limiter** dialog with ceiling presets and limiter bypass.
 
     [:octicons-arrow-right-24: Mixer & engine](USER_GUIDE.md#9-mixer-engine-and-song-info)
+
+-   :material-chart-line:{ .lg .middle } __Visualizer (`Ctrl+K`)__
+
+    ---
+
+    Watch the song play: triggered oscilloscopes for every channel (click to
+    mute), a 40-band LED spectrum analyzer with falling peak caps, and a
+    mid/side stereo vectorscope with a correlation meter. Click the deck
+    **SCOPE** box on any screen to flip it to a mini spectrum.
+
+    [:octicons-arrow-right-24: Visualizer](USER_GUIDE.md#8b-visualizer-ctrlk-vis)
 
 -   :material-grid:{ .lg .middle } __Arranger, Live Jam & projects__
 
@@ -206,6 +217,8 @@ see [Building & CLI](BUILDING_AND_CLI.md) for every platform and option.
 | **Contextual help** — F1 annotated map and numbered guide | **WAV export** — background rendering with safe cancel |
 | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Guided tutorial](assets/screenshots/tutorial.png) |
 | **Audio Monitor & Limiter** — live DSP/peak meters, ceiling and limiter counters | **LoomTrak Academy** — 10 interactive lessons from welcome to export |
+| ![Visualizer](assets/screenshots/visualizer.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
+| **Visualizer** — per-channel scopes, 40-band spectrum and stereo vectorscope | **Arranger lane picker** — reuse a channel column from another pattern |
 
 ---
 

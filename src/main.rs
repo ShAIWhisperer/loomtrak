@@ -24,7 +24,7 @@ USAGE:
 
 GUI OPTIONS:
     --screenshot FILE.ppm                 Render the initial screen to a binary PPM and exit
-    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial
+    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis
                                           Initial editor screen (for --screenshot)
     --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help
                                           Open a dialog/help overlay immediately (handy with --screenshot)
@@ -34,7 +34,7 @@ GUI OPTIONS:
 
 GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 the MANUAL tab has the full reference; every dialog also has a ? help button):
-    F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL
+    F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL  Ctrl+K VIS
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume
     F9 Open module   F10 Save XM   F11 Export WAV   Ctrl+M Export MOD
     Ctrl+Shift+W export current pattern WAV   Ctrl+Shift+R rescan MIDI inputs (top bar PAT WAV / RESCAN)

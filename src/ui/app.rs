@@ -22,6 +22,7 @@ use super::layout::*;
 use super::pattern_tools::{ParamKind, PatternToolsState, ToolKind};
 use super::sound_lab::SoundLabState;
 use super::tutorial;
+use super::visualizer::VisState;
 
 /// Scale intervals (semitones above the root) offered by Jam scale-lock.
 pub const JAM_SCALES: [(&str, &[i32]); 6] = [
@@ -114,6 +115,7 @@ pub enum Screen {
     Jam,
     Help,
     Tutorial,
+    Visualizer,
 }
 
 impl Screen {
@@ -127,6 +129,7 @@ impl Screen {
             Screen::Jam => "JAM",
             Screen::Help => "HELP",
             Screen::Tutorial => "TUTORIAL",
+            Screen::Visualizer => "VISUALIZER",
         }
     }
 }
@@ -210,6 +213,8 @@ impl NumField {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Tab(Screen),
+    /// Toggle the deck's master SCOPE between waveform and spectrum.
+    DeckScopeToggle,
     PlaySong,
     PlayPattern,
     PlayFromCursor,
@@ -861,6 +866,11 @@ pub struct App {
 
     // Screenshot mode
     pub screenshot_path: Option<PathBuf>,
+
+    /// Spectrum analyzer / correlation state for the VIS screen and deck.
+    pub vis: VisState,
+    /// Deck master view shows the spectrum instead of the waveform.
+    pub deck_spectrum: bool,
 }
 
 impl App {
@@ -966,6 +976,8 @@ impl App {
             audio_ok,
             audio_label,
             screenshot_path: None,
+            vis: VisState::new(),
+            deck_spectrum: false,
         };
         app.clamp_all();
         app
@@ -977,6 +989,13 @@ impl App {
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into(), Instant::now()));
+    }
+
+    /// Advance the spectrum analyzer once per UI frame.
+    pub fn update_visuals(&mut self) {
+        let engine = Arc::clone(&self.engine);
+        let eng = engine.lock().unwrap_or_else(|p| p.into_inner());
+        self.vis.update(&eng);
     }
 
     /// Topic for F1 / `?` based on the active dialog, or the active screen.
@@ -5773,6 +5792,14 @@ impl App {
                 if s == Screen::Jam {
                     self.sync_jam_page_to_focus();
                 }
+            }
+            Action::DeckScopeToggle => {
+                self.deck_spectrum = !self.deck_spectrum;
+                self.set_status(if self.deck_spectrum {
+                    "Deck view: SPECTRUM (click again for the waveform scope)"
+                } else {
+                    "Deck view: SCOPE waveform (click again for the spectrum)"
+                });
             }
             Action::PlaySong => {
                 self.clear_live_record_state();

@@ -7,8 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
-[![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
-[![Tests: 135 passing](https://img.shields.io/badge/tests-135%20passing-brightgreen.svg)](#testing)
+[![Version 0.6.3](https://img.shields.io/badge/version-0.6.3-informational.svg)](Cargo.toml)
+[![Tests: 139 passing](https://img.shields.io/badge/tests-139%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -203,6 +203,11 @@ mode.
 - **Live Jam clip launcher (`Ctrl+J`)** — paginated clip grid (40 clips/page)
   with queued/playing/selected states, immediate launch (`Shift+click`), and
   optional scale lock for previewing notes on the piano keys.
+- **Visualizer (`Ctrl+K` / `VIS` tab)** — zero-crossing-triggered
+  **oscilloscopes for every channel** (click one to mute it), a 40-band **LED
+  spectrum analyzer** (2048-point FFT, 30 Hz–18 kHz, falling peak caps), and a
+  mid/side **stereo vectorscope** with a phase **correlation meter**. Click the
+  deck's **SCOPE** box on any screen to flip it to a mini spectrum.
 - **Files & export** — load XM, 31-sample ProTracker MOD and `.loomtrak`
   projects; save XM 1.04; export 4-channel ProTracker MOD; import WAV samples;
   export 16-bit stereo WAV in the background with a progress dialog, safe
@@ -241,6 +246,8 @@ mode.
 | MANUAL tab: complete full-screen key reference | Orders, song settings, dual engine and export |
 | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Song Info](assets/screenshots/song-info.png) |
 | Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters | Song Info: format, engine, counts and estimated length |
+| ![Visualizer](assets/screenshots/visualizer.png) | ![Lane Source picker](assets/screenshots/lane-picker.png) |
+| Visualizer: channel scopes, 40-band spectrum and stereo vectorscope | Song Arranger lane source picker |
 
 More screens are in [`assets/screenshots/`](assets/screenshots) (Lane Source
 picker, file dialogs and more).
@@ -298,7 +305,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 135 tests: 69 unit + 66 UI integration
+cargo test                     # 139 tests: 71 unit + 68 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -354,7 +361,7 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
@@ -413,6 +420,7 @@ src/
     fx_assist.rs   Effect catalog, semantic parameter fields, presets and modal geometry
     pattern_tools.rs Pattern Tools definitions (fill/reverse/fade/echo/log interp) and dialog state
     sound_lab.rs   Sound Lab preset/parameter dialog state
+    visualizer.rs  VIS screen: channel scopes, FFT spectrum and stereo vectorscope
     icon.rs        Embedded 16px/32px icon grids and X11 _NET_WM_ICON buffer
     layout.rs      Shared pixel geometry, envelope/waveform mapping, Jam grid constants
     app.rs         Application state, dual-engine/file/Jam/pattern-block/Arranger/FX Assist/export operations
@@ -420,7 +428,7 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    66 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    68 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, visualizer scopes/spectrum/deck toggle, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -454,7 +462,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 135 tests: 69 library unit tests + 66 UI integration tests
+cargo test          # 139 tests: 71 library unit tests + 68 UI integration tests
 cargo test --release
 cargo build --release
 ```
@@ -464,9 +472,9 @@ breaks/jumps, envelope and panning/volume behavior, ping-pong playback, pattern
 editing and block operations, playback follow, dual-engine toggle, FX Assist
 mapping and UI flow, instrument/sample editing, Live Jam, Arranger lanes and
 `.loomtrak` projects, pause/resume, Song Info, guided tutorial, contextual help
-topics/maps/dialog `?` navigation, interactive scrollbars, background WAV export
-progress/cancel, aspect-fit mouse mapping for resized windows, every
-screen/dialog render, and application-icon decoding.
+topics/maps/dialog `?` navigation, visualizer FFT/scopes/spectrum, interactive
+scrollbars, background WAV export progress/cancel, aspect-fit mouse mapping for
+resized windows, every screen/dialog render, and application-icon decoding.
 
 Detailed compatibility cross-checks performed during development (libopenmpt /
 ffmpeg decode checks, ProTracker MOD comparisons against libxmp test modules,
@@ -530,6 +538,10 @@ Issues, bug reports and pull requests are welcome on
   [`THIRD_PARTY.md`](THIRD_PARTY.md); verbatim license and notice texts are in
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). No GPL/LGPL/AGPL code is
   required or copied by this repository's build.
+- **Community credits:** the **Visualizer** (VIS tab: channel scopes, 40-band
+  FFT spectrum, stereo vectorscope and deck SCOPE toggle) was ported from
+  [ShAIWhisperer's LoomTrak fork](https://github.com/ShAIWhisperer/loomtrak)
+  (MIT) — thank you!
 - **Name & independence:** LoomTrak is an independent project and is not
   affiliated with or endorsed by the authors or rights holders of FastTracker
   II or ProTracker. “FastTracker”, “FastTracker II” and “ProTracker” are used

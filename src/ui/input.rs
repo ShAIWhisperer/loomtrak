@@ -982,6 +982,10 @@ impl App {
                 self.execute_action(Action::Tab(Screen::Jam));
                 return;
             }
+            if key == Key::K {
+                self.execute_action(Action::Tab(Screen::Visualizer));
+                return;
+            }
             if key == Key::T {
                 self.execute_action(Action::OpenTutorial);
                 return;
@@ -1177,7 +1181,7 @@ impl App {
             Screen::Orders => self.handle_orders_key(key, shift, ctrl),
             Screen::Arranger => self.handle_arranger_key(key, shift, ctrl),
             Screen::Jam => self.handle_jam_key(key, shift, ctrl),
-            Screen::Help => {}
+            Screen::Help | Screen::Visualizer => {}
             Screen::Tutorial => self.handle_tutorial_key(key),
         }
     }

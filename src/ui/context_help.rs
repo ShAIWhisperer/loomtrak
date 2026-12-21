@@ -18,6 +18,7 @@ pub enum HelpTarget {
     Jam,
     HelpScreen,
     Tutorial,
+    Visualizer,
     FileOpen,
     FileSave,
     FileSaveProject,
@@ -47,6 +48,7 @@ impl HelpTarget {
         HelpTarget::Jam,
         HelpTarget::HelpScreen,
         HelpTarget::Tutorial,
+        HelpTarget::Visualizer,
     ];
 
     pub const ALL: &'static [HelpTarget] = &[
@@ -58,6 +60,7 @@ impl HelpTarget {
         HelpTarget::Jam,
         HelpTarget::HelpScreen,
         HelpTarget::Tutorial,
+        HelpTarget::Visualizer,
         HelpTarget::FileOpen,
         HelpTarget::FileSave,
         HelpTarget::FileSaveProject,
@@ -87,6 +90,7 @@ impl HelpTarget {
             Screen::Jam => HelpTarget::Jam,
             Screen::Help => HelpTarget::HelpScreen,
             Screen::Tutorial => HelpTarget::Tutorial,
+            Screen::Visualizer => HelpTarget::Visualizer,
         }
     }
 
@@ -517,6 +521,36 @@ static JAM_KEYS: &[HelpKey] = &[
     k("Click / Shift", "Queue / launch immediately"),
     k("Piano keys", "Preview in scale (LOCK)"),
     k("Ctrl+J", "Open Live Jam"),
+];
+
+static VIS_BLOCKS: &[HelpBlock] = &[
+    b(
+        0.00,
+        0.00,
+        0.715,
+        0.20,
+        "TOP BAR / DECK / TABS",
+        Tone::Header,
+    ),
+    b(0.00, 0.21, 0.715, 0.34, "CHANNEL SCOPES", Tone::Panel),
+    b(0.00, 0.56, 0.448, 0.37, "SPECTRUM", Tone::Good),
+    b(0.450, 0.56, 0.265, 0.37, "STEREO", Tone::Accent),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
+];
+static VIS_ITEMS: &[HelpItem] = &[
+    i("Top bar / deck / tabs", "Transport and song header. Click the deck SCOPE box to flip it to a mini spectrum; Ctrl+K opens this screen."),
+    i("Channel scopes", "Triggered oscilloscope per channel (post volume, auto-gain). Click to mute/unmute; the cursor channel has a brighter frame."),
+    i("Spectrum", "40 LED bars, 30 Hz-18 kHz (2048-point FFT, +3 dB/oct tilt) with falling white peak caps."),
+    i("Stereo", "Mid/side vectorscope: mono is a vertical line, wide stereo spreads out. COR: +1 mono, 0 wide, -1 out of phase."),
+    i("Sidebar", "Instruments, Mixer and Inspector stay live; the Inspector shows stereo correlation and channel count."),
+    i("Status bar", "Hints and messages; stereo correlation is repeated on the right."),
+];
+static VIS_KEYS: &[HelpKey] = &[
+    k("Ctrl+K", "Open the Visualizer"),
+    k("Click scope", "Mute / unmute channel"),
+    k("Click SCOPE", "Deck waveform / spectrum"),
+    k("F5 / F8", "Play song / stop"),
 ];
 
 static HELP_BLOCKS: &[HelpBlock] = &[
@@ -1076,6 +1110,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             blocks: TUTORIAL_BLOCKS,
             items: TUTORIAL_ITEMS,
             keys: TUTORIAL_KEYS,
+        },
+        HelpTarget::Visualizer => HelpTopic {
+            title: "VISUALIZER",
+            tagline: "Watch every channel glow",
+            summary: "Triggered oscilloscopes for every channel, an LED spectrum analyzer with peak hold, and a stereo vectorscope with phase correlation. Click a scope to mute its channel, or click the deck SCOPE box to switch it to a mini spectrum.",
+            blocks: VIS_BLOCKS,
+            items: VIS_ITEMS,
+            keys: VIS_KEYS,
         },
         HelpTarget::FileOpen => HelpTopic {
             title: "OPEN MODULE / PROJECT",

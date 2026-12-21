@@ -5595,3 +5595,63 @@ fn midi_release_clears_preview_playhead_and_stale_key_state() {
     assert!(!app.preview_active);
     assert!(app.lock().preview_sample_pos(1, 0).is_none());
 }
+
+#[test]
+fn ctrl_k_opens_visualizer_and_deck_scope_toggles() {
+    let mut app = make_app(build_demo_song());
+    assert_eq!(app.screen, Screen::Pattern);
+    assert!(!app.deck_spectrum);
+
+    // Ctrl+K opens the VIS screen from any editor; the VIS tab hotspot exists.
+    app.handle_keys(&[Key::K], false, true);
+    assert_eq!(app.screen, Screen::Visualizer);
+    assert_eq!(
+        HelpTarget::for_screen(Screen::Visualizer),
+        HelpTarget::Visualizer
+    );
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert!(spots
+        .iter()
+        .any(|h| h.action == Action::Tab(Screen::Visualizer)));
+    assert!(click_spot(&mut app, Action::DeckScopeToggle));
+    assert!(app.deck_spectrum);
+    assert!(click_spot(&mut app, Action::DeckScopeToggle));
+    assert!(!app.deck_spectrum);
+}
+
+#[test]
+fn visualizer_scopes_mute_and_spectrum_reacts_to_playback() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Visualizer));
+    app.execute_action(Action::PlaySong);
+    {
+        let mut eng = app.lock();
+        let mut buf = vec![0.0f32; 1024];
+        for _ in 0..40 {
+            eng.render(&mut buf);
+        }
+    }
+    for _ in 0..3 {
+        app.update_visuals();
+    }
+    assert!(
+        app.vis.bars.iter().any(|&b| b > 0.2),
+        "spectrum shows energy while playing"
+    );
+    // Every channel has a scope hotspot that toggles mute.
+    let channels = app.lock().module.channels;
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    for ch in 0..channels {
+        assert!(spots.iter().any(|h| h.action == Action::ChannelMute(ch)));
+    }
+    assert!(click_spot(&mut app, Action::ChannelMute(2)));
+    assert!(app.lock().mute[2]);
+    assert!(click_spot(&mut app, Action::ChannelMute(2)));
+    assert!(!app.lock().mute[2]);
+}

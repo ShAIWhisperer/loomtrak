@@ -11,6 +11,7 @@ pub mod pattern_tools;
 pub mod render;
 pub mod sound_lab;
 pub mod tutorial;
+pub mod visualizer;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -55,7 +56,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial)".into(),
+                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)".into(),
                     );
                 }
                 screen_override = Some(parse_screen(&args[i])?);
@@ -226,6 +227,11 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     }
 
     if let Some(path) = screenshot {
+        if app.screen == Screen::Visualizer || app.deck_spectrum {
+            // Give the analyzer something to show: render a short burst of
+            // the song so scopes, spectrum and vectorscope have signal.
+            prime_visuals(&mut app);
+        }
         let (frame, _spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
@@ -384,6 +390,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             }
         }
 
+        app.update_visuals();
         let (frame, spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
@@ -448,9 +455,28 @@ fn parse_screen(s: &str) -> Result<Screen, String> {
         "jam" | "j" => Ok(Screen::Jam),
         "help" | "h" => Ok(Screen::Help),
         "tutorial" | "guide" | "tour" | "t" => Ok(Screen::Tutorial),
+        "vis" | "visualizer" | "visualiser" | "scopes" | "v" => Ok(Screen::Visualizer),
         other => Err(format!(
-            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial)"
+            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)"
         )),
+    }
+}
+
+/// Play the first ~0.4 s of the song offline so screenshot captures of the
+/// visualizer show live-looking scopes and a settled spectrum.
+fn prime_visuals(app: &mut App) {
+    {
+        let mut eng = app.lock();
+        eng.play_song(0, 0);
+        let mut buf = vec![0.0f32; 512 * 2];
+        let blocks = (eng.mix_rate as usize * 2 / 5) / 512;
+        for _ in 0..blocks {
+            eng.render(&mut buf);
+        }
+    }
+    // Let bars rise and peak caps settle as they would on screen.
+    for _ in 0..3 {
+        app.update_visuals();
     }
 }
 

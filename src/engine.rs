@@ -11,6 +11,9 @@ use std::time::Duration;
 use crate::model::*;
 
 pub const SCOPE_LEN: usize = 512;
+/// Length of the per-channel and stereo visualizer ring buffers (power of two
+/// so the spectrum analyzer can run a radix-2 FFT over the full window).
+pub const VIS_LEN: usize = 2048;
 const INTERNAL_CHANNELS: usize = MAX_CHANNELS;
 /// Default master output gain (percent). 100 = unity gain.
 pub const DEFAULT_MASTER_VOLUME: u8 = 100;
@@ -481,6 +484,71 @@ struct RawPreview {
     pan: f32,
 }
 
+/// Ring buffers feeding the oscilloscopes, spectrum analyzer and vectorscope.
+///
+/// All buffers share one write cursor (`pos`): channel taps are written by
+/// `mix_frame` and the cursor advances after the stereo output is stored, so a
+/// given index holds the same instant across every buffer.
+pub struct VisTap {
+    channels: Box<[[f32; VIS_LEN]; MAX_CHANNELS]>,
+    pub left: Box<[f32; VIS_LEN]>,
+    pub right: Box<[f32; VIS_LEN]>,
+    /// Next write index (the oldest sample in every ring).
+    pub pos: usize,
+}
+
+impl VisTap {
+    pub fn new() -> Self {
+        VisTap {
+            channels: Box::new([[0.0; VIS_LEN]; MAX_CHANNELS]),
+            left: Box::new([0.0; VIS_LEN]),
+            right: Box::new([0.0; VIS_LEN]),
+            pos: 0,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for ch in self.channels.iter_mut() {
+            ch.fill(0.0);
+        }
+        self.left.fill(0.0);
+        self.right.fill(0.0);
+        self.pos = 0;
+    }
+
+    /// Ring buffer of one channel's post-volume mono signal.
+    pub fn channel(&self, ch: usize) -> &[f32; VIS_LEN] {
+        &self.channels[ch.min(MAX_CHANNELS - 1)]
+    }
+
+    #[inline]
+    fn set_channel(&mut self, ch: usize, v: f32) {
+        self.channels[ch][self.pos] = v;
+    }
+
+    #[inline]
+    fn push_output(&mut self, l: f32, r: f32) {
+        self.left[self.pos] = l;
+        self.right[self.pos] = r;
+        self.pos = (self.pos + 1) & (VIS_LEN - 1);
+    }
+
+    /// Copy the most recent `out.len()` samples of a ring (oldest first).
+    pub fn latest(ring: &[f32; VIS_LEN], pos: usize, out: &mut [f32]) {
+        let n = out.len().min(VIS_LEN);
+        let start = (pos + VIS_LEN - n) & (VIS_LEN - 1);
+        for (k, o) in out.iter_mut().take(n).enumerate() {
+            *o = ring[(start + k) & (VIS_LEN - 1)];
+        }
+    }
+}
+
+impl Default for VisTap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub struct Engine {
     pub module: Module,
     pub mix_rate: u32,
@@ -530,6 +598,9 @@ pub struct Engine {
     peak_r: [f32; MAX_CHANNELS],
     pub scope: [f32; SCOPE_LEN],
     pub scope_pos: usize,
+    /// Visualizer taps: per-channel post-volume mono signal plus the final
+    /// stereo output, written once per mixed frame while playing.
+    pub vis: VisTap,
     limiter: LookaheadLimiter,
     // Audio diagnostics / protection metrics
     /// Smoothed engine render load (render time / audio buffer duration).
@@ -596,6 +667,7 @@ impl Engine {
             peak_r: [0.0; MAX_CHANNELS],
             scope: [0.0; SCOPE_LEN],
             scope_pos: 0,
+            vis: VisTap::new(),
             limiter: LookaheadLimiter::new(mix_rate),
             dsp_load: 0.0,
             meter_peak: 0.0,
@@ -782,6 +854,7 @@ impl Engine {
         self.vu_l = [0.0; MAX_CHANNELS];
         self.vu_r = [0.0; MAX_CHANNELS];
         self.scope = [0.0; SCOPE_LEN];
+        self.vis.clear();
     }
 
     pub fn clear_channels(&mut self) {
@@ -811,6 +884,7 @@ impl Engine {
         self.vu_r = [0.0; MAX_CHANNELS];
         self.scope = [0.0; SCOPE_LEN];
         self.scope_pos = 0;
+        self.vis.clear();
         self.limiter.reset();
         self.meter_peak = 0.0;
         self.peak_display_db = -120.0;
@@ -2360,6 +2434,7 @@ impl Engine {
         let any_solo = self.solo.iter().take(ch_count).any(|&s| s);
 
         for i in 0..ch_count {
+            self.vis.set_channel(i, 0.0);
             let audible = !self.mute[i] && (!any_solo || self.solo[i]);
             if !audible {
                 continue;
@@ -2417,6 +2492,7 @@ impl Engine {
             let r = v * gain * ang.sin();
             out_l += l;
             out_r += r;
+            self.vis.set_channel(i, v * gain);
             let peak = (v * gain).abs() * FRAC_1_SQRT_2;
             if peak > self.peak_l[i] {
                 self.peak_l[i] = peak;
@@ -2609,6 +2685,7 @@ impl Engine {
                 let (l, r) = self.process_output(l * master, r * master, &mut block_peak);
                 out[f * 2] = l;
                 out[f * 2 + 1] = r;
+                self.vis.push_output(l, r);
             }
             self.decay_vu();
             self.finish_audio_block(block_peak, frames);
@@ -2630,6 +2707,7 @@ impl Engine {
                     out[f * 2 + 1] = r;
                     self.scope[self.scope_pos] = (l + r) * 0.5;
                     self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
+                    self.vis.push_output(l, r);
                     self.frames_left -= 1.0;
                     self.elapsed_seconds += 1.0 / self.mix_rate as f64;
                     continue;
@@ -2644,6 +2722,7 @@ impl Engine {
             let (l, r) = self.process_output(l * master, r * master, &mut block_peak);
             out[f * 2] = l;
             out[f * 2 + 1] = r;
+            self.vis.push_output(l, r);
         }
         for i in 0..MAX_CHANNELS {
             self.vu_l[i] = self.vu_l[i] * 0.78 + self.peak_l[i] * 0.22;
