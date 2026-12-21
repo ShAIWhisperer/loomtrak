@@ -268,25 +268,52 @@ fn read_it_sample(data: &[u8], off: usize, notes: &mut ImportNotes) -> Result<It
     let planes = if stereo { 2 } else { 1 };
     let mut chans: Vec<Vec<f32>> = Vec::with_capacity(planes);
     if compressed {
+        // Players keep a song whose compressed sample is damaged or cut
+        // off; do the same and leave that sample silent.
         let mut pos = ptr;
         for _ in 0..planes {
-            let src = data
+            let decoded = data
                 .get(pos..)
-                .ok_or_else(|| Ft2Error::Format("sample data beyond end of file".into()))?;
-            let (vals, used) = decompress_it_sample(src, length, keep, sixteen, delta)?;
-            pos += used;
-            chans.push(vals.into_iter().map(|v| v as f32 / scale).collect());
+                .ok_or_else(|| Ft2Error::Format("sample data beyond end of file".into()))
+                .and_then(|src| decompress_it_sample(src, length, keep, sixteen, delta));
+            match decoded {
+                Ok((vals, used)) => {
+                    pos += used;
+                    chans.push(vals.into_iter().map(|v| v as f32 / scale).collect());
+                }
+                Err(_) => {
+                    notes.add("damaged compressed samples were left empty");
+                    chans.clear();
+                    break;
+                }
+            }
         }
     } else {
         let bps = if sixteen { 2 } else { 1 };
         let plane_bytes = length
             .checked_mul(bps)
             .ok_or_else(|| Ft2Error::Format("sample length overflow".into()))?;
-        for p in 0..planes {
+        // A sample cut off by the end of the file is shortened to the data
+        // that is there (as other players do) instead of failing the song.
+        let avail = data.len().saturating_sub(ptr);
+        let mut planes_read = planes;
+        let mut frames = length;
+        if avail / planes < plane_bytes {
+            notes.add("samples cut short by the end of the file were shortened");
+            planes_read = 1;
+            if avail < plane_bytes {
+                frames = avail / bps;
+            }
+        }
+        let keep = keep.min(frames);
+        if frames == 0 {
+            planes_read = 0;
+        }
+        for p in 0..planes_read {
             let at = ptr
                 .checked_add(p * plane_bytes)
                 .ok_or_else(|| Ft2Error::Format("sample data beyond end of file".into()))?;
-            let bytes = rd_slice(data, at, plane_bytes, "sample data")?;
+            let bytes = rd_slice(data, at, frames * bps, "sample data")?;
             let mut acc: i32 = 0;
             let mut vals = Vec::with_capacity(keep);
             for i in 0..keep {
@@ -1957,13 +1984,25 @@ mod tests {
     }
 
     #[test]
-    fn it_truncated_files_error_without_panic() {
+    fn it_truncated_files_never_panic_and_only_load_with_a_note() {
         let data = sample_it(true);
+        let mut shortened = 0;
         for len in 0..data.len() {
-            let r = std::panic::catch_unwind(|| parse_it(&data[..len]))
+            let r = std::panic::catch_unwind(|| parse_it_with_notes(&data[..len]))
                 .unwrap_or_else(|_| panic!("panic at length {len}"));
-            assert!(r.is_err(), "truncated IT at {len} bytes loaded");
+            // Cut inside sample data, the song loads with the sample
+            // shortened or emptied, and says so; anywhere else it fails.
+            if let Ok((_, notes)) = r {
+                shortened += 1;
+                assert!(
+                    notes
+                        .iter()
+                        .any(|n| n.contains("shortened") || n.contains("left empty")),
+                    "truncated IT at {len} bytes loaded without a note"
+                );
+            }
         }
+        assert!(shortened > 0, "no truncated length kept its song");
         assert!(parse_it(&data).is_ok());
     }
 
