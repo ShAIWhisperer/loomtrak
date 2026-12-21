@@ -91,7 +91,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
 | Option | Description |
 |---|---|
 | `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
-| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis` |
+| `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis`, `beat` (with `--screenshot`, `beat` loads the PUNCH kit and the DISCO preset and starts playback briefly so the playhead shows) |
 | `--crt LOOK` | CRT display look for this session: `off`, `clean`, `arcade` (overrides the saved look; with `--screenshot` the PPM is 1920×1080 through the CRT) |
 | `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `soundlab-chip`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
@@ -247,7 +247,7 @@ thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.
 ## Testing
 
 ```bash
-cargo test               # 205 tests: 130 library unit + 75 UI integration
+cargo test               # 223 tests: 142 library unit + 81 UI integration
 cargo test --release
 cargo build --release
 ```
@@ -258,7 +258,9 @@ playback, pattern editing and block operations, playback follow, dual-engine
 toggle, FX Assist mapping and UI flow, instrument/sample editing, Live Jam,
 Arranger lanes and `.loomtrak` projects, pause/resume, Song Info, guided
 tutorial, contextual help topics/maps/dialog `?`/navigation, visualizer FFT/
-scopes/spectrum, interactive
+scopes/spectrum, BEAT drum synthesis (determinism, no NaN/clipping, kick pitch
+drop, decays, spectral brightness) and the BEAT grid (steps, accents, swing,
+kits, randomize, XM round trip), interactive
 scrollbars, mixer volume/master scaling and fader drag/reset, Launchkey
 mapping/LED feedback, background WAV export progress/cancel, aspect-fit mouse
 mapping, single-pattern WAV export, sample-map paint/MAP ALL, instrument/sample
@@ -305,6 +307,7 @@ current release. Most screens have a direct headless command:
 ./target/release/loomtrak --screenshot fx-assist.ppm --dialog fxassist
 ./target/release/loomtrak --screenshot audio-monitor.ppm --dialog audio
 ./target/release/loomtrak --screenshot master-fx.ppm --dialog masterfx
+./target/release/loomtrak --screenshot beat.ppm --screen beat
 ```
 
 Live states (`playing.png`, an active `audio-monitor.png` and `wav-export.png`)

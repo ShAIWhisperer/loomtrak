@@ -17,6 +17,7 @@ use crate::synth;
 use crate::wav;
 use crate::wavexport::{self, WavExportHandle, WavExportOutcome};
 
+use super::beat::{BeatAction, BeatState};
 use super::context_help::{ContextHelpState, HelpTarget};
 use super::crt::{CrtParam, CrtPreset, CrtSettings, LEVEL_MAX};
 use super::fx_assist::{self, FxAssistState};
@@ -118,6 +119,7 @@ pub enum Screen {
     Help,
     Tutorial,
     Visualizer,
+    Beat,
 }
 
 impl Screen {
@@ -132,6 +134,7 @@ impl Screen {
             Screen::Help => "HELP",
             Screen::Tutorial => "TUTORIAL",
             Screen::Visualizer => "VISUALIZER",
+            Screen::Beat => "BEAT",
         }
     }
 }
@@ -215,6 +218,8 @@ impl NumField {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Tab(Screen),
+    /// BEAT drum machine screen commands.
+    Beat(BeatAction),
     /// Cycle the CRT look OFF -> CLEAN -> ARCADE (Ctrl+G).
     CrtCycle,
     CrtPreset(CrtPreset),
@@ -906,6 +911,8 @@ pub struct App {
     pub vis: VisState,
     /// Deck master view shows the spectrum instead of the waveform.
     pub deck_spectrum: bool,
+    /// BEAT drum machine state (kit, knobs, grid view settings).
+    pub beat: BeatState,
 }
 
 impl App {
@@ -1017,6 +1024,7 @@ impl App {
             persist_prefs: false,
             vis: VisState::new(),
             deck_spectrum: false,
+            beat: BeatState::default(),
         };
         app.clamp_all();
         app
@@ -6042,6 +6050,7 @@ impl App {
     pub fn execute_action(&mut self, action: Action) {
         match action {
             Action::CrtCycle => self.set_crt(self.crt.cycled()),
+            Action::Beat(a) => self.beat_action(a),
             Action::CrtPreset(p) => {
                 let mut next = CrtSettings::preset(p);
                 if p == CrtPreset::Off {
@@ -6094,6 +6103,9 @@ impl App {
                 self.map_drag_before = None;
                 if s == Screen::Jam {
                     self.sync_jam_page_to_focus();
+                }
+                if s == Screen::Beat {
+                    self.beat_sync();
                 }
             }
             Action::PlaySong => {

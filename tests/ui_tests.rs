@@ -6250,3 +6250,325 @@ fn ctrl_b_opens_the_master_fx_rack_after_ctrl_k() {
         app.dialog.as_ref().map(|d| std::mem::discriminant(d))
     );
 }
+
+// ---------------------------------------------------------------------------
+// BEAT drum machine
+// ---------------------------------------------------------------------------
+
+use loomtrak::beat::{self as beatgrid, Genre, StepState};
+use loomtrak::drumsynth::{DrumVoice, DRUM_NOTE, LANE_COUNT};
+use loomtrak::ui::beat::{self as beatui, BeatAction};
+
+fn beat_spec(app: &App) -> beatui::BeatView {
+    let eng = app.lock();
+    beatui::view(&app.beat, app.selected_order, app.follow_playback, &eng)
+}
+
+fn beat_step(app: &App, voice: DrumVoice, row: usize) -> StepState {
+    let v = beat_spec(app);
+    let eng = app.lock();
+    beatgrid::read_step(&eng.module, v.pat_idx, &v.spec, voice, row)
+}
+
+#[test]
+fn beat_shortcut_tab_and_help_topic() {
+    let mut app = make_app(build_demo_song());
+    // Ctrl+Shift+B opens BEAT; plain Ctrl+B still opens the FX rack.
+    app.handle_keys(&[Key::LeftCtrl, Key::B], true, true);
+    assert_eq!(app.screen, Screen::Beat);
+    assert!(app.dialog.is_none());
+    app.handle_keys(&[Key::B], false, true);
+    assert!(matches!(app.dialog, Some(Dialog::MasterFx)));
+    app.dialog = None;
+    app.screen = Screen::Pattern;
+    assert!(click_spot(&mut app, Action::Tab(Screen::Beat)));
+    assert_eq!(app.screen, Screen::Beat);
+    app.handle_keys(&[Key::F1], false, false);
+    assert_eq!(
+        app.context_help.as_ref().map(|h| h.target),
+        Some(HelpTarget::Beat)
+    );
+    app.context_help = None;
+    // Every tab still fits next to the info text.
+    let (frame, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert_eq!(frame.px.len(), SCREEN_W * SCREEN_H);
+    let beat_tab = spots
+        .iter()
+        .find(|h| h.action == Action::Tab(Screen::Beat))
+        .expect("BEAT tab");
+    assert!(beat_tab.x + beat_tab.w < loomtrak::ui::layout::MAIN_W - 8 * 10);
+}
+
+#[test]
+fn beat_grid_toggles_steps_in_the_pattern_with_accent_and_undo() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Beat));
+    let channels_before = app.lock().module.channels;
+    assert!(
+        !beat_spec(&app).ready,
+        "no drum lanes before the first step"
+    );
+    // First click creates the BT instruments and the drum lanes.
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Step(0, 0))));
+    let v = beat_spec(&app);
+    assert!(v.ready);
+    assert_eq!(
+        v.spec.base, channels_before,
+        "lanes go after the used channels"
+    );
+    let kick_ins = v.spec.instruments[DrumVoice::Kick.index()];
+    {
+        let eng = app.lock();
+        assert_eq!(eng.module.channels, channels_before + LANE_COUNT);
+        assert_eq!(
+            eng.module.instruments[kick_ins as usize - 1].name,
+            "BT Kick"
+        );
+        // ALL BARS: the step repeats in every 16-row bar of the pattern.
+        for row in [0, 16, 32, 48] {
+            let c = eng.module.patterns[v.pat_idx].get(row, v.spec.base, eng.module.channels);
+            assert_eq!((c.note, c.instrument, c.volume), (DRUM_NOTE, kick_ins, 0));
+        }
+    }
+    assert_eq!(beat_step(&app, DrumVoice::Kick, 0), StepState::On);
+    // Second click = accent (volume column 40), third = off.
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Step(0, 0))));
+    assert_eq!(beat_step(&app, DrumVoice::Kick, 0), StepState::Accent);
+    {
+        let eng = app.lock();
+        let c = eng.module.patterns[v.pat_idx].get(16, v.spec.base, eng.module.channels);
+        assert_eq!(c.volume, 0x50);
+    }
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Step(0, 0))));
+    assert_eq!(beat_step(&app, DrumVoice::Kick, 32), StepState::Off);
+    // Shift+click goes straight to an accent.
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    app.hotspots = spots;
+    let h = app
+        .hotspots
+        .iter()
+        .find(|h| h.action == Action::Beat(BeatAction::Step(1, 4)))
+        .cloned()
+        .unwrap();
+    app.handle_mouse(h.x + 2, h.y + 2, true, true, None);
+    app.handle_mouse(h.x + 2, h.y + 2, false, true, None);
+    assert_eq!(beat_step(&app, DrumVoice::Snare, 4), StepState::Accent);
+    // Keyboard: cursor + Space toggles, A accents; undo walks back.
+    app.handle_keys(
+        &[Key::Down, Key::Down, Key::Right, Key::Right],
+        false,
+        false,
+    );
+    assert_eq!((app.beat.voice, app.beat.step), (3, 6));
+    app.handle_keys(&[Key::Space], false, false);
+    assert_eq!(beat_step(&app, DrumVoice::ClosedHat, 6), StepState::On);
+    app.handle_keys(&[Key::A], false, false);
+    assert_eq!(beat_step(&app, DrumVoice::ClosedHat, 6), StepState::Accent);
+    app.handle_keys(&[Key::Z], false, true);
+    assert_eq!(beat_step(&app, DrumVoice::ClosedHat, 6), StepState::On);
+    // ALL BARS off: only the shown bar changes.
+    app.execute_action(Action::Beat(BeatAction::ToggleLink));
+    app.execute_action(Action::Beat(BeatAction::Page(1)));
+    assert_eq!(beat_spec(&app).page, 1);
+    app.execute_action(Action::Beat(BeatAction::Step(7, 2)));
+    assert_eq!(beat_step(&app, DrumVoice::Rim, 18), StepState::On);
+    assert_eq!(beat_step(&app, DrumVoice::Rim, 2), StepState::Off);
+}
+
+#[test]
+fn beat_mute_solo_swing_and_step_length() {
+    let mut app = make_app(Module::new(4));
+    app.execute_action(Action::Tab(Screen::Beat));
+    app.execute_action(Action::Beat(BeatAction::Step(3, 0)));
+    app.execute_action(Action::Beat(BeatAction::Step(3, 1)));
+    let v = beat_spec(&app);
+    assert_eq!(v.spec.base, 0, "an empty song puts the lanes first");
+    let hat_ch = v.spec.channel(DrumVoice::ClosedHat);
+    // Row mute/solo drive the lane's mixer channel.
+    assert!(click_spot(&mut app, Action::MixerMute(hat_ch)));
+    assert!(app.lock().mute[hat_ch]);
+    app.handle_keys(&[Key::M], false, false);
+    assert!(!app.lock().mute[hat_ch]);
+    app.handle_keys(&[Key::S], false, false);
+    assert!(app.lock().solo[hat_ch]);
+    // Swing: off-beat steps get EDx, on-beat steps do not.
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Swing(1))));
+    app.execute_action(Action::Beat(BeatAction::Swing(1)));
+    {
+        let eng = app.lock();
+        let ch = eng.module.channels;
+        let off = eng.module.patterns[0].get(1, hat_ch, ch);
+        let on = eng.module.patterns[0].get(0, hat_ch, ch);
+        assert_eq!((off.effect, off.param), (FX_EXTENDED, 0xD2));
+        assert!(!on.has_effect());
+    }
+    // New off-beat steps pick up the swing too; swing is capped at speed-1.
+    app.execute_action(Action::Beat(BeatAction::Step(0, 3)));
+    for _ in 0..20 {
+        app.execute_action(Action::Beat(BeatAction::Swing(1)));
+    }
+    {
+        let eng = app.lock();
+        let c = eng.module.patterns[0].get(3, 0, eng.module.channels);
+        assert_eq!((c.effect, c.param), (FX_EXTENDED, 0xD5));
+    }
+    app.handle_keys(&[Key::LeftBracket; 20], false, false);
+    {
+        let eng = app.lock();
+        assert!(eng.module.patterns[0].cells.iter().all(|c| !c.has_effect()));
+    }
+    // Step length 2 rows: step 1 is row 2.
+    app.execute_action(Action::Beat(BeatAction::StepLen(1)));
+    app.execute_action(Action::Beat(BeatAction::Step(1, 1)));
+    assert_eq!(beat_step(&app, DrumVoice::Snare, 2), StepState::On);
+    assert_eq!(beat_spec(&app).pages, 2);
+}
+
+#[test]
+fn beat_kit_change_and_knobs_rerender_instruments() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Beat));
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Kit(0))));
+    let ins = beatgrid::find_instruments(&app.lock().module);
+    assert!(ins.iter().all(|&i| i != 0), "kit creates every BT voice");
+    let kick = ins[DrumVoice::Kick.index()] as usize - 1;
+    let boom = app.lock().module.instruments[kick].samples[0].data.clone();
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Kit(1))));
+    {
+        let eng = app.lock();
+        let s = &eng.module.instruments[kick].samples[0];
+        assert_ne!(s.data, boom, "PUNCH kick differs from BOOM");
+        assert_eq!(s.rel_note, loomtrak::drumsynth::DRUM_REL_NOTE);
+    }
+    assert_eq!(app.beat.kit_label(), "PUNCH");
+    // A knob tweak re-renders only that voice; tweaks share one undo step.
+    app.execute_action(Action::Beat(BeatAction::Voice(1)));
+    assert_eq!(app.selected_instrument, ins[DrumVoice::Snare.index()]);
+    let snare = ins[DrumVoice::Snare.index()] as usize - 1;
+    let before = app.lock().module.instruments[snare].samples[0].data.clone();
+    let undo_len = app.undo.len();
+    assert!(click_spot(&mut app, Action::Beat(BeatAction::Knob(3, 1))));
+    app.handle_keys(&[Key::Tab, Key::Tab, Key::Tab, Key::Equal], false, false);
+    assert_eq!(app.undo.len(), undo_len + 1);
+    let after = app.lock().module.instruments[snare].samples[0].data.clone();
+    assert!(after.len() > before.len(), "longer decay = longer sample");
+    assert_eq!(app.beat.kit_label(), "CUSTOM");
+    // Re-entering the screen reads the knobs back from the sample names.
+    let knobs = app.beat.knobs;
+    app.beat = Default::default();
+    app.execute_action(Action::Tab(Screen::Pattern));
+    app.execute_action(Action::Tab(Screen::Beat));
+    assert_eq!(app.beat.knobs, knobs);
+    app.handle_keys(&[Key::Z], false, true);
+    assert_eq!(app.lock().module.instruments[snare].samples[0].data, before);
+}
+
+#[test]
+fn beat_randomize_and_presets_stay_in_range_and_export() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Beat));
+    for g in Genre::ALL {
+        for _ in 0..3 {
+            assert!(click_spot(&mut app, Action::Beat(BeatAction::Randomize(g))));
+            let v = beat_spec(&app);
+            let eng = app.lock();
+            let m = &eng.module;
+            let speed = m.speed as u8;
+            let mut hits = 0;
+            for row in 0..m.patterns[v.pat_idx].rows {
+                for lane in 0..LANE_COUNT {
+                    let c = m.patterns[v.pat_idx].get(row, v.spec.base + lane, m.channels);
+                    if c.is_empty() {
+                        continue;
+                    }
+                    hits += 1;
+                    assert_eq!(c.note, DRUM_NOTE);
+                    let voice = v.spec.voice_for_instrument(c.instrument).expect("BT voice");
+                    assert_eq!(voice.lane(), lane);
+                    assert!(c.volume == 0 || c.volume == 0x50);
+                    assert!(
+                        !c.has_effect()
+                            || (c.effect == FX_EXTENDED
+                                && c.param >> 4 == 0xD
+                                && (c.param & 0xF) < speed)
+                    );
+                }
+            }
+            assert!(hits >= 16, "{g:?} made a sparse beat: {hits}");
+            // Downbeat kick is always there.
+            assert_eq!(
+                beatgrid::read_step(m, v.pat_idx, &v.spec, DrumVoice::Kick, 0),
+                StepState::Accent
+            );
+        }
+    }
+    for p in 0..beatgrid::PRESETS.len() {
+        app.handle_keys(
+            &[[
+                Key::Key1,
+                Key::Key2,
+                Key::Key3,
+                Key::Key4,
+                Key::Key5,
+                Key::Key6,
+            ][p]],
+            false,
+            false,
+        );
+        assert_eq!(app.beat.swing, beatgrid::PRESETS[p].swing);
+    }
+    // Plain tracker data: XM round trip, MOD export and a WAV render.
+    let dir = temp_dir("beat");
+    let path = dir.join("beat.xm");
+    loomtrak::save_module(&path, &app.lock().module).unwrap();
+    let back = loomtrak::load_module(&path).unwrap();
+    let v = beat_spec(&app);
+    assert_eq!(beatgrid::find_instruments(&back), v.spec.instruments);
+    assert_eq!(
+        beatgrid::detect_base(&back, v.pat_idx, &v.spec.instruments),
+        Some(v.spec.base)
+    );
+    let s = beatgrid::stored_settings(&back, v.spec.instruments[0]).unwrap();
+    assert_eq!(s.0, app.beat.knobs[0]);
+    assert!(loomtrak::modfile::write_mod(&back).is_ok());
+    let wav = loomtrak::engine::render_module(&back, 22050, 2.0);
+    assert!(wav.iter().any(|s| s.abs() > 0.05));
+}
+
+#[test]
+fn beat_playhead_follows_playback_and_screen_renders() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Beat));
+    app.execute_action(Action::Beat(BeatAction::Preset(0)));
+    assert!(click_spot(&mut app, Action::PlayPattern));
+    {
+        let mut eng = app.lock();
+        let mut buf = vec![0.0f32; 1024];
+        for _ in 0..60 {
+            eng.render(&mut buf);
+        }
+    }
+    let v = beat_spec(&app);
+    let row = app.lock().row;
+    assert!(row > 0);
+    assert_eq!(v.play_step, Some(row % 16));
+    // Editing while playing writes straight into the playing pattern.
+    app.execute_action(Action::Beat(BeatAction::Step(9, 15)));
+    assert_eq!(beat_step(&app, DrumVoice::Cymbal, 15), StepState::On);
+    let (frame, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert!(spots
+        .iter()
+        .any(|h| h.action == Action::Beat(BeatAction::Step(9, 15))));
+    assert!(frame.px.contains(&0xFFFFFF));
+    app.handle_keys(&[Key::F8], false, false);
+    assert!(beat_spec(&app).play_step.is_none());
+}

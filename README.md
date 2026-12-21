@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-shaiwhisperer.github.io%2Floomtrak-blue.svg)](https://shaiwhisperer.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.3](https://img.shields.io/badge/version-0.6.3-informational.svg)](Cargo.toml)
-[![Tests: 205 passing](https://img.shields.io/badge/tests-205%20passing-brightgreen.svg)](#testing)
+[![Tests: 223 passing](https://img.shields.io/badge/tests-223%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -267,6 +267,18 @@ mode.
   mid/side **stereo vectorscope** with a phase **correlation meter**, and the
   CRT control panel. Click the deck's **SCOPE** box on any screen to flip it to
   a mini spectrum.
+- **BEAT drum machine (`Ctrl+Shift+B` / `BEAT` tab)** — a 16-step grid with ten
+  synthesized analog-style drums: a pitch-swept boom/punch kick with click and
+  drive, a two-tone snare with "snappy" noise, a multi-burst clap, closed/open
+  hats and a cymbal built from six detuned square oscillators through band-pass
+  filters, two toms, a rimshot and a two-square cowbell. Five original kits
+  (**BOOM**, **PUNCH**, **LO-FI**, **ELECTRO**, **CRUNCH**), per-voice knobs
+  (tune, pitch drop, decay, click, drive, tone, snappy, spread, level) plus a
+  kit-wide **GRIT**, accents, swing, step length, per-voice mute/solo, six
+  preset beats and a genre-aware randomizer (house, hip hop, electro, breaks).
+  The grid is just a view of the pattern: every hit is a C-4 note of a `BT …`
+  instrument on eight drum channels (accent = volume `40`, swing = `EDx`), so
+  beats save as XM, render to WAV and play anywhere.
 - **Built-in demo & learning** — the procedurally synthesized eight-channel
   *Neon Circuit* demo (all eight lanes populated in the startup view), the
   10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
@@ -299,6 +311,8 @@ mode.
 | Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters | Song Info: format, engine, counts and estimated length |
 | ![Visualizer](assets/screenshots/visualizer.png) | ![CRT ARCADE look](assets/screenshots/crt-arcade.jpg) |
 | Visualizer: channel scopes, spectrum, vectorscope and CRT controls | The same screen through the ARCADE CRT look |
+| ![BEAT drum machine](assets/screenshots/beat.png) | |
+| BEAT drum machine: step grid, kits, voice knobs, presets and randomizer | |
 
 More screens are in [`assets/screenshots/`](assets/screenshots) (Lane Source
 picker, file dialogs and more).
@@ -356,7 +370,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 205 tests: 130 unit + 75 UI integration
+cargo test                     # 223 tests: 142 unit + 81 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -413,7 +427,7 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | beat
 --crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
                          the PPM is written at 1920×1080 through the CRT
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | masterfx | help
@@ -469,6 +483,8 @@ src/
   starter.rs     Procedural 28-instrument Starter Kit bank (drums, bass, leads, pads/keys, FX)
   synth.rs       Offline Sound Lab synthesizer (Synth/Drum/FX/Chip parameters + presets)
   chipsynth.rs   CHIP voices: NES 2A03 pulse/triangle/LFSR noise, C64 SID waves/filter/ADSR, 4-bit wavetables, seamless loops
+  drumsynth.rs   BEAT drum voices: analog-style kick/snare/clap/hats/toms/rim/cowbell/cymbal synthesis and kits
+  beat.rs        BEAT step grid <-> pattern mapping: drum lanes, BT instruments, accents, swing, presets, randomizer
   audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
   error.rs       Error type
   ui/
@@ -484,11 +500,12 @@ src/
     input.rs       Keyboard/mouse state machine, keyjazz, selection/drag handling, Jam keys, dialogs
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     visualizer.rs  VIS screen: channel scopes, FFT spectrum, vectorscope, CRT panel
+    beat.rs        BEAT screen: step grid, kit/knob panel, presets/randomize, keys and drawing
     crt.rs         CRT post-process (scanlines, curvature, mask, glow, persistence)
     prefs.rs       display.conf preferences (CRT look) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    75 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    81 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, BEAT drum machine grid/kits/swing/randomize, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -522,7 +539,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 205 tests: 130 library unit tests + 75 UI integration tests
+cargo test          # 223 tests: 142 library unit tests + 81 UI integration tests
 cargo test --release
 cargo build --release
 ```

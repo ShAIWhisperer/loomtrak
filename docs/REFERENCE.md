@@ -16,7 +16,8 @@ details, test coverage and known differences from the original trackers.
 1. [Command line](#command-line) — GUI flags, examples and WAV export behavior
 2. [Controls](#controls) — global keys, contextual help, MIDI keyboard, tutorial, Song Info, dual engine,
    pattern editing, FX Assist, instruments/samples, Orders, Song Arranger,
-   Live Jam and the [Master FX rack](#master-fx-rack-ctrlb-mixer-fx)
+   Live Jam, the [Master FX rack](#master-fx-rack-ctrlb-mixer-fx) and the
+   [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab)
 3. [Supported effects](#supported-effects) — the 38 XM effect entries
 4. [ProTracker MOD support](#protracker-mod-support) — loading, playback and
    [4-channel MOD export](#protracker-mod-export)
@@ -48,7 +49,7 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis | beat
 --crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | masterfx | help
 --mute-audio             Do not open an audio device
@@ -112,6 +113,7 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `Ctrl+J` or the `JAM` tab | Live Jam clip launcher |
 | `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), 40-band spectrum analyzer, stereo vectorscope/correlation, CRT controls; click the deck `SCOPE` box to flip it to a mini spectrum |
 | `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
+| `Ctrl+Shift+B` or the `BEAT` tab | **BEAT** drum machine: 16-step grid of synthesized drums written into the current pattern (see [BEAT drum machine](#beat-drum-machine-ctrlshiftb-beat-tab)) |
 | `Ctrl+B` or the mixer `FX` button | Open the **Master FX** rack (filter, bitcrusher, delay, reverb on the master output and WAV exports); `Ctrl+B` again closes it |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
@@ -860,6 +862,74 @@ rack has a master `RACK ON`/`BYPASS` switch; all switches crossfade over about
   XM (older LoomTrak builds ignore it; opening a project restores it). XM and
   MOD files cannot store it, so opening them keeps the current rack.
 
+### BEAT drum machine (`Ctrl+Shift+B` / `BEAT` tab)
+
+A 16-step drum machine whose grid is a view of the current pattern. Drums are
+synthesized analog-style voices rendered into ordinary one-shot samples.
+
+**Voices and knobs** (all knobs 0–15; `GRIT` is kit-wide):
+
+| Voice | Instrument | Lane | Knobs | Synthesis |
+|---|---|---|---|---|
+| KICK | `BT Kick` | +0 | TUNE, DROP, DECAY, CLICK, DRIVE, LEVEL | sine with exponential pitch sweep (36–77 Hz end pitch, up to 8× start), click burst, tanh drive |
+| SNARE | `BT Snare` | +1 | TUNE, TONE, SNAPPY, DECAY, LEVEL | two detuned tones with a short pitch bend + high-passed/low-passed noise |
+| CLAP | `BT Clap` | +2 | TONE, SPREAD, DECAY, LEVEL | band-passed noise, three short bursts then a tail |
+| CL HAT / OP HAT | `BT Closed Hat`, `BT Open Hat` | +3 (shared) | TONE, DECAY, LEVEL | six detuned square oscillators + noise through band-pass and high-pass |
+| LO TOM / HI TOM | `BT Low Tom`, `BT High Tom` | +4 (shared) | TUNE, DROP, DECAY, LEVEL | sine with pitch drop and a noise thump |
+| RIM | `BT Rim` | +5 | TUNE, DECAY, LEVEL | two short sines + tick, high-passed |
+| COWBELL | `BT Cowbell` | +6 | TUNE, DECAY, LEVEL | two square waves through a band-pass, two-stage decay |
+| CYMBAL | `BT Cymbal` | +7 | TONE, DECAY, LEVEL | metallic square cluster + noise, two band-passes with different decays |
+
+Samples render at 33452 Hz with relative note +24 (the CHIP convention), so a
+C-4 plays them at their designed pitch; they are trimmed below −66 dBFS and
+end with a 2 ms fade. Noise is seeded per voice, so the same knobs always give
+the same sample. Each sample name stores its settings (`BT <6 hex knobs>
+G<grit>`), so a saved XM reopens with its knobs. Kits: **BOOM** (long sub kick,
+soft snare), **PUNCH** (tight clicky kick, bright snare), **LO-FI** (dusty,
+GRIT 8), **ELECTRO** (zappy kick, laser toms), **CRUNCH** (overdriven, GRIT 4).
+
+**Pattern mapping**
+
+| Grid | Pattern data |
+|---|---|
+| Voice row | Instrument named `BT …` (created in free instrument slots on first use or when a kit is applied) |
+| Lane | Channel `base + lane`; eight lanes. The hats share a lane (a closed hat chokes the open hat) and so do the toms |
+| Step on | Note `C-4`, the voice's instrument, empty volume column (sample volume 44) |
+| Accent | Volume column `40` (64, about +3.3 dB) |
+| Swing | `EDx` note delay on off-beat steps (x = swing ticks, capped at speed−1) |
+| Step length | Rows per step (1 = 16th at 4 rows/beat, 2 = 8th, ...); step *n* of bar *b* is row `(16·b + n) · len` |
+| Bars | A 64-row pattern holds four 16-step bars; `ALL BARS` repeats edits in each |
+
+The base channel is found from existing `BT` notes; otherwise the first eight
+empty channels are used (the song grows if needed — the demo gets CH 09–16).
+`LANES <`/`>` moves the drum lanes and their notes. Only the drum lanes are
+touched; another effect already in a drum cell is kept (swing then skips that
+cell). Because it is plain pattern data, beats save as XM, render to WAV and
+undo/redo like any edit. MOD export keeps only channels 1–4 and folds notes
+into MOD's range, so drum lanes past channel 4 are dropped there.
+
+**Controls**
+
+| Input | Action |
+|---|---|
+| Click step | Off → on → accent → off |
+| `Shift`+click step | Toggle accent |
+| Click voice name | Select the voice (and its instrument) and audition it |
+| `M` / `S` buttons | Mute / solo the voice's lane channel (same as the mixer) |
+| `Up`/`Down`, `Left`/`Right` | Move the voice / step cursor |
+| `Space` / `A` | Cycle the step / toggle accent |
+| `Enter` | Audition the selected voice |
+| `Tab` / `Shift+Tab`, `-` / `=` | Pick a knob row / turn it (consecutive tweaks are one undo step) |
+| `K` / `Shift+K` | Next / previous kit |
+| `[` / `]` | Swing down / up |
+| `,` / `.` | Step length shorter / longer |
+| `PgUp` / `PgDn` | Previous / next bar (pauses playback follow) |
+| `L` | Toggle ALL BARS |
+| `1`–`6` | Presets HOUSE, DISCO, BOOM BAP, ELECTRO, BREAKBEAT, TECHNO |
+| `R` / `G` / `Shift+G` | Randomize in the current style / next / previous style |
+| `Del` / `Shift+Del` | Clear the selected voice / every drum step |
+| `PLAY`/`STOP` button, `F6` / `F8` | Play the pattern / stop; while following, the grid shows the playing bar and a playhead |
+
 ## Supported effects
 
 | Effect | Meaning |
@@ -1095,7 +1165,7 @@ dropped feature is listed in the import notes.
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (205 tests)
+cargo test                 # library unit tests + UI integration tests (223 tests)
 cargo build --release
 ```
 
@@ -1122,6 +1192,7 @@ flattening/dedupe/pattern-limit errors, lane picker/To Pat UI flow and project
 shortcuts, background WAV export progress/cancellation and streaming header
 updates, pattern channel scrollbar arrows/track/thumb drag/Shift+Tab/horizontal
 wheel, aspect-fit mouse coordinate mapping for resized/letterboxed windows, and
+BEAT drum synthesis (deterministic output for every kit voice, no NaN or clipping at extreme knobs, kick pitch drop and TUNE direction, decays ending in silence, closed hat brighter than snare brighter than kick by spectral centroid, multi-burst clap envelope, settings round-trip through sample names) and the BEAT grid (lane/instrument setup, step toggle/accent/undo, shared hat lane choke, ALL BARS, mute/solo lanes, swing `EDx` write/removal and speed cap, step length, kit re-render and knob undo coalescing, randomize/preset value ranges, XM round trip, MOD export and WAV render, playhead follow, Ctrl+Shift+B/tab/F1 topic),
 rendering of every screen and dialog, plus embedded application-icon grid/buffer decoding and X11 `_NET_WM_ICON` layout.
 
 Cross-checks performed during development:

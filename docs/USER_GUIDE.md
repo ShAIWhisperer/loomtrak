@@ -789,6 +789,59 @@ projects save it (XM/MOD files cannot).
 
 ---
 
+## 8d. BEAT drum machine (`Ctrl+Shift+B` / `BEAT`)
+
+Program drums the way you would on a classic analog box, and get ordinary
+tracker data out of it. Press **`Ctrl+Shift+B`** or click the **BEAT** tab.
+
+**The grid.** Ten rows (KICK, SNARE, CLAP, CL HAT, OP HAT, LO TOM, HI TOM,
+RIM, COWBELL, CYMBAL) by 16 steps. Click a step to switch it on, click again
+for an **accent** (brighter, with a white bar), and once more to clear it.
+**Shift+click** toggles the accent directly. Keyboard: arrows move the yellow
+cursor, `Space` cycles the step, `A` toggles the accent. The `M`/`S` buttons
+mute or solo that drum's channel, exactly like the mixer.
+
+**Sounds.** Every drum is synthesized: an 808-style boom or 909-style punch
+kick (pitch sweep, click, drive), a snare with tone and "snappy" noise, a
+multi-burst clap, metallic hats and cymbal, toms, rimshot and cowbell. Pick a
+kit at the top — **BOOM**, **PUNCH**, **LO-FI**, **ELECTRO** or **CRUNCH** —
+then shape the selected voice in the **VOICE** panel: click a voice name to
+select and hear it, then use `-`/`+` or click the level bars (keyboard: `Tab`
+picks a knob, `-`/`=` turns it, `Enter` plays the voice). **GRIT** adds lo-fi
+crunch to the whole kit. Each change re-renders that drum's sample in the song
+immediately, even while it plays.
+
+**Groove.** **SWING** delays every off-beat 16th by a few ticks (`[`/`]`);
+the box shows ticks and the swing percentage. **STEP** sets how many pattern
+rows one step lasts (1 row = a 16th note at the usual 4 rows per beat).
+**BAR** pages through the 16-step bars of a long pattern (`PgUp`/`PgDn`);
+with **ALL BARS** lit (the default) every edit repeats in every bar.
+
+**Instant beats.** **PRESETS** (`1`–`6`): HOUSE, DISCO, BOOM BAP, ELECTRO,
+BREAKBEAT and TECHNO. **RANDOMIZE** writes a fresh beat in the chosen style —
+house, hip hop, electro or breaks — keeping the important hits (like the
+downbeat kick and backbeat snare) and rolling the dice on the rest. Press `R`
+again for another take, `G` to change the style. **CLR ROW** (`Del`) clears
+the selected drum, **CLEAR** (`Shift+Del`) clears them all.
+
+**What it writes.** The grid is just a friendly view of the pattern:
+
+- each drum is an instrument named `BT Kick`, `BT Snare`, … (created the
+  first time you add a step or pick a kit);
+- the drums use eight channels — kick, snare, clap, hats (closed and open
+  share a channel, so a closed hat cuts an open one off), toms, rim, cowbell,
+  cymbal — after the channels your song already uses (**LANES** shows them,
+  `<`/`>` moves them);
+- a step is a `C-4` note, an accent sets the volume column to `40`, and swing
+  adds an `EDx` note delay.
+
+So you can switch to the Pattern editor and keep editing by hand, undo with
+`Ctrl+Z`, save as XM, export WAV, or use the drums in Jam and the Arranger.
+Press **F6** (or the **PLAY** button) to loop the pattern; the playing step
+lights up and the grid follows the playing bar.
+
+---
+
 ## 9. Mixer, engine and Song Info
 
 - Sidebar **MIXER** and deck **CHANNELS** page through 10-channel banks with
@@ -983,6 +1036,7 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+T` | Guided tutorial (LoomTrak Academy) |
 | `Ctrl+J` | Live Jam |
 | `Ctrl+K` | Visualizer (channel scopes, spectrum, vectorscope, CRT panel) |
+| `Ctrl+Shift+B` | BEAT drum machine (16-step grid, synthesized kits, presets, randomize) |
 | `Ctrl+G` | Cycle CRT display look: OFF / CLEAN / ARCADE |
 | `Ctrl+B` | Master FX rack: filter, bitcrusher, delay, reverb (also the mixer `FX` button) |
 | `Ctrl+Shift+M` | Song Arranger / Matrix |

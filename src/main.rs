@@ -27,7 +27,7 @@ USAGE:
 
 GUI OPTIONS:
     --screenshot FILE.ppm                 Render the initial screen to a binary PPM and exit
-    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis
+    --screen pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis|beat
                                           Initial editor screen (for --screenshot)
     --crt off|clean|arcade                CRT monitor look for this session (and --screenshot,
                                           which then writes a 1920x1080 image)
@@ -41,6 +41,7 @@ GUI CONTROLS (press F1 for contextual visual help on the current screen/dialog;
 the MANUAL tab has the full reference; every dialog also has a ? help button):
     F2 Pattern  F3 Inst  F4 Sample  F12 Orders  MATRIX  Ctrl+J Jam  MANUAL  Ctrl+K VIS
     Ctrl+G cycle CRT display look (OFF / CLEAN / ARCADE; fine-tune on the VIS tab)
+    Ctrl+Shift+B BEAT drum machine: 16-step grid, synthesized kits, swing, presets, randomize
     Ctrl+B Master FX rack: filter, bitcrusher, delay, reverb on the output and WAV exports
              (presets LO-FI / DUB DELAY / BIG HALL / TELEPHONE / 8-BIT; FX button on MSTR row)
     F5 Play song   F6 Play pattern   F7 Play from cursor   F8 Stop   P Pause/Resume

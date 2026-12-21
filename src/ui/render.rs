@@ -7,6 +7,7 @@ use crate::model::*;
 use crate::synth;
 
 use super::app::*;
+use super::beat;
 use super::context_help;
 use super::fb::*;
 use super::fx_assist;
@@ -38,6 +39,7 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
         Screen::Help => draw_help(&mut f),
         Screen::Tutorial => draw_tutorial(&mut f, app, &mut spots),
         Screen::Visualizer => visualizer::draw(&mut f, app, eng, &mut spots),
+        Screen::Beat => beat::draw(&mut f, app, eng, &mut spots),
     }
     draw_sidebar(&mut f, app, eng, &mut spots);
     draw_status(&mut f, app, eng);
@@ -706,7 +708,7 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
 fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     f.fill(0, TABS_Y, MAIN_W, TABS_H, 0x000010);
     f.hline(0, TABS_Y + TABS_H - 1, MAIN_W, PANEL_LINE_DIM);
-    let tabs: [(Screen, &str, i32); 8] = [
+    let tabs: [(Screen, &str, i32); 9] = [
         (Screen::Pattern, "F2 PATTERN", 88),
         (Screen::Instrument, "F3 INST", 64),
         (Screen::Sample, "F4 SAMPLE", 80),
@@ -715,9 +717,20 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         (Screen::Jam, "JAM", 40),
         (Screen::Help, "MANUAL", 64),
         (Screen::Visualizer, "VIS", 40),
+        (Screen::Beat, "BEAT", 40),
     ];
+    // Squeeze tab padding when the row would crowd out the info text.
+    let natural: i32 = tabs.iter().map(|t| t.2 + 1).sum();
+    let budget = MAIN_W - 4 - 2 - 18 * 8;
+    let extra = tabs
+        .iter()
+        .map(|t| t.2 - (t.1.chars().count() as i32 * 8 + 4))
+        .sum::<i32>();
+    let cut = (natural - budget).clamp(0, extra.max(0));
     let mut x = 2;
     for (scr, label, w) in tabs {
+        let slack = w - (label.chars().count() as i32 * 8 + 4);
+        let w = w - if extra > 0 { cut * slack / extra } else { 0 };
         f.button(
             x,
             TABS_Y + 1,
@@ -807,6 +820,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         }
         Screen::Help => format!("LoomTrak {}", env!("CARGO_PKG_VERSION")),
         Screen::Visualizer => format!("CRT {}", app.crt.label()),
+        Screen::Beat => beat::tab_info(app, eng),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -816,7 +830,8 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
             )
         }
     };
-    let info = take_chars(&info, 18);
+    let room = ((MAIN_W - 4 - x) / 8).clamp(0, 18) as usize;
+    let info = take_chars(&info, room);
     let ix = MAIN_W - 4 - info.chars().count() as i32 * 8;
     f.text(ix, TABS_Y + 4, &info, LGRAY);
 }
@@ -834,6 +849,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
         Screen::Help => "F2-F4 editors  F12 Orders  F9 Open  F10 Save  F11 Export",
         Screen::Tutorial => "Left/Right lessons  Enter next  Esc exit  Ctrl+T tour",
         Screen::Visualizer => "Click scope=mute  Ctrl+G CRT look  F5 play  F8 stop",
+        Screen::Beat => beat::STATUS_HINT,
     };
     let (msg, msg_col) = if let Some(m) = app.status_message() {
         (take_chars(m, 58), YELLOW)
@@ -906,6 +922,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
                 "1X"
             }
         ),
+        Screen::Beat => beat::status_right(app, eng),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -4180,6 +4197,10 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 "Deck SCOPE click: spectrum",
             ]
         }
+        Screen::Beat => {
+            info.extend(beat::inspector_lines(app, eng));
+            beat::INSPECTOR_TIPS
+        }
     };
     let screen_name = match app.screen {
         Screen::Pattern => "PATTERN",
@@ -4191,6 +4212,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         Screen::Help => "HELP",
         Screen::Tutorial => "TUTORIAL",
         Screen::Visualizer => "VISUALIZER",
+        Screen::Beat => "BEAT LAB",
     };
     info.insert(0, format!("SCREEN {}", screen_name));
     let text_chars = ((ow - 14) / 8).max(16) as usize;

@@ -19,6 +19,7 @@ pub enum HelpTarget {
     HelpScreen,
     Tutorial,
     Visualizer,
+    Beat,
     FileOpen,
     FileSave,
     FileSaveProject,
@@ -50,6 +51,7 @@ impl HelpTarget {
         HelpTarget::HelpScreen,
         HelpTarget::Tutorial,
         HelpTarget::Visualizer,
+        HelpTarget::Beat,
     ];
 
     pub const ALL: &'static [HelpTarget] = &[
@@ -62,6 +64,7 @@ impl HelpTarget {
         HelpTarget::HelpScreen,
         HelpTarget::Tutorial,
         HelpTarget::Visualizer,
+        HelpTarget::Beat,
         HelpTarget::FileOpen,
         HelpTarget::FileSave,
         HelpTarget::FileSaveProject,
@@ -93,6 +96,7 @@ impl HelpTarget {
             Screen::Help => HelpTarget::HelpScreen,
             Screen::Tutorial => HelpTarget::Tutorial,
             Screen::Visualizer => HelpTarget::Visualizer,
+            Screen::Beat => HelpTarget::Beat,
         }
     }
 
@@ -557,6 +561,43 @@ static VIS_KEYS: &[HelpKey] = &[
     k("Click scope", "Mute / unmute channel"),
     k("- / + / bar", "Adjust a CRT setting"),
     k("F5 / F8", "Play song / stop"),
+];
+
+static BEAT_BLOCKS: &[HelpBlock] = &[
+    b(
+        0.00,
+        0.00,
+        0.715,
+        0.26,
+        "TOP BAR / DECK / TABS",
+        Tone::Header,
+    ),
+    b(0.00, 0.27, 0.715, 0.055, "KIT / SWING / BARS", Tone::Accent),
+    b(0.00, 0.33, 0.715, 0.33, "STEP GRID", Tone::Panel),
+    b(0.00, 0.67, 0.385, 0.30, "VOICE KNOBS", Tone::Good),
+    b(0.39, 0.67, 0.325, 0.30, "PATTERNS", Tone::Accent),
+    b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
+    b(0.00, 0.97, 0.715, 0.03, "STATUS BAR", Tone::Status),
+];
+static BEAT_ITEMS: &[HelpItem] = &[
+    i("Top bar / deck / tabs", "Transport and song header. Ctrl+Shift+B opens BEAT from any screen; F6 plays the pattern."),
+    i("Kit / swing / bars", "Kits re-render all ten BT instruments. SWING writes EDx note delays on off-beat steps; STEP sets rows per step."),
+    i("Step grid", "Click a step: on, accent, off. Shift+click toggles accent. M/S mute or solo the voice's lane channel."),
+    i("Voice knobs", "Tune, decay, tone, snappy, click, drive and level of the selected voice; GRIT crunches the whole kit."),
+    i("Patterns", "Six presets plus genre-aware RANDOMIZE (house, hip hop, electro, breaks). ALL BARS repeats edits in every bar."),
+    i("Sidebar", "The BT instruments appear in the instrument list; the mixer shows the drum lanes (CH shown in LANES)."),
+    i("Status bar", "Hints, and kit / swing / step length on the right."),
+];
+static BEAT_KEYS: &[HelpKey] = &[
+    k("Ctrl+Shift+B", "Open the BEAT drum machine"),
+    k("Arrows", "Move the step cursor"),
+    k("Space / A", "Toggle step / accent"),
+    k("Tab  - / +", "Pick and turn a knob"),
+    k("K  [ ]", "Next kit, swing down/up"),
+    k("1-6  R  G", "Preset, randomize, style"),
+    k("M / S", "Mute / solo the voice lane"),
+    k("PgUp / PgDn", "Previous / next bar"),
+    k("Del  Shift+Del", "Clear voice / all steps"),
 ];
 
 static HELP_BLOCKS: &[HelpBlock] = &[
@@ -1185,6 +1226,14 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
             blocks: VIS_BLOCKS,
             items: VIS_ITEMS,
             keys: VIS_KEYS,
+        },
+        HelpTarget::Beat => HelpTopic {
+            title: "BEAT LAB DRUM MACHINE",
+            tagline: "Program drums on a 16-step grid",
+            summary: "Synthesized analog-style drums on a 16-step grid. Every step is a C-4 note of a BT drum instrument on the drum lanes, so beats save and export like any pattern.",
+            blocks: BEAT_BLOCKS,
+            items: BEAT_ITEMS,
+            keys: BEAT_KEYS,
         },
         HelpTarget::FileOpen => HelpTopic {
             title: "OPEN MODULE / PROJECT",

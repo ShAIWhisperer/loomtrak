@@ -1,6 +1,7 @@
 //! GUI entry point, argument parsing and the main event loop.
 
 pub mod app;
+pub mod beat;
 pub mod context_help;
 pub mod crt;
 pub mod fb;
@@ -59,7 +60,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)".into(),
+                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis|beat)".into(),
                     );
                 }
                 screen_override = Some(parse_screen(&args[i])?);
@@ -257,6 +258,13 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     }
 
     if let Some(path) = screenshot {
+        if app.screen == Screen::Beat {
+            // Show a programmed beat with the playhead running.
+            app.beat_action(beat::BeatAction::Kit(1));
+            app.beat_action(beat::BeatAction::Preset(1));
+            app.beat_action(beat::BeatAction::Voice(0));
+            prime_visuals(&mut app);
+        }
         if app.screen == Screen::Visualizer || app.deck_spectrum {
             // Give the analyzer something to show: render a short burst of
             // the song so scopes, spectrum and vectorscope have signal.
@@ -509,6 +517,7 @@ fn parse_screen(s: &str) -> Result<Screen, String> {
         "help" | "h" => Ok(Screen::Help),
         "tutorial" | "guide" | "tour" | "t" => Ok(Screen::Tutorial),
         "vis" | "visualizer" | "visualiser" | "scopes" | "v" => Ok(Screen::Visualizer),
+        "beat" | "beatlab" | "beat-lab" | "drums" | "b" => Ok(Screen::Beat),
         other => Err(format!(
             "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)"
         )),

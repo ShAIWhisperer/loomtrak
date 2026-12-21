@@ -118,6 +118,16 @@ discoverable.
 
     [:octicons-arrow-right-24: Visualizer](USER_GUIDE.md#8b-visualizer-and-crt-display-ctrlk-vis-ctrlg)
 
+-   :material-music-box-multiple:{ .lg .middle } __BEAT drum machine (`Ctrl+Shift+B`)__
+
+    ---
+
+    A 16-step grid of synthesized analog-style drums with five kits, per-voice
+    knobs, accents, swing, presets and a genre-aware randomizer. Every hit is
+    an ordinary pattern note, so beats save as XM and export to WAV.
+
+    [:octicons-arrow-right-24: BEAT drum machine](USER_GUIDE.md#8d-beat-drum-machine-ctrlshiftb-beat)
+
 -   :material-grid:{ .lg .middle } __Arranger, Live Jam & projects__
 
     ---

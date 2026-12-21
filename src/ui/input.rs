@@ -11,6 +11,7 @@ use crate::midi::{MidiEvent, MidiInputEvent, MidiPortKind};
 use crate::model::*;
 
 use super::app::*;
+use super::beat::BeatAction;
 use super::fx_assist;
 use super::layout::*;
 use super::pattern_tools;
@@ -991,6 +992,10 @@ impl App {
                 self.execute_action(Action::Tab(Screen::Visualizer));
                 return;
             }
+            if shift && key == Key::B {
+                self.execute_action(Action::Tab(Screen::Beat));
+                return;
+            }
             if key == Key::B {
                 self.execute_action(Action::OpenMasterFx);
                 return;
@@ -1192,6 +1197,7 @@ impl App {
             Screen::Jam => self.handle_jam_key(key, shift, ctrl),
             Screen::Help | Screen::Visualizer => {}
             Screen::Tutorial => self.handle_tutorial_key(key),
+            Screen::Beat => self.handle_beat_key(key, shift, ctrl),
         }
     }
 
@@ -2626,6 +2632,9 @@ impl App {
                 let action = match action {
                     Action::ChannelMute(ch) if shift => Action::ChannelSolo(ch),
                     Action::JamClip(order) if shift => Action::JamLaunch(order),
+                    Action::Beat(BeatAction::Step(v, s)) if shift => {
+                        Action::Beat(BeatAction::Accent(v, s))
+                    }
                     other => other,
                 };
                 self.execute_action(action);
