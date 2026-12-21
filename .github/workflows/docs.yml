@@ -1,15 +1,13 @@
-name: Docs
+name: Docs and web player
+
+# Publishes one GitHub Pages site: the MkDocs documentation at the root and
+# the WebAssembly build of LoomTrak (web/) at /play/.
+# One-time setup: Settings -> Pages -> Source: "GitHub Actions".
 
 on:
   push:
     branches:
       - main
-    paths:
-      - "docs/**"
-      - "mkdocs.yml"
-      - "assets/**"
-      - "tools/mkdocs_hooks.py"
-      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -53,6 +51,24 @@ jobs:
 
       - name: Build site (strict)
         run: mkdocs build --strict
+
+      - name: Set up Rust for WebAssembly
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web
+
+      - name: Install wasm-bindgen
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Build the web player into site/play
+        run: web/build.sh && mkdir -p site/play && cp -R web/dist/. site/play/
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6

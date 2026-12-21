@@ -237,8 +237,8 @@ web/build.sh
 python3 -m http.server -d web/dist 8080   # then open http://localhost:8080
 ```
 
-Every push to `main` rebuilds this and publishes it to GitHub Pages
-(`.github/workflows/pages.yml`).
+Every push to `main` rebuilds this and publishes it to GitHub Pages at
+`/play/`, next to this documentation (`.github/workflows/docs.yml`).
 
 Browser limits: WAV export, saving and MIDI need the desktop app, and the
 browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself. The CRT renders on one
@@ -319,7 +319,7 @@ images whenever UI layout, hints or dialogs change, and keep the PNGs in
 4. The workflow builds with `mkdocs build --strict`, uploads the `site/`
    artifact and deploys it.
 
-The expected public URL is **<https://franticnick.github.io/loomtrak/>**
+The expected public URL is **<https://shaiwhisperer.github.io/loomtrak/>**
 (project Pages URL for `franticnick/loomtrak`).
 
 ---
