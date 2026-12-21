@@ -5,17 +5,20 @@ use loomtrak::demo::build_demo_song;
 use loomtrak::engine::render_module;
 use loomtrak::model::{describe_module, Module};
 use loomtrak::wav::{write_wav, write_wav_mono};
-use loomtrak::{load_module, save_module};
+use loomtrak::{load_module, load_module_with_notes, save_module};
 
 const HELP: &str = "\
 LoomTrak — a dual-engine retro tracker in Rust (XM + ProTracker MOD)
+Opens XM, MOD, S3M (Scream Tracker 3), IT (Impulse Tracker) and .loomtrak files;
+S3M/IT are converted to the XM engine on load and save as XM.
 
 USAGE:
-    loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]
+    loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
                                                Open the tracker GUI (optionally loading a module/project)
     loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
                                           Render a module to a 16-bit stereo WAV
     loomtrak info <FILE>                       Print module / instrument information
+                                               (plus S3M/IT import notes)
     loomtrak export-mod <FILE> [-o OUT.mod]    Export a module as 4-channel ProTracker MOD
     loomtrak demo [OUT.xm]                     Write the built-in demo song as XM
     loomtrak samplepack [DIR]                  Export Starter Kit WAV samples + starter.xm
@@ -200,8 +203,14 @@ fn cmd_info(args: &[String]) -> loomtrak::error::Result<ExitCode> {
         eprintln!("usage: loomtrak info <FILE>");
         return Ok(ExitCode::from(2));
     };
-    let m = load_module(Path::new(path))?;
+    let (m, notes) = load_module_with_notes(Path::new(path))?;
     print_info(&m);
+    if !notes.is_empty() {
+        println!("Import notes (S3M/IT conversion):");
+        for n in &notes {
+            println!("  - {n}");
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 

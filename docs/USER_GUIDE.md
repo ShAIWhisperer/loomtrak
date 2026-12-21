@@ -32,6 +32,8 @@ cargo build --release
 ./target/release/loomtrak                 # opens with the Neon Circuit demo
 ./target/release/loomtrak song.xm         # open an XM
 ./target/release/loomtrak song.mod        # open a ProTracker MOD
+./target/release/loomtrak song.s3m        # open a Scream Tracker 3 module (converted)
+./target/release/loomtrak song.it         # open an Impulse Tracker module (converted)
 ./target/release/loomtrak song.loomtrak   # open a native project
 ```
 
@@ -758,7 +760,8 @@ mini spectrum.
   - **XM-LIN** (FastTracker II linear periods): even 64-unit-per-semitone
     spacing; consistent slide speed across octaves; default for `.xm`.
   - **PT-AMI** (ProTracker/Amiga periods): classic period table; slides feel
-    smaller at low notes and larger at high notes; default for `.mod`.
+    smaller at low notes and larger at high notes; default for `.mod` and
+    `.s3m` (`.it` files use their own linear/Amiga slide flag).
   - Only pitch/period math and slide/vibrato scaling change. Timing, effects,
     envelopes, mixer, channels, Jam and pattern flow stay identical. Switch
     while stopped for clean A/B comparison.
@@ -768,20 +771,32 @@ mini spectrum.
   length. Buttons **Rename Name** and **Edit Author** (`N`/`T` shortcuts while
   open). XM stores a 20-char module name and 20-char **tracker/author** string;
   LoomTrak's `.loomtrak` projects keep both. MOD has only a 20-char title.
-  `loomtrak info FILE` prints a terminal summary.
+  For imported S3M/IT songs the Format row reads *Scream Tracker 3 S3M* or
+  *Impulse Tracker IT*. `loomtrak info FILE` prints a terminal summary.
 
 ---
 
 ## 10. Files, projects, export and WAV progress
 
-- **`F9` Open:** file browser lists `.xm`, `.mod` and `.loomtrak`. Enter or
-  click opens; Backspace goes to parent; Tab switches list/filename in save
-  dialogs.
+- **`F9` Open:** file browser lists `.xm`, `.mod`, `.s3m`, `.it` and
+  `.loomtrak`. Enter or click opens; Backspace goes to parent; Tab switches
+  list/filename in save dialogs.
+- **Opening S3M and IT songs:** Scream Tracker 3 and Impulse Tracker modules
+  are converted into LoomTrak's XM engine as they load: notes, instruments,
+  samples (including IT 2.14/2.15 compressed ones), envelopes, channel panning
+  and effects are translated to their closest XM equivalents. The status bar
+  says how many conversion notes were recorded; `loomtrak info song.it` lists
+  them (for example "panbrello (Yxy) is not supported and was dropped").
+  Adlib FM instruments, IT new-note actions, filters and pitch envelopes are
+  not supported. See [S3M and IT import](REFERENCE.md#s3m-and-it-import) for
+  the full conversion table and what is approximated.
 - **`F10` Save XM:** standard XM 1.04. If arranger overrides are active they
   are flattened into full patterns and orders (status bar notes this).
 - **`Ctrl+Shift+S` Save Project:** native `.loomtrak` file storing XM data plus
   the non-destructive arranger matrix. `Ctrl+S` quick-saves in the format of the
-  current path (`.loomtrak` stays native; XM stays XM).
+  current path (`.loomtrak` stays native; XM stays XM). Songs opened from
+  `.mod`, `.s3m` or `.it` are never overwritten in place: `Ctrl+S` opens
+  *Save XM* with `<name>.xm` in the same folder.
 - **`Ctrl+M` Export MOD:** 4-channel 31-sample 8-bit MOD with conversion
   warnings. Arranger lanes are flattened first. MOD limits apply (64 rows,
   octave folding, loss of envelopes/panning/unsupported effects).
@@ -803,9 +818,10 @@ mini spectrum.
 ## 11. Command line quick reference
 
 ```text
-loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.loomtrak]   Open GUI (with module/project)
+loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
+                                                      Open GUI (with module/project)
 loomtrak render <FILE> [-o OUT.wav] [--rate HZ] [--duration SECS]
-loomtrak info <FILE>                                  Print module metadata
+loomtrak info <FILE>                                  Print module metadata (+ S3M/IT import notes)
 loomtrak export-mod <FILE> [-o OUT.mod]               Export 4-channel MOD
 loomtrak demo [OUT.xm]                                Write built-in demo song
 loomtrak help | --help                                Show CLI help
