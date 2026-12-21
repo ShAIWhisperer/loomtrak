@@ -1004,7 +1004,7 @@ dropped feature is listed in the import notes.
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (139 tests)
+cargo test                 # library unit tests + UI integration tests (162 tests)
 cargo build --release
 ```
 
