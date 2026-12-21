@@ -1,6 +1,7 @@
 //! LoomTrak: a dual-engine retro tracker (XM + ProTracker MOD) written in Rust.
 
 pub mod audio;
+pub mod chipsynth;
 pub mod demo;
 pub mod engine;
 pub mod error;

@@ -47,7 +47,7 @@ GUI options (mainly for testing and documentation):
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -539,8 +539,10 @@ line spells out both actions (e.g. `Add: S03 I01 "Kick" (2/16)   Repl: S02
 Adding a first sample to an empty instrument auto-maps all notes; adding a
 later sample leaves the map intact and reminds you to map notes.
 
-Controls: `Left` list of 15 presets (colored by model) or click; `Up`/`Down`
-(and `PgUp`/`PgDn`) cycle presets, `Home`/`End` jump to first/last, `Tab` /
+Controls: category tabs **SYNTH / DRUM / FX / CHIP** above the preset list
+(click, or `PgUp`/`PgDn` for the previous/next category); the list shows that
+category's presets (33 in total, colored by model) — click one, or `Up`/`Down`
+to cycle through all presets, `Home`/`End` jump to first/last, `Tab` /
 `Shift+Tab` select a parameter, `Left`/`Right` (or `-`/`+`, `[`/`]`, `-`/`=`),
 `Shift` = 5× step, `Space` previews at the current octave, `R` reseeds noise,
 `Enter` adds, `Shift+Enter` replaces, `Esc` closes and stops preview. MIDI
@@ -554,6 +556,11 @@ Presets:
 - **Synth:** Sub Sine, Saw Bass, Pulse Lead, Chip Square, Synth Pluck, Soft Bell
 - **Drum:** Kick, Snare, Clap, Hat, Tom
 - **FX:** Riser, Downlifter, Noise Sweep, Laser
+- **Chip:** NES Pulse Lead 25%, NES Thin Pulse 12.5%, NES Triangle Bass, NES
+  Noise Hat, NES Noise Snare, NES Metal Snare (short-mode noise), 8-bit Kick,
+  Laser Zap, Chip Arp Major, Chip Arp Minor, SID PWM Lead, SID Filter Bass, SID
+  Saw Brass, SID Saw+Tri Lead, SID Noise Snare, GB Wave Bass, Wavetable Bell,
+  Wave Morph Organ
 
 Parameter sets:
 - **Synth (Loop ON, 64-frame looped waveform):** Waveform (Sine, Triangle, Saw,
@@ -565,10 +572,52 @@ Parameter sets:
   Click 0–64, Seed 0–255.
 - **FX:** Duration 100–2000 ms, Start/End 40–4000 Hz, Tone Mix 0–64, Noise
   Filter 5–100%, Seed 0–255.
+- **Chip (CHIP category):** parameters are grouped on page tabs —
+  **TONE / ENV / FILTER / MOD** — shown above the controls (click a tab, or
+  `Tab` through every field and the page flips automatically). Only the
+  controls that apply to the current chip/waveform are shown; dependent fields
+  (Arp Speed, Sweep Time, Vib Rate, PWM Rate, Morph Time, Sustain, the filter
+  cutoffs) appear once their parent is switched on.
+  - *TONE:* Chip (NES 2A03, C64 SID, WAVETABLE), Wave, Noise Rate ($0–$F, the
+    NTSC noise period table: 447 kHz … 440 Hz LFSR clock), Pulse Width 5–95%,
+    PWM Depth 0–45% and PWM Rate 0.5–8 Hz (SID pulse waves), Morph To
+    (OFF/table) and Morph Time 50–2000 ms (wavetable), Pitch ±36 st, Loop,
+    Length 20–2000 ms (one-shot).
+  - *ENV:* NES/wavetable: Volume 1–15, Decay OFF/1–16 (one 4-bit volume step
+    every n/240 s, hardware-style), Sustain 0–15 (the level the decay stops at),
+    4-bit Volume ON/OFF (stepped vs smooth). SID: Attack/Decay/Release 0–15
+    with the SID's rate tables (2 ms–8 s / 6 ms–24 s) and Sustain 0–15. The NES
+    triangle has no volume control on hardware, so it has no ENV page.
+  - *FILTER (SID):* Filter OFF/LOW-PASS/BAND-PASS/HIGH-PASS, Cutoff and
+    Cutoff End 50–12000 Hz (exponential sweep), Resonance 0–15, Sweep Time
+    10–2000 ms.
+  - *MOD:* Arpeggio (OFF, 0-4-7 MAJ, 0-3-7 MIN, 0-4-7-12, 0-3-7-12, 0-12 OCT,
+    0-7 5TH, 0-5-7 SUS, 0-3-6 DIM, 0-4-7-11) with Arp Speed 1–12 frames of
+    1/60 s, Pitch Sweep ±48 st gliding to the note over Sweep Time 10–1000 ms,
+    Vibrato 0–100 cents at Vib Rate 0.5–12 Hz.
+
+  Waveforms: NES — PULSE 12.5/25/50/75% (the 2A03 8-step duty sequences),
+  TRIANGLE (32-step, 16-level 4-bit), NOISE LONG (15-bit LFSR, 32767 steps) and
+  NOISE SHORT (93-step metallic mode). SID — PULSE, SAW, TRIANGLE (12-bit from a
+  24-bit accumulator), NOISE (23-bit LFSR, 8 output taps), SAW+TRI, PULSE+TRI,
+  PULSE+SAW (AND-combined). WAVETABLE — 32-entry 4-bit tables SINE, TRIANGLE,
+  SAW, SQUARE, PULSE 25%, BELL, ORGAN, BASS; morphing re-quantizes every step
+  to 4 bits (one-shots morph A→B, loops ping-pong A→B→A).
+
+  Tuning and loops: chip samples render at 33452 Hz (4 × 8363) with relative
+  note **+24**, so a C-4 cycle is exactly 128 frames and every duty/triangle/
+  wavetable step falls on whole frames; finetune (shown as `FT` under the
+  controls) trims the remaining ~2 cents so C-4 plays C-4. Sustained sounds
+  loop a whole number of waveform cycles; with arpeggio/vibrato/PWM/morph the
+  loop spans whole modulation cycles and the pitch is nudged by a fraction of a
+  cent so the phase meets exactly at the seam. NES noise loops a whole number
+  of LFSR periods. Long envelopes are time-compressed to fit the 131070-frame
+  sample limit. The waveform view shows the loop range plus a 2-cycle zoom.
 
 All parameters/clamping and generation are deterministic for a given seed.
 Sample operations and Sound Lab Add/Replace join the global undo stack.
-`--dialog soundlab` opens the dialog for headless screenshots/tests.
+`--dialog soundlab` opens the dialog for headless screenshots/tests;
+`--dialog soundlab-chip` opens it on the first CHIP preset.
 
 ### Instrument editor
 
@@ -882,7 +931,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (147 tests)
+cargo test                 # library unit tests + UI integration tests (160 tests)
 cargo build --release
 ```
 

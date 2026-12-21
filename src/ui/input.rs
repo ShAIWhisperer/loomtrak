@@ -2239,7 +2239,9 @@ impl App {
                 self.dialog = None;
                 self.set_status("Sound Lab closed");
             }
-            Key::Up | Key::PageUp => {
+            Key::PageUp => self.sound_lab_cycle_category(-1),
+            Key::PageDown => self.sound_lab_cycle_category(1),
+            Key::Up => {
                 let cur = match self.dialog.as_ref() {
                     Some(Dialog::SoundLab(st)) => st.preset_index,
                     _ => return,
@@ -2247,7 +2249,7 @@ impl App {
                 let n = crate::synth::preset_count().max(1);
                 self.sound_lab_select_preset((cur + n - 1) % n);
             }
-            Key::Down | Key::PageDown => {
+            Key::Down => {
                 let cur = match self.dialog.as_ref() {
                     Some(Dialog::SoundLab(st)) => st.preset_index,
                     _ => return,

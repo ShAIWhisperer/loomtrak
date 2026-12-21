@@ -3950,6 +3950,180 @@ fn sound_lab_presets_controls_preview_and_apply() {
 }
 
 #[test]
+fn sound_lab_chip_category_pages_and_add_in_tune() {
+    use loomtrak::chipsynth;
+    use loomtrak::synth::{self, SoundModel, SoundParam};
+
+    let mut app = make_app(Module::new(4));
+    app.screen = Screen::Instrument;
+    assert!(click_spot(&mut app, Action::OpenSoundLab));
+
+    // The CHIP category tab jumps to the first chip preset.
+    assert!(click_spot(&mut app, Action::SoundLabCategory(3)));
+    let chip_start = synth::first_preset_of(SoundModel::Chip);
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => {
+            assert_eq!(st.model(), SoundModel::Chip);
+            assert_eq!(st.preset_index, chip_start);
+            assert_eq!(st.preset_name(), "NES Pulse Lead 25%");
+        }
+        other => panic!("expected Sound Lab, got {other:?}"),
+    }
+    // Only the category's presets are listed (and clickable).
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    assert!(spots
+        .iter()
+        .any(|h| h.action == Action::SoundLabSelectPreset(chip_start + 2)));
+    assert!(!spots
+        .iter()
+        .any(|h| h.action == Action::SoundLabSelectPreset(0)));
+    // NES pulse shows TONE/ENV/MOD page tabs but no SID FILTER page.
+    assert!(spots.iter().any(|h| h.action == Action::SoundLabPage(1)));
+    assert!(!spots.iter().any(|h| h.action == Action::SoundLabPage(2)));
+
+    // PgDn/PgUp step through categories (wrapping CHIP -> SYNTH).
+    app.handle_keys(&[Key::PageDown], false, false);
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => assert_eq!(st.model(), SoundModel::Synth),
+        _ => panic!("Sound Lab closed unexpectedly"),
+    }
+    app.handle_keys(&[Key::PageUp], false, false);
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => assert_eq!(st.model(), SoundModel::Chip),
+        _ => panic!("Sound Lab closed unexpectedly"),
+    }
+
+    // Pick "NES Triangle Bass" from the list.
+    assert!(click_spot(
+        &mut app,
+        Action::SoundLabSelectPreset(chip_start + 2)
+    ));
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => {
+            assert_eq!(st.preset_name(), "NES Triangle Bass");
+            // The NES triangle has no volume envelope: TONE and MOD only.
+            assert_eq!(st.pages(), vec![0, 3]);
+        }
+        _ => panic!("Sound Lab closed unexpectedly"),
+    }
+
+    // Tab walks the fields and flips to the MOD page after the TONE fields.
+    let tone_fields = match &app.dialog {
+        Some(Dialog::SoundLab(st)) => st
+            .controls()
+            .iter()
+            .filter(|c| synth::chip_page(c.param) == 0)
+            .count(),
+        _ => unreachable!(),
+    };
+    for _ in 0..tone_fields {
+        app.handle_keys(&[Key::Tab], false, false);
+    }
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => {
+            assert_eq!(st.active_page(), 3);
+            assert_eq!(st.controls()[st.active_control].param, SoundParam::Arp);
+        }
+        _ => panic!("Sound Lab closed unexpectedly"),
+    }
+    // Back to TONE with the page tab; the + button on Arpeggio still works
+    // after switching to MOD by mouse.
+    assert!(click_spot(&mut app, Action::SoundLabPage(0)));
+    assert!(click_spot(&mut app, Action::SoundLabPage(3)));
+    assert!(click_spot(
+        &mut app,
+        Action::SoundLabStep(SoundParam::Arp.index(), 1)
+    ));
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => {
+            assert_eq!(st.params.chip.arp, 1);
+            assert!(st
+                .controls()
+                .iter()
+                .any(|c| c.param == SoundParam::ArpSpeed));
+        }
+        _ => panic!("Sound Lab closed unexpectedly"),
+    }
+    assert!(click_spot(
+        &mut app,
+        Action::SoundLabStep(SoundParam::Arp.index(), -1)
+    ));
+
+    // Space previews at C-4 (octave 4): the engine plays the base note in tune.
+    app.handle_keys(&[Key::Space], false, false);
+    {
+        let frames = 16_384;
+        let mut buf = vec![0.0f32; 2 * frames];
+        app.lock().render(&mut buf);
+        let left: Vec<f32> = buf.iter().step_by(2).copied().collect();
+        let tail = &left[2048..];
+        let mut crossings = Vec::new();
+        for i in 1..tail.len() {
+            if tail[i - 1] < 0.0 && tail[i] >= 0.0 {
+                let frac = -tail[i - 1] / (tail[i] - tail[i - 1]);
+                crossings.push(i as f64 - 1.0 + frac as f64);
+            }
+        }
+        assert!(crossings.len() > 40, "preview should be a steady tone");
+        let period = (crossings[crossings.len() - 1] - crossings[0]) / (crossings.len() - 1) as f64;
+        let hz = 44_100.0 / period;
+        let cents = 1200.0 * (hz / chipsynth::C4_HZ).log2();
+        assert!(
+            cents.abs() < 5.0,
+            "C-4 preview is {hz:.2} Hz ({cents:.1} cents)"
+        );
+    }
+
+    // Enter adds the chip sample (relative note +24, sustain loop) to I01.
+    app.handle_keys(&[Key::Enter], false, false);
+    assert!(app.dialog.is_none());
+    {
+        let eng = app.lock();
+        let ins = &eng.module.instruments[0];
+        assert_eq!(ins.name, "NES Triangle Bass");
+        assert_eq!(ins.samples.len(), 1);
+        let s = &ins.samples[0];
+        assert_eq!(s.name, "NES Triangle Bass");
+        assert_eq!(s.rel_note, chipsynth::CHIP_REL_NOTE);
+        assert_eq!(s.loop_type, LoopType::Forward);
+        assert!(s.has_valid_loop());
+        assert_eq!(s.loop_length as usize % chipsynth::BASE_PERIOD, 0);
+        assert!(eng.module.modified);
+    }
+
+    // Reopening remembers the chip preset; a one-shot chip drum adds without
+    // a loop as a second sample.
+    app.execute_action(Action::OpenSoundLab);
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => assert_eq!(st.model(), SoundModel::Chip),
+        _ => panic!("Sound Lab expected"),
+    }
+    let kick = (chip_start..synth::preset_count())
+        .find(|&i| synth::preset_info(i).name == "8-bit Kick")
+        .expect("8-bit Kick preset");
+    app.execute_action(Action::SoundLabSelectPreset(kick));
+    assert!(click_spot(&mut app, Action::SoundLabAdd));
+    {
+        let eng = app.lock();
+        let ins = &eng.module.instruments[0];
+        assert_eq!(ins.samples.len(), 2);
+        assert_eq!(ins.samples[1].name, "8-bit Kick");
+        assert_eq!(ins.samples[1].loop_type, LoopType::None);
+    }
+
+    // The --dialog soundlab-chip entry point opens straight into CHIP.
+    let mut app = make_app(Module::new(4));
+    app.open_sound_lab_chip();
+    match &app.dialog {
+        Some(Dialog::SoundLab(st)) => assert_eq!(st.model(), SoundModel::Chip),
+        _ => panic!("Sound Lab expected"),
+    }
+}
+
+#[test]
 fn sound_lab_previews_from_midi_keyboard_and_launchkey() {
     let mut app = make_app(Module::new(4));
     app.screen = Screen::Instrument;

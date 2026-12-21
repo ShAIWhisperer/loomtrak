@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
-[![Tests: 147 passing](https://img.shields.io/badge/tests-147%20passing-brightgreen.svg)](#testing)
+[![Tests: 160 passing](https://img.shields.io/badge/tests-160%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -179,8 +179,16 @@ mode.
   instruments (drums, bass, leads, pads/keys, FX) into slots 01–28; the same bank
   can be exported with `loomtrak samplepack DIR` as mono WAVs + `starter.xm`.
   **Sound Lab** (`Ctrl+Shift+D` or the header button) is an offline sample
-  designer with Synth, Drum and FX presets, waveform preview, live raw-sample
-  audition, and Add/Replace into the selected instrument. On `F3`, the bottom
+  designer with Synth, Drum, FX and **CHIP** presets, waveform preview, live
+  raw-sample audition, and Add/Replace into the selected instrument. The CHIP
+  category renders authentic 8-bit voices: NES 2A03 pulse (12.5/25/50/75%),
+  4-bit stepped triangle and 15-bit LFSR noise (long and 93-step "metallic"
+  short mode at the NTSC period rates); C64 SID pulse with PWM sweep, saw,
+  triangle, noise and combined waveforms through a resonant LP/BP/HP filter
+  sweep with SID-table ADSR; and Game Boy/Namco-style 32-step 4-bit wavetables
+  with morphing — plus baked arpeggios, pitch sweeps and vibrato. Chip samples
+  play in tune at C-4 and sustain on click-free loops (18 presets such as NES
+  Pulse Lead 25%, SID Filter Bass, GB Wave Bass, Chip Arp Major, 8-bit Kick). On `F3`, the bottom
   **SAMPLE PREVIEW** panel has a shaded loop region, two-tone waveform, live
   moving playhead and **PLAY/STOP [Space]** (click the waveform too); `F4`
   shows the same live playhead on its waveform editor.
@@ -324,7 +332,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 147 tests: 79 unit + 68 UI integration
+cargo test                     # 160 tests: 91 unit + 69 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -383,7 +391,7 @@ GUI options (mainly for testing and documentation):
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
                          the PPM is written at 1920×1080 through the CRT
---dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
+--dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
 --scale 1|2              Initial window scale: 1 = 960×540, 2 = 1920×1080
@@ -431,7 +439,8 @@ src/
   midi.rs        Channel-aware MIDI parsing, port classification, Launchkey DAW setup, CC64 sustain
   demo.rs        Procedural samples and the built-in "Neon Circuit" demo module
   starter.rs     Procedural 28-instrument Starter Kit bank (drums, bass, leads, pads/keys, FX)
-  synth.rs       Offline Sound Lab synthesizer (Synth/Drum/FX generation + presets)
+  synth.rs       Offline Sound Lab synthesizer (Synth/Drum/FX/Chip parameters + presets)
+  chipsynth.rs   CHIP voices: NES 2A03 pulse/triangle/LFSR noise, C64 SID waves/filter/ADSR, 4-bit wavetables, seamless loops
   audio.rs       CPAL real-time output stream (f32/i16/u16 device formats)
   error.rs       Error type
   ui/
@@ -451,7 +460,7 @@ src/
     prefs.rs       display.conf preferences (CRT look) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    68 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    69 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab (incl. CHIP category/pages/in-tune add), sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -485,7 +494,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 147 tests: 79 library unit tests + 68 UI integration tests
+cargo test          # 160 tests: 91 library unit tests + 69 UI integration tests
 cargo test --release
 cargo build --release
 ```

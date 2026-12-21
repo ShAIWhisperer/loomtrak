@@ -743,7 +743,7 @@ static TOOLS_KEYS: &[HelpKey] = &[
 
 static LAB_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.00, 1.00, 0.10, "SOUND LAB HEADER + ?", Tone::Header),
-    b(0.00, 0.12, 0.26, 0.72, "PRESETS", Tone::Panel),
+    b(0.00, 0.12, 0.26, 0.72, "PRESET TABS", Tone::Panel),
     b(
         0.28,
         0.12,
@@ -760,7 +760,14 @@ static LAB_BLOCKS: &[HelpBlock] = &[
         "TARGET + MIDI PREVIEW",
         Tone::Accent,
     ),
-    b(0.28, 0.43, 0.72, 0.39, "PARAMETER CONTROLS", Tone::Panel),
+    b(
+        0.28,
+        0.43,
+        0.72,
+        0.39,
+        "PARAMETERS (CHIP PAGES)",
+        Tone::Panel,
+    ),
     b(
         0.00,
         0.83,
@@ -771,16 +778,17 @@ static LAB_BLOCKS: &[HelpBlock] = &[
     ),
 ];
 static LAB_ITEMS: &[HelpItem] = &[
-    i("Header", "Model (SYNTH/DRUM/FX), preset number/name and target instrument/sample; `?` or F1 opens help."),
-    i("Preset list", "15 presets across Synth, Drum and FX. Click or Up/Down/PgUp/PgDn/Home/End; selecting loads its parameter defaults."),
-    i("Waveform preview", "Generated mono sample waveform, frame count and ONE-SHOT/LOOP badge; updates automatically as parameters change."),
+    i("Header", "Model (SYNTH/DRUM/FX/CHIP), preset number/name and target instrument/sample; `?` or F1 opens help."),
+    i("Preset list", "SYNTH/DRUM/FX/CHIP tabs (click or PgUp/PgDn) over that type's presets; Up/Down/Home/End or click loads one."),
+    i("Waveform preview", "Live waveform, frames and LOOP/ONE-SHOT. CHIP adds the loop range, a 2-cycle zoom and C-4 tuning (REL +24, FT)."),
     i("Target + MIDI preview", "Shows Add sample slot/count and Replace target sample; MIDI/Launchkey notes audition while open; note-off stops."),
-    i("Parameters", "Tab picks a control; Left/Right or -/+ adjusts (Shift = 5x); limits depend on model; waveform regenerates live."),
+    i("Parameters", "Tab picks a control; Left/Right or -/+ adjusts (Shift = 5x). CHIP: NES/SID/wavetable voice on TONE/ENV/FILTER/MOD pages."),
     i("Footer actions", "Space previews; Enter adds to target instrument; Shift+Enter overwrites selected sample; R reseeds; Esc closes. Errors inline."),
 ];
 static LAB_KEYS: &[HelpKey] = &[
     k("Up / Down", "Previous / next preset"),
-    k("Tab", "Next parameter"),
+    k("PgUp / PgDn", "Previous / next sound type"),
+    k("Tab", "Next parameter (flips pages)"),
     k("Left / Right", "Adjust (Shift = 5x)"),
     k("Space", "Preview raw sample"),
     k("Enter", "Add sample to instrument"),
@@ -788,7 +796,7 @@ static LAB_KEYS: &[HelpKey] = &[
     k("R", "Reseed noise source"),
     k("Esc", "Close Sound Lab"),
 ];
-static LAB_SUMMARY: &str = "Design a new sample offline with Synth, Drum or FX models, audition it with raw preview or MIDI, then add or replace it in the target instrument.";
+static LAB_SUMMARY: &str = "Design a sample offline with Synth, Drum, FX or Chip (NES, C64 SID, wavetable) models, audition it via preview or MIDI, then add or replace it.";
 
 static WAV_BLOCKS: &[HelpBlock] = &[
     b(

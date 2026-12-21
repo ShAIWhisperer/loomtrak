@@ -92,7 +92,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|audio|help)"
+                        "--dialog needs a value (open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|soundlab-chip|lanepicker|info|audio|help)"
                             .into(),
                     );
                 }
@@ -225,6 +225,10 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             "soundlab" | "sound-lab" | "sound" => {
                 app.screen = Screen::Instrument;
                 app.open_sound_lab();
+            }
+            "soundlab-chip" | "chip" => {
+                app.screen = Screen::Instrument;
+                app.open_sound_lab_chip();
             }
             "fxassist" | "fx" => {
                 app.screen = Screen::Pattern;

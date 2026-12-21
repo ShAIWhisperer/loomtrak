@@ -28,7 +28,7 @@ GUI OPTIONS:
                                           Initial editor screen (for --screenshot)
     --crt off|clean|arcade                CRT monitor look for this session (and --screenshot,
                                           which then writes a 1920x1080 image)
-    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|lanepicker|info|help
+    --dialog open|save|project|export|import|message|confirm|prompt|fxassist|tools|soundlab|soundlab-chip|lanepicker|info|help
                                           Open a dialog/help overlay immediately (handy with --screenshot)
     --mute-audio                          Do not open an audio device (useful for testing)
     --no-midi                             Do not connect MIDI input ports

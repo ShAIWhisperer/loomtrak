@@ -246,6 +246,10 @@ pub enum Action {
     AudioLowerMaster,
     AudioClose,
     SoundLabSelectPreset(usize),
+    /// Jump to the first preset of a category (index into `SoundModel::ALL`).
+    SoundLabCategory(usize),
+    /// Focus a CHIP parameter page (index into `synth::CHIP_PAGES`).
+    SoundLabPage(usize),
     SoundLabStep(usize, i32),
     SoundLabPreview,
     SoundLabReseed,
@@ -1745,6 +1749,25 @@ impl App {
             self.last_sound_lab_preset = st.preset_index;
         }
         self.sound_lab_stop_preview();
+    }
+
+    /// Jump to the previous/next Sound Lab category (SYNTH/DRUM/FX/CHIP).
+    pub fn sound_lab_cycle_category(&mut self, dir: i32) {
+        let idx = match self.dialog.as_ref() {
+            Some(Dialog::SoundLab(st)) => {
+                let mut probe = st.clone();
+                probe.cycle_category(dir);
+                probe.preset_index
+            }
+            _ => return,
+        };
+        self.sound_lab_select_preset(idx);
+    }
+
+    /// Open Sound Lab directly on the first CHIP preset.
+    pub fn open_sound_lab_chip(&mut self) {
+        self.last_sound_lab_preset = synth::first_preset_of(synth::SoundModel::Chip);
+        self.open_sound_lab();
     }
 
     pub fn sound_lab_cycle_control(&mut self, dir: i32) {
@@ -5946,6 +5969,15 @@ impl App {
                 self.set_status("Audio monitor closed");
             }
             Action::SoundLabSelectPreset(idx) => self.sound_lab_select_preset(idx),
+            Action::SoundLabCategory(idx) => {
+                let model = synth::SoundModel::ALL[idx.min(synth::SoundModel::ALL.len() - 1)];
+                self.sound_lab_select_preset(synth::first_preset_of(model));
+            }
+            Action::SoundLabPage(page) => {
+                if let Some(Dialog::SoundLab(st)) = self.dialog.as_mut() {
+                    st.select_page(page);
+                }
+            }
             Action::SoundLabStep(param, delta) => self.sound_lab_step(param, delta),
             Action::SoundLabPreview => self.sound_lab_preview(),
             Action::SoundLabReseed => self.sound_lab_reseed(),
