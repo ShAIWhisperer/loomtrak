@@ -203,6 +203,12 @@ pub fn key_to_char(key: Key, shift: bool) -> Option<char> {
 impl App {
     pub fn handle_keys(&mut self, keys: &[Key], shift: bool, ctrl: bool) {
         for &key in keys {
+            // Skins are purely visual, so Ctrl+Shift+G works everywhere,
+            // including over dialogs and the F1 help overlay.
+            if ctrl && shift && key == Key::G {
+                self.execute_action(Action::SkinNext);
+                continue;
+            }
             if self.context_help.is_some() {
                 self.handle_context_help_key(key);
             } else if self.dialog.is_some() {

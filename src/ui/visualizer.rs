@@ -9,6 +9,7 @@ use super::app::{Action, App, Hotspot};
 use super::crt::{CrtParam, CrtPreset, CrtSettings, LEVEL_MAX};
 use super::fb::*;
 use super::layout::{CONTENT_Y, MAIN_W, STATUS_Y};
+use super::skin::{Skin, SWATCH_SOURCES};
 
 /// Number of spectrum analyzer bars.
 pub const SPECTRUM_BARS: usize = 40;
@@ -241,6 +242,51 @@ pub fn draw(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         sh,
         spots,
     );
+    draw_skin_picker(f, app.skin, VIS_CRT_X, SKIN_PICKER_Y, VIS_CRT_W, spots);
+}
+
+/// Top of the SKIN picker, under the CRT steppers in the CRT DISPLAY panel.
+pub const SKIN_PICKER_Y: i32 = VIS_BOTTOM_Y + 132;
+
+/// Colour skin picker: `<` name `>` plus a swatch strip. The swatches are
+/// drawn in the default palette's role colours, so after the skin remap
+/// they show the active skin's own palette.
+pub fn draw_skin_picker(
+    f: &mut Frame,
+    skin: Skin,
+    x: i32,
+    y: i32,
+    w: i32,
+    spots: &mut Vec<Hotspot>,
+) {
+    f.hline(x + 2, y, w - 4, PANEL_LINE_DIM);
+    let ry = y + 4;
+    f.text(x + 5, ry + 2, "SKIN", LGRAY);
+    let prev_x = x + 44;
+    let next_x = x + w - 4 - 12;
+    f.button(prev_x, ry, 12, 12, "<", LGRAY, 0x000028, false);
+    spot(spots, prev_x, ry, 12, 12, Action::SkinPrev);
+    f.button(next_x, ry, 12, 12, ">", LGRAY, 0x000028, false);
+    spot(spots, next_x, ry, 12, 12, Action::SkinNext);
+    let name_x = prev_x + 14;
+    let name_w = next_x - 2 - name_x;
+    f.fill(name_x, ry, name_w, 12, 0x050A18);
+    let name = skin.name().to_ascii_uppercase();
+    let max = (name_w / 8).max(0) as usize;
+    let label = take_chars(&name, max);
+    f.text_center(name_x + name_w / 2, ry + 2, &label, YELLOW);
+    spot(spots, name_x, ry, name_w, 12, Action::SkinNext);
+    // Swatch strip.
+    let sy = ry + 16;
+    let n = SWATCH_SOURCES.len() as i32;
+    let sw = (w - 10) / n;
+    let sx0 = x + 5 + (w - 10 - sw * n) / 2;
+    for (i, &c) in SWATCH_SOURCES.iter().enumerate() {
+        let sx = sx0 + i as i32 * sw;
+        f.fill(sx + 1, sy, sw - 2, 10, c);
+        f.rect(sx + 1, sy, sw - 2, 10, PANEL_LINE_DIM);
+    }
+    f.text(x + 5, sy + 15, "Ctrl+Shift+G cycles", DGRAY);
 }
 
 /// Grid shape for `n` channel scopes.

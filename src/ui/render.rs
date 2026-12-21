@@ -833,7 +833,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
         Screen::Jam => "Space play/stop  Enter launch  Click=queue  Shift+click=now",
         Screen::Help => "F2-F4 editors  F12 Orders  F9 Open  F10 Save  F11 Export",
         Screen::Tutorial => "Left/Right lessons  Enter next  Esc exit  Ctrl+T tour",
-        Screen::Visualizer => "Click scope=mute  Ctrl+G CRT look  F5 play  F8 stop",
+        Screen::Visualizer => "Click scope=mute  Ctrl+G CRT  Ctrl+Shift+G skin  F5 play",
     };
     let (msg, msg_col) = if let Some(m) = app.status_message() {
         (take_chars(m, 58), YELLOW)
@@ -4172,11 +4172,12 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 }
             ));
             info.push(format!("STEREO COR {:+.2}", app.vis.correlation));
+            info.push(format!("SKIN {}", app.skin.name().to_ascii_uppercase()));
             &[
                 "Click a scope to mute it",
                 "Ctrl+G cycles CRT looks",
                 "CRT panel: - / + or bar",
-                "Ctrl+K opens this screen",
+                "Ctrl+Shift+G cycles skins",
                 "Deck SCOPE click: spectrum",
             ]
         }
@@ -4596,7 +4597,7 @@ fn draw_help(f: &mut Frame) {
         ("Ctrl+Z/Y Undo/Redo  Ctrl+F Follow", LGRAY),
         ("Ctrl+Up/Down Prev/next instrument", LGRAY),
         ("I Info  P Pause/Resume  Esc Stop", LGRAY),
-        ("", BLACK),
+        ("Ctrl+G CRT look  Ctrl+Shift+G Skin", LGRAY),
         ("MOUSE", YELLOW),
         ("Click tabs, clips, samples and buttons.", LGRAY),
         ("Pattern: click cell; wheel scrolls rows.", LGRAY),

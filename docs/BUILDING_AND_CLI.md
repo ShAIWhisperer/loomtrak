@@ -93,6 +93,7 @@ loomtrak [OPTIONS] [FILE.xm|FILE.mod|FILE.s3m|FILE.it|FILE.loomtrak]
 | `--screenshot FILE.ppm` | Render the initial screen (or open dialog) to a binary PPM and exit; needs no display |
 | `--screen NAME` | Initial editor screen: `pattern`, `instrument`, `sample`, `orders`, `arranger`, `jam`, `help`, `tutorial`, `vis` |
 | `--crt LOOK` | CRT display look for this session: `off`, `clean`, `arcade` (overrides the saved look; with `--screenshot` the PPM is 1920×1080 through the CRT) |
+| `--skin NAME` | Colour skin for this session: `default`, `amber`, `phosphor`, `funky`, `disco`, `hiphop`, `rock`, `modern`, `futuristic`, `vaporwave` (full names such as `"Retro Amber"` work too; overrides the saved skin and applies to `--screenshot`) |
 | `--dialog NAME` | Open a dialog immediately (useful with `--screenshot`): `open`, `save`, `project`, `export`, `import`, `message`, `confirm`, `prompt`, `fxassist`, `tools`, `soundlab`, `soundlab-chip`, `lanepicker`, `info`, `audio`, `masterfx`, `help` |
 | `--mute-audio` | Do not open an audio device (testing/headless) |
 | `--no-midi` | Do not connect MIDI input ports |
@@ -107,6 +108,14 @@ Examples:
 
 # Render the Pattern screen headlessly
 ./target/release/loomtrak --screenshot pattern.ppm --screen pattern --mute-audio --no-midi
+
+# Render the Visualizer in the Disco skin, and the pattern editor in Retro
+# Amber through the ARCADE CRT (1920x1080)
+./target/release/loomtrak --skin disco --screen vis --screenshot disco-vis.ppm
+./target/release/loomtrak --skin amber --crt arcade --screenshot amber-crt.ppm
+
+# Measure the skin remap cost per frame (release build)
+cargo test --release --test skin_tests -- --ignored --nocapture
 ```
 
 The window is a 960×540 logical 16:9 canvas that scales with aspect-fit
@@ -226,7 +235,7 @@ assume the binary is on `PATH` or called as `./target/release/loomtrak`.
 ## Browser build (WebAssembly)
 
 `web/` holds a small crate that compiles LoomTrak to WebAssembly and a page
-that runs it: same screens, CRT and visualizer, Web Audio output, keyboard and
+that runs it: same screens, CRT, skins and visualizer, Web Audio output, keyboard and
 mouse input, and opening XM / MOD / `.loomtrak` files from a picker or by drag
 and drop.
 
@@ -243,11 +252,13 @@ Every push to `main` rebuilds this and publishes it to GitHub Pages at
 Browser limits: WAV export, saving and MIDI need the desktop app, and the
 browser keeps Ctrl+N, Ctrl+T and Ctrl+W for itself. The CRT renders on one
 thread in the browser and drops to 960x540 output if 1920x1080 frames are slow.
+The **SKIN** button (or `Ctrl+Shift+G` on the canvas) cycles colour skins; the
+page remembers the last one in `localStorage`.
 
 ## Testing
 
 ```bash
-cargo test               # 205 tests: 130 library unit + 75 UI integration
+cargo test               # 218 tests: 137 library unit + 75 UI integration + 6 skin integration
 cargo test --release
 cargo build --release
 ```

@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-shaiwhisperer.github.io%2Floomtrak-blue.svg)](https://shaiwhisperer.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.3](https://img.shields.io/badge/version-0.6.3-informational.svg)](Cargo.toml)
-[![Tests: 205 passing](https://img.shields.io/badge/tests-205%20passing-brightgreen.svg)](#testing)
+[![Tests: 218 passing](https://img.shields.io/badge/tests-218%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -30,6 +30,12 @@ curved, scanlined, glowing CRT tube, and **`Ctrl+K`** for per-channel
 oscilloscopes, an LED spectrum analyzer and a stereo vectorscope:
 
 ![The VIS screen through the ARCADE CRT look](assets/screenshots/crt-arcade.jpg)
+
+**New: skins.** Press **`Ctrl+Shift+G`** to recolour the whole tracker:
+Retro Amber, Green Phosphor, Funky 70s, Disco, Hip Hop, Rock, Modern,
+Futuristic and Vaporwave (see the [skin gallery](#skins)).
+
+![All ten skins on the Visualizer screen](assets/screenshots/skins/all-skins.jpg)
 
 **Full documentation site:** **[shaiwhisperer.github.io/loomtrak](https://shaiwhisperer.github.io/loomtrak/)** —
 including the complete [MIDI & Launchkey Mini MK3 guide](docs/MIDI_AND_LAUNCHKEY.md).
@@ -249,6 +255,21 @@ mode.
   `%APPDATA%\loomtrak\` on Windows). Rendering is table-driven and
   multithreaded (about 4 ms a frame at 1080p on 4 cores); small windows use a
   960×540 buffer automatically.
+- **Skins (`Ctrl+Shift+G`)** — ten colour themes for every screen and dialog:
+  **Default** (the FastTracker blue), the monochrome terminal looks **Retro
+  Amber** and **Green Phosphor** (lovely with the CRT on), **Funky 70s**
+  (brown, mustard, avocado, burnt orange), **Disco** (violet, magenta, gold),
+  **Hip Hop** (gold on black), **Rock** (blood red, black, steel), **Modern**
+  (flat graphite with one azure accent), **Futuristic** (neon cyan on violet)
+  and **Vaporwave** (orchid, sky blue, mint). A skin is a perceptual colour
+  remap of the finished frame: each UI colour is classified by role (panel
+  chrome, backgrounds, text, accents, meters) and moved to the skin's palette
+  with its lightness kept, so text stays readable (checked by contrast tests)
+  and meters keep a clear low → high ramp. It costs well under a millisecond
+  a frame and is skipped entirely for Default. Pick one on the VIS tab
+  (**SKIN `<` `>`** with a palette swatch) or with `--skin NAME`; the choice
+  is saved in `display.conf` next to the CRT look. The browser build has a
+  **SKIN** button.
 - **Master FX rack (`Ctrl+B` / mixer `FX` button)** — a master effects chain
   on the stereo output: **Filter** (resonant state-variable LP/HP/BP, 20 Hz–20
   kHz, glitch-free sweeps) → **Crusher** (1–16 bit quantiser, sample-rate
@@ -303,6 +324,21 @@ mode.
 More screens are in [`assets/screenshots/`](assets/screenshots) (Lane Source
 picker, file dialogs and more).
 
+### Skins
+
+`Ctrl+Shift+G` cycles skins from any screen; the VIS tab has a picker. These
+were rendered with `loomtrak --skin NAME --screenshot FILE.ppm` (add
+`--screen vis` or `--crt arcade` for other views).
+
+| | |
+|---|---|
+| ![Retro Amber skin](assets/screenshots/skins/retro-amber.png) | ![Green Phosphor skin](assets/screenshots/skins/green-phosphor.png) |
+| **Retro Amber**: a monochrome amber terminal (VIS tab) | **Green Phosphor**: a P1 green terminal (pattern editor) |
+| ![Funky 70s skin](assets/screenshots/skins/funky-70s.png) | ![Disco skin](assets/screenshots/skins/disco.png) |
+| **Funky 70s**: brown, mustard, avocado and burnt orange | **Disco**: violet chrome, magenta, gold and aqua |
+| ![Rock skin](assets/screenshots/skins/rock.png) | ![Futuristic skin](assets/screenshots/skins/futuristic.png) |
+| **Rock**: blood-red chrome, steel and flame accents | **Futuristic**: neon cyan and pink on deep violet |
+
 ---
 
 ## Documentation
@@ -356,7 +392,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 205 tests: 130 unit + 75 UI integration
+cargo test                     # 218 tests: 137 unit + 75 UI + 6 skin integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -416,6 +452,9 @@ GUI options (mainly for testing and documentation):
 --screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
 --crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
                          the PPM is written at 1920×1080 through the CRT
+--skin NAME              default | amber | phosphor | funky | disco | hiphop | rock | modern |
+                         futuristic | vaporwave — colour skin for this session (full names
+                         such as "Retro Amber" also work); applies to --screenshot too
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | soundlab-chip | lanepicker | info | audio | masterfx | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
@@ -485,10 +524,14 @@ src/
     render.rs      All screen drawing (including sidebar/panels) and hotspots
     visualizer.rs  VIS screen: channel scopes, FFT spectrum, vectorscope, CRT panel
     crt.rs         CRT post-process (scanlines, curvature, mask, glow, persistence)
-    prefs.rs       display.conf preferences (CRT look) in the platform config dir
+    skin.rs        Colour skins: cached OKLab role/hue remap of the finished frame
+    prefs.rs       display.conf preferences (CRT look and skin) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
   ui_tests.rs    75 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  skin_tests.rs  6 integration tests for skins: every rendered colour of every screen/dialog
+                 mapped by every skin (Default bit-identical), Ctrl+Shift+G, the VIS picker
+                 (also through CRT curvature) and --skin screenshots
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -505,7 +548,7 @@ assets/
   demo.xm        Generated sample of the built-in demo (regenerate with `loomtrak demo`)
   loomtrak.desktop
   icons/         Pixel grids, PNG sizes, SVG, Windows ICO
-  screenshots/   UI screenshots used in the docs
+  screenshots/   UI screenshots used in the docs (skins/ holds the skin gallery)
 tools/
   mkdocs_hooks.py                  Copies repo assets/screenshots into the built docs site
   update-third-party-licenses.py   Regenerates THIRD_PARTY.md and THIRD_PARTY_LICENSES.md
@@ -522,7 +565,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 205 tests: 130 library unit tests + 75 UI integration tests
+cargo test          # 218 tests: 137 library unit + 75 UI integration + 6 skin integration
 cargo test --release
 cargo build --release
 ```

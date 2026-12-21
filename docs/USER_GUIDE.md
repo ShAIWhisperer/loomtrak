@@ -744,6 +744,41 @@ curvature, so buttons work exactly where you see them. Your look is saved
 automatically. Click the deck's **SCOPE** box on any screen to switch it to a
 mini spectrum.
 
+### Skins (`Ctrl+Shift+G`)
+
+A **skin** recolours the whole tracker: every screen, dialog and help
+overlay. Press **`Ctrl+Shift+G`** on any screen (even with a dialog open) to
+step through them, or use the **SKIN** picker at the bottom of the VIS tab's
+CRT DISPLAY panel: `<` and `>` step back and forward, clicking the name steps
+forward, and the swatch strip under it shows the skin's palette (background,
+panel chrome, then the accent colours). The status bar names the new skin.
+
+| Skin | Look |
+|---|---|
+| **Default** | The original FastTracker-style blue |
+| **Retro Amber** | Monochrome amber terminal; meters run dim amber → bright amber → hot orange |
+| **Green Phosphor** | Monochrome P1 green terminal; meters run green → lime → yellow-white |
+| **Funky 70s** | Brown panels, burnt-orange chrome, mustard, avocado and salmon |
+| **Disco** | Violet chrome, hot magenta, gold and aqua |
+| **Hip Hop** | Gold on black with bold red; meters run gold → orange → red |
+| **Rock** | Black with blood-red chrome, steel and silver text, flame accents |
+| **Modern** | Flat graphite greys with a single azure accent and muted editor colours |
+| **Futuristic** | Neon cyan, mint and pink on deep violet |
+| **Vaporwave** | Orchid chrome on purple with sky blue, mint and pastel yellow |
+
+The monochrome skins look best with the CRT on (`Ctrl+G` to ARCADE). The skin
+is saved in `display.conf` together with the CRT look, so it comes back next
+time; `--skin NAME` picks one for a single session (and for `--screenshot`).
+
+How it works: the UI is drawn as usual, then every pixel of the finished
+frame is passed through the skin before the CRT pass. Each colour is
+classified by role (dark backgrounds, blue panel chrome, grey and white text,
+cyan/yellow/green/magenta accents, meter colours) using its lightness,
+saturation and hue, and moved to the skin's colour for that role with its
+lightness kept, so text stays as readable as in the default look. A small
+cache keeps this well under a millisecond per frame; the Default skin skips
+it completely.
+
 ---
 
 ## 8c. Master FX rack (`Ctrl+B` / mixer `FX`)
@@ -984,6 +1019,7 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `Ctrl+J` | Live Jam |
 | `Ctrl+K` | Visualizer (channel scopes, spectrum, vectorscope, CRT panel) |
 | `Ctrl+G` | Cycle CRT display look: OFF / CLEAN / ARCADE |
+| `Ctrl+Shift+G` | Cycle colour skins (Default, Retro Amber, Green Phosphor, Funky 70s, Disco, Hip Hop, Rock, Modern, Futuristic, Vaporwave) |
 | `Ctrl+B` | Master FX rack: filter, bitcrusher, delay, reverb (also the mixer `FX` button) |
 | `Ctrl+Shift+M` | Song Arranger / Matrix |
 | `Ctrl+Shift+S` | Save native `.loomtrak` project |

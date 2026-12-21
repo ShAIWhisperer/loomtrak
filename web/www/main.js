@@ -8,6 +8,7 @@ const power = document.getElementById("power");
 const powerHint = document.getElementById("powerhint");
 const statusEl = document.getElementById("status");
 const crtBtn = document.getElementById("crt");
+const skinBtn = document.getElementById("skin");
 const playBtn = document.getElementById("play");
 const playLed = document.getElementById("playled");
 const fileInput = document.getElementById("file");
@@ -21,6 +22,7 @@ let image = null;
 let slowFrames = 0;
 let forceSmall = false;
 let lastStatus = "";
+let lastSkin = "";
 
 function setStatus(text) {
   if (text !== lastStatus) {
@@ -64,6 +66,10 @@ power.addEventListener("click", () => {
     powerHint.textContent = "no audio device: running silent";
   }
   tracker = new WebTracker(rate);
+  try {
+    const saved = localStorage.getItem("loomtrak.skin");
+    if (saved) tracker.set_skin(saved);
+  } catch (_) {}
   power.remove();
   canvas.focus();
   updateButtons();
@@ -108,6 +114,14 @@ function updateButtons() {
   const playing = tracker.is_playing();
   playLed.classList.toggle("on", playing);
   crtBtn.textContent = "CRT: " + tracker.crt_label();
+  const skinKey = tracker.skin_key();
+  if (skinKey !== lastSkin) {
+    lastSkin = skinKey;
+    skinBtn.textContent = "SKIN: " + tracker.skin_label().toUpperCase();
+    try {
+      localStorage.setItem("loomtrak.skin", skinKey);
+    } catch (_) {}
+  }
   setStatus(playing ? "playing" : "stopped");
 }
 
@@ -170,6 +184,13 @@ canvas.addEventListener(
 crtBtn.addEventListener("click", () => {
   if (!tracker) return;
   tracker.cycle_crt();
+  updateButtons();
+  canvas.focus();
+});
+
+skinBtn.addEventListener("click", () => {
+  if (!tracker) return;
+  tracker.cycle_skin();
   updateButtons();
   canvas.focus();
 });

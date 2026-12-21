@@ -538,7 +538,7 @@ static VIS_BLOCKS: &[HelpBlock] = &[
     b(0.00, 0.21, 0.715, 0.34, "CHANNEL SCOPES", Tone::Panel),
     b(0.00, 0.56, 0.345, 0.37, "SPECTRUM", Tone::Good),
     b(0.348, 0.56, 0.152, 0.37, "STEREO", Tone::Accent),
-    b(0.503, 0.56, 0.212, 0.37, "CRT DISPLAY", Tone::Accent),
+    b(0.503, 0.56, 0.212, 0.37, "CRT DISPLAY + SKIN", Tone::Accent),
     b(0.715, 0.00, 0.285, 0.93, "SIDEBAR", Tone::Sidebar),
     b(0.00, 0.94, 0.715, 0.06, "STATUS BAR", Tone::Status),
 ];
@@ -547,13 +547,14 @@ static VIS_ITEMS: &[HelpItem] = &[
     i("Channel scopes", "Triggered oscilloscope per channel (post volume, auto-gain). Click to mute/unmute; the cursor channel has a brighter frame."),
     i("Spectrum", "40 LED bars, 30 Hz-18 kHz (2048-point FFT, +3 dB/oct tilt) with falling white peak caps."),
     i("Stereo", "Mid/side vectorscope: mono is a vertical line, wide stereo spreads out. COR: +1 mono, 0 wide, -1 out of phase."),
-    i("CRT display", "OFF/CLEAN/ARCADE presets, then CURVE, SCAN, GLOW, MASK, VIGN and TRAIL (phosphor persistence). Saved between sessions."),
+    i("CRT display + skin", "OFF/CLEAN/ARCADE presets, then CURVE, SCAN, GLOW, MASK, VIGN and TRAIL (phosphor trails). SKIN < > picks a colour theme. Both are saved."),
     i("Sidebar", "Instruments, Mixer and Inspector stay live; the Inspector shows the CRT output size and stereo correlation."),
-    i("Status bar", "Hints and messages; CRT changes report the active look here."),
+    i("Status bar", "Hints and messages; CRT and skin changes report the active look here."),
 ];
 static VIS_KEYS: &[HelpKey] = &[
     k("Ctrl+K", "Open the Visualizer"),
     k("Ctrl+G", "Cycle CRT OFF/CLEAN/ARCADE"),
+    k("Ctrl+Shift+G", "Cycle colour skins"),
     k("Click scope", "Mute / unmute channel"),
     k("- / + / bar", "Adjust a CRT setting"),
     k("F5 / F8", "Play song / stop"),
@@ -1181,7 +1182,7 @@ pub fn topic(target: HelpTarget) -> HelpTopic {
         HelpTarget::Visualizer => HelpTopic {
             title: "VISUALIZER & CRT",
             tagline: "Watch every channel glow",
-            summary: "Triggered oscilloscopes for every channel, an LED spectrum analyzer with peak hold, a stereo vectorscope with phase correlation, and the CRT monitor emulation controls. Ctrl+G cycles the CRT look from any screen.",
+            summary: "Triggered oscilloscopes for every channel, an LED spectrum analyzer with peak hold, a stereo vectorscope with phase correlation, and the CRT and colour skin controls. Ctrl+G cycles the CRT look, Ctrl+Shift+G the skin, from any screen.",
             blocks: VIS_BLOCKS,
             items: VIS_ITEMS,
             keys: VIS_KEYS,
