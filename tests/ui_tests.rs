@@ -5933,3 +5933,111 @@ fn projects_remember_the_master_fx_rack() {
     app.load_module_from(&xm);
     assert_eq!(app.lock().master_fx(), FxPreset::Telephone.settings());
 }
+
+/// A minimal hand-assembled S3M: one 32-frame unsigned sample, one pattern
+/// with a C-4 on channel 1 (left) and orders [0, end].
+fn tiny_s3m() -> Vec<u8> {
+    let mut d = vec![0u8; 0x110];
+    d[..4].copy_from_slice(b"Tiny");
+    d[0x1C] = 0x1A;
+    d[0x1D] = 16;
+    d[0x20] = 2; // orders
+    d[0x22] = 1; // instruments
+    d[0x24] = 1; // patterns
+    d[0x2A] = 2; // unsigned samples
+    d[0x2C..0x30].copy_from_slice(b"SCRM");
+    d[0x30] = 64;
+    d[0x31] = 6;
+    d[0x32] = 125;
+    d[0x33] = 0xB0;
+    d[0x40..0x60].fill(255);
+    d[0x40] = 0;
+    d[0x41] = 8;
+    d[0x60] = 0;
+    d[0x61] = 255;
+    d[0x62] = 0x07; // instrument at 0x70
+    d[0x64] = 0x0C; // pattern at 0xC0
+    let h = 0x70;
+    d[h] = 1;
+    d[h + 0x0E] = 0x11; // sample data at 0x110
+    d[h + 0x10] = 32;
+    d[h + 0x1C] = 64;
+    d[h + 0x20..h + 0x22].copy_from_slice(&8363u16.to_le_bytes());
+    d[h + 0x30..h + 0x34].copy_from_slice(b"Saw!");
+    d[h + 0x4C..h + 0x50].copy_from_slice(b"SCRS");
+    let mut pat = vec![0x20, 0x40, 0x01, 0x00];
+    pat.extend(std::iter::repeat_n(0u8, 63));
+    d[0xC0..0xC2].copy_from_slice(&((pat.len() + 2) as u16).to_le_bytes());
+    d[0xC2..0xC2 + pat.len()].copy_from_slice(&pat);
+    d.extend((0..32u8).map(|i| i * 8));
+    d
+}
+
+#[test]
+fn open_dialog_lists_and_loads_s3m_and_it() {
+    let dir = temp_dir("s3m_it_open");
+    std::fs::write(dir.join("tiny.s3m"), tiny_s3m()).unwrap();
+    std::fs::write(dir.join("other.IT"), b"IMPM").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+    let mut app = make_app(build_demo_song());
+    app.last_dir = dir.clone();
+    app.open_file_browser(FileMode::OpenModule);
+    let names: Vec<String> = match &app.dialog {
+        Some(Dialog::File(st)) => st.entries.iter().map(|e| e.name.clone()).collect(),
+        _ => panic!("expected open dialog"),
+    };
+    assert!(names.contains(&"tiny.s3m".to_string()), "{names:?}");
+    assert!(names.contains(&"other.IT".to_string()), "{names:?}");
+    assert!(!names.contains(&"notes.txt".to_string()), "{names:?}");
+    app.dialog = None;
+
+    let path = dir.join("tiny.s3m");
+    app.load_module_from(&path);
+    assert!(app.dialog.is_none(), "load failed: {:?}", app.dialog);
+    {
+        let eng = app.engine.lock().unwrap();
+        assert_eq!(eng.module.name, "Tiny");
+        assert_eq!(eng.module.tracker, "S3M import");
+        assert_eq!(eng.module.channels, 2);
+        assert_eq!(eng.module.patterns[0].get(0, 0, 2).note, 49);
+        assert_eq!(eng.module.instruments[0].samples[0].data.len(), 32);
+        assert_eq!(eng.module.path.as_deref(), Some(path.as_path()));
+    }
+    // Song Info shows the source format.
+    assert!(render::source_format_label(&app.engine.lock().unwrap().module).contains("S3M"));
+
+    // A corrupt IT shows an error dialog instead of loading.
+    app.load_module_from(&dir.join("other.IT"));
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Message { error: true, .. })
+    ));
+    app.dialog = None;
+
+    // Quick save must not overwrite the .s3m with XM data: it opens Save XM
+    // with <stem>.xm in the source folder instead.
+    let before = std::fs::read(&path).unwrap();
+    app.quick_save();
+    match &app.dialog {
+        Some(Dialog::File(st)) => {
+            assert_eq!(st.mode, FileMode::SaveModule);
+            assert_eq!(st.filename, "tiny.xm");
+            assert_eq!(st.dir, dir);
+        }
+        other => panic!("expected save dialog, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    app.handle_keys(&[Key::Enter], false, false);
+    let xm_path = dir.join("tiny.xm");
+    assert!(xm_path.exists());
+    let back = loomtrak::xm::load_xm(&xm_path).unwrap();
+    assert_eq!(back.name, "Tiny");
+    assert_eq!(back.patterns[0].get(0, 0, 2).note, 49);
+    // Now the song lives in an XM file, so quick save writes in place.
+    assert_eq!(
+        app.engine.lock().unwrap().module.path.as_deref(),
+        Some(xm_path.as_path())
+    );
+    app.quick_save();
+    assert!(app.dialog.is_none());
+}

@@ -11,11 +11,11 @@ use crate::engine::{
     MAX_MASTER_VOLUME,
 };
 use crate::model::*;
+use crate::save_module;
 use crate::starter;
 use crate::synth;
 use crate::wav;
 use crate::wavexport::{self, WavExportHandle, WavExportOutcome};
-use crate::{load_module, save_module};
 
 use super::context_help::{ContextHelpState, HelpTarget};
 use super::crt::{CrtParam, CrtPreset, CrtSettings, LEVEL_MAX};
@@ -4101,7 +4101,11 @@ impl App {
         let lower = name.to_ascii_lowercase();
         match mode {
             FileMode::OpenModule => {
-                lower.ends_with(".xm") || lower.ends_with(".mod") || lower.ends_with(".loomtrak")
+                lower.ends_with(".xm")
+                    || lower.ends_with(".mod")
+                    || lower.ends_with(".s3m")
+                    || lower.ends_with(".it")
+                    || lower.ends_with(".loomtrak")
             }
             FileMode::SaveModule => lower.ends_with(".xm"),
             FileMode::SaveProject => lower.ends_with(".loomtrak"),
@@ -4306,14 +4310,14 @@ impl App {
     }
 
     pub fn load_module_from(&mut self, path: &Path) {
-        let result = load_module(path);
+        let result = crate::load_module_with_notes(path);
         let fx = crate::project::read_project_master_fx(path);
         self.adopt_loaded_module(result, fx, Some(path), &path.display().to_string());
     }
 
     /// Load a module from in-memory bytes (browser file picker / drag & drop).
     pub fn load_module_data(&mut self, label: &str, data: &[u8]) {
-        let result = crate::load_module_bytes(data);
+        let result = crate::load_module_bytes_with_notes(data);
         let fx = if crate::project::is_project_data(data) {
             crate::project::parse_project_master_fx(data)
         } else {
@@ -4324,13 +4328,13 @@ impl App {
 
     fn adopt_loaded_module(
         &mut self,
-        result: crate::error::Result<Module>,
+        result: crate::error::Result<(Module, Vec<String>)>,
         master_fx: Option<crate::engine::master_fx::MasterFxSettings>,
         path: Option<&Path>,
         label: &str,
     ) {
         match result {
-            Ok(module) => {
+            Ok((module, import_notes)) => {
                 let name = module.name.clone();
                 {
                     let __engine_arc = Arc::clone(&self.engine);
@@ -4374,7 +4378,15 @@ impl App {
                 } else {
                     name
                 };
-                self.set_status(format!("Loaded '{}'", shown));
+                if import_notes.is_empty() {
+                    self.set_status(format!("Loaded '{}'", shown));
+                } else {
+                    self.set_status(format!(
+                        "Loaded '{}' (converted to XM; {} import note(s), see `loomtrak info`)",
+                        shown,
+                        import_notes.len()
+                    ));
+                }
             }
             Err(e) => {
                 self.dialog = Some(Dialog::Message {
@@ -4833,6 +4845,27 @@ impl App {
 
     pub fn quick_save(&mut self) {
         let path = self.lock().module.path.clone();
+        if let Some(path) = path
+            .as_ref()
+            .filter(|p| !crate::path_is_native_save_format(p))
+        {
+            // Imported MOD/S3M/IT: never write XM data under the original
+            // file name and extension. Offer "Save XM" with <stem>.xm instead.
+            self.open_file_browser(FileMode::SaveModule);
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if let Some(Dialog::File(state)) = self.dialog.as_mut() {
+                if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+                    state.dir = parent.to_path_buf();
+                    Self::refresh_file_entries(state);
+                }
+                state.filename = Self::sanitize_filename(&stem, "untitled", ".xm");
+            }
+            self.set_status("Imported module: choose a file name to save it as XM");
+            return;
+        }
         if let Some(path) = path {
             let mode = if path
                 .extension()
