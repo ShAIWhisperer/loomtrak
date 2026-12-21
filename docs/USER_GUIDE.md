@@ -687,6 +687,33 @@ Notes:
 
 ---
 
+## 8b. Visualizer and CRT display (`Ctrl+K` / `VIS`, `Ctrl+G`)
+
+The **VIS** tab turns LoomTrak into a light show while it plays:
+
+- **Channel scopes** — one oscilloscope per channel, triggered on rising zero
+  crossings so waveforms stand still, with gentle auto-gain for quiet parts.
+  Click a scope to mute/unmute that channel; the cursor channel has a brighter
+  frame.
+- **Spectrum** — 40 LED bars from 30 Hz to 18 kHz with white peak caps that
+  hold and fall.
+- **Stereo** — a mid/side vectorscope (mono is a vertical line, wide stereo
+  spreads sideways) with a correlation meter (`+1` mono, `0` wide, `-1` out of
+  phase).
+- **CRT display** — **OFF / CLEAN / ARCADE** presets plus six 0–10 controls:
+  **CURVE** (tube curvature), **SCAN** (scanlines), **GLOW** (bloom),
+  **MASK** (RGB phosphor stripes), **VIGN** (vignette) and **TRAIL** (phosphor
+  persistence). Use `-`/`+` or click a level bar segment.
+
+`Ctrl+G` cycles the CRT look from any screen. The CRT renders a 1920×1080
+image when the window is at least 1440×810 (otherwise 960×540, which drops
+scanlines and keeps it light on a Raspberry Pi). Clicks are mapped through the
+curvature, so buttons work exactly where you see them. Your look is saved
+automatically. Click the deck's **SCOPE** box on any screen to switch it to a
+mini spectrum.
+
+---
+
 ## 9. Mixer, engine and Song Info
 
 - Sidebar **MIXER** and deck **CHANNELS** page through 10-channel banks with
@@ -866,6 +893,8 @@ GUI options: `--screenshot FILE.ppm`, `--screen pattern|instrument|sample|orders
 | `F12` | Orders & song settings |
 | `Ctrl+T` | Guided tutorial (LoomTrak Academy) |
 | `Ctrl+J` | Live Jam |
+| `Ctrl+K` | Visualizer (channel scopes, spectrum, vectorscope, CRT panel) |
+| `Ctrl+G` | Cycle CRT display look: OFF / CLEAN / ARCADE |
 | `Ctrl+Shift+M` | Song Arranger / Matrix |
 | `Ctrl+Shift+S` | Save native `.loomtrak` project |
 | `Ctrl+M` | Export ProTracker MOD |

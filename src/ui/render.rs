@@ -12,6 +12,7 @@ use super::input::FILE_VISIBLE_ROWS;
 use super::layout::*;
 use super::pattern_tools;
 use super::tutorial;
+use super::visualizer;
 
 pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
     let mut f = Frame::new();
@@ -34,6 +35,7 @@ pub fn render(app: &App, eng: &Engine) -> (Frame, Vec<Hotspot>) {
         Screen::Jam => draw_jam(&mut f, app, eng, &mut spots),
         Screen::Help => draw_help(&mut f),
         Screen::Tutorial => draw_tutorial(&mut f, app, &mut spots),
+        Screen::Visualizer => visualizer::draw(&mut f, app, eng, &mut spots),
     }
     draw_sidebar(&mut f, app, eng, &mut spots);
     draw_status(&mut f, app, eng);
@@ -543,30 +545,37 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     let sy = 72;
     let sw = 200;
     let sh = 46;
-    f.fill(sx, sy, sw, sh, SCOPE_BG);
-    f.rect(sx, sy, sw, sh, PANEL_LINE_DIM);
-    f.hline(sx + 1, sy + sh / 2, sw - 2, 0x14243C);
-    for k in 1..4 {
-        f.vline(sx + k * sw / 4, sy + 1, sh - 2, 0x101A2C);
-    }
-    if eng.playing {
-        let mut prev: Option<(i32, i32)> = None;
-        for i in 0..sw - 2 {
-            // Show the most recent sw-2 samples from the ring buffer.
-            let back = (sw - 3 - i) as usize;
-            let idx = (eng.scope_pos + SCOPE_LEN * 2 - back) % SCOPE_LEN;
-            let v = eng.scope[idx].clamp(-1.0, 1.0);
-            let py = sy + sh / 2 - (v * (sh as f32 / 2.0 - 2.0)) as i32;
-            let px = sx + 1 + i;
-            if let Some((ox, oy)) = prev {
-                f.line(ox, oy, px, py, LGREEN);
-            }
-            prev = Some((px, py));
-        }
+    spot(spots, sx, sy, sw, sh, Action::DeckScopeToggle);
+    if app.deck_spectrum {
+        visualizer::draw_spectrum(f, &app.vis, sx + 1, sy + 1, sw - 2, sh - 2, false);
+        f.rect(sx, sy, sw, sh, PANEL_LINE_DIM);
+        f.text(sx + 3, sy + 2, "SPECTRUM", DGRAY);
     } else {
-        f.hline(sx + 1, sy + sh / 2, sw - 2, DGRAY);
+        f.fill(sx, sy, sw, sh, SCOPE_BG);
+        f.rect(sx, sy, sw, sh, PANEL_LINE_DIM);
+        f.hline(sx + 1, sy + sh / 2, sw - 2, 0x14243C);
+        for k in 1..4 {
+            f.vline(sx + k * sw / 4, sy + 1, sh - 2, 0x101A2C);
+        }
+        if eng.playing {
+            let mut prev: Option<(i32, i32)> = None;
+            for i in 0..sw - 2 {
+                // Show the most recent sw-2 samples from the ring buffer.
+                let back = (sw - 3 - i) as usize;
+                let idx = (eng.scope_pos + SCOPE_LEN * 2 - back) % SCOPE_LEN;
+                let v = eng.scope[idx].clamp(-1.0, 1.0);
+                let py = sy + sh / 2 - (v * (sh as f32 / 2.0 - 2.0)) as i32;
+                let px = sx + 1 + i;
+                if let Some((ox, oy)) = prev {
+                    f.line(ox, oy, px, py, LGREEN);
+                }
+                prev = Some((px, py));
+            }
+        } else {
+            f.hline(sx + 1, sy + sh / 2, sw - 2, DGRAY);
+        }
+        f.text(sx + 3, sy + 2, "SCOPE", DGRAY);
     }
-    f.text(sx + 3, sy + 2, "SCOPE", DGRAY);
 
     // ---- Panel C left: deck order list ---------------------------------
     let ox = 432;
@@ -695,7 +704,7 @@ fn draw_deck(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
 fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
     f.fill(0, TABS_Y, MAIN_W, TABS_H, 0x000010);
     f.hline(0, TABS_Y + TABS_H - 1, MAIN_W, PANEL_LINE_DIM);
-    let tabs: [(Screen, &str, i32); 7] = [
+    let tabs: [(Screen, &str, i32); 8] = [
         (Screen::Pattern, "F2 PATTERN", 88),
         (Screen::Instrument, "F3 INST", 64),
         (Screen::Sample, "F4 SAMPLE", 80),
@@ -703,6 +712,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
         (Screen::Arranger, "MATRIX", 52),
         (Screen::Jam, "JAM", 40),
         (Screen::Help, "MANUAL", 64),
+        (Screen::Visualizer, "VIS", 40),
     ];
     let mut x = 2;
     for (scr, label, w) in tabs {
@@ -794,6 +804,7 @@ fn draw_tabs(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>) {
             )
         }
         Screen::Help => format!("LoomTrak {}", env!("CARGO_PKG_VERSION")),
+        Screen::Visualizer => format!("CRT {}", app.crt.label()),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -820,6 +831,7 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
         Screen::Jam => "Space play/stop  Enter launch  Click=queue  Shift+click=now",
         Screen::Help => "F2-F4 editors  F12 Orders  F9 Open  F10 Save  F11 Export",
         Screen::Tutorial => "Left/Right lessons  Enter next  Esc exit  Ctrl+T tour",
+        Screen::Visualizer => "Click scope=mute  Ctrl+G CRT look  F5 play  F8 stop",
     };
     let (msg, msg_col) = if let Some(m) = app.status_message() {
         (take_chars(m, 58), YELLOW)
@@ -883,6 +895,15 @@ fn draw_status(f: &mut Frame, app: &App, eng: &Engine) {
             )
         }
         Screen::Help => "Ctrl+T guided tour".to_string(),
+        Screen::Visualizer => format!(
+            "CRT {} {}",
+            app.crt.label(),
+            if app.crt.enabled && app.crt_factor >= 2 {
+                "2X"
+            } else {
+                "1X"
+            }
+        ),
         Screen::Tutorial => {
             let total = tutorial::step_count();
             format!(
@@ -4101,6 +4122,25 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
                 "F1 opens contextual help",
             ]
         }
+        Screen::Visualizer => {
+            info.push(format!(
+                "CRT {}  OUT {}",
+                app.crt.label(),
+                if app.crt.enabled && app.crt_factor >= 2 {
+                    "1920x1080"
+                } else {
+                    "960x540"
+                }
+            ));
+            info.push(format!("STEREO COR {:+.2}", app.vis.correlation));
+            &[
+                "Click a scope to mute it",
+                "Ctrl+G cycles CRT looks",
+                "CRT panel: - / + or bar",
+                "Ctrl+K opens this screen",
+                "Deck SCOPE click: spectrum",
+            ]
+        }
     };
     let screen_name = match app.screen {
         Screen::Pattern => "PATTERN",
@@ -4111,6 +4151,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, eng: &Engine, spots: &mut Vec<Hotspot>
         Screen::Jam => "LIVE JAM",
         Screen::Help => "HELP",
         Screen::Tutorial => "TUTORIAL",
+        Screen::Visualizer => "VISUALIZER",
     };
     info.insert(0, format!("SCREEN {}", screen_name));
     let text_chars = ((ow - 14) / 8).max(16) as usize;

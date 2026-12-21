@@ -5595,3 +5595,82 @@ fn midi_release_clears_preview_playhead_and_stale_key_state() {
     assert!(!app.preview_active);
     assert!(app.lock().preview_sample_pos(1, 0).is_none());
 }
+
+#[test]
+fn crt_cycle_and_visualizer_controls() {
+    use loomtrak::ui::crt::{CrtParam, CrtPreset, CrtSettings};
+    let mut app = make_app(build_demo_song());
+    // persist_prefs stays false in tests, so no display.conf is written.
+    assert!(!app.persist_prefs);
+    assert!(!app.crt.enabled);
+
+    // Ctrl+G cycles OFF -> CLEAN -> ARCADE -> OFF.
+    app.handle_keys(&[Key::G], false, true);
+    assert_eq!(app.crt, CrtSettings::preset(CrtPreset::Clean));
+    app.handle_keys(&[Key::G], false, true);
+    assert_eq!(app.crt, CrtSettings::preset(CrtPreset::Arcade));
+    app.handle_keys(&[Key::G], false, true);
+    assert!(!app.crt.enabled);
+
+    // Ctrl+K opens the VIS screen with clickable CRT controls.
+    app.handle_keys(&[Key::K], false, true);
+    assert_eq!(app.screen, Screen::Visualizer);
+    assert!(click_spot(&mut app, Action::CrtPreset(CrtPreset::Arcade)));
+    assert_eq!(app.crt.label(), "ARCADE");
+    let glow = app.crt.glow;
+    assert!(click_spot(&mut app, Action::CrtAdjust(CrtParam::Glow, 1)));
+    assert_eq!(app.crt.glow, glow + 1);
+    assert_eq!(app.crt.label(), "CUSTOM");
+    assert!(click_spot(&mut app, Action::CrtSet(CrtParam::Mask, 9)));
+    assert_eq!(app.crt.mask, 9);
+    // OFF keeps the tuned values for next time.
+    assert!(click_spot(&mut app, Action::CrtPreset(CrtPreset::Off)));
+    assert!(!app.crt.enabled);
+    assert_eq!(app.crt.mask, 9);
+    // Adjusting while off turns the effect back on.
+    assert!(click_spot(
+        &mut app,
+        Action::CrtAdjust(CrtParam::Scanlines, -1)
+    ));
+    assert!(app.crt.enabled);
+}
+
+#[test]
+fn visualizer_scopes_mute_and_spectrum_reacts_to_playback() {
+    let mut app = make_app(build_demo_song());
+    app.execute_action(Action::Tab(Screen::Visualizer));
+    app.execute_action(Action::PlaySong);
+    {
+        let mut eng = app.lock();
+        let mut buf = vec![0.0f32; 1024];
+        for _ in 0..40 {
+            eng.render(&mut buf);
+        }
+    }
+    for _ in 0..3 {
+        app.update_visuals();
+    }
+    assert!(
+        app.vis.bars.iter().any(|&b| b > 0.2),
+        "spectrum shows energy while playing"
+    );
+    // Every channel has a scope hotspot that toggles mute.
+    let channels = app.lock().module.channels;
+    let (_, spots) = {
+        let eng = app.lock();
+        render::render(&app, &eng)
+    };
+    for ch in 0..channels {
+        assert!(spots.iter().any(|h| h.action == Action::ChannelMute(ch)));
+    }
+    assert!(click_spot(&mut app, Action::ChannelMute(2)));
+    assert!(app.lock().mute[2]);
+    assert!(click_spot(&mut app, Action::ChannelMute(2)));
+    assert!(!app.lock().mute[2]);
+
+    // The deck SCOPE box flips to a mini spectrum and back.
+    assert!(click_spot(&mut app, Action::DeckScopeToggle));
+    assert!(app.deck_spectrum);
+    assert!(click_spot(&mut app, Action::DeckScopeToggle));
+    assert!(!app.deck_spectrum);
+}

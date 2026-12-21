@@ -1,0 +1,81 @@
+name: Build
+
+# Test builds for every pushed branch and pull request. Download the result
+# from the run's "Artifacts" section on the Actions tab. Use "Run workflow" on
+# the Actions tab to build any branch on demand. Tagged releases still go
+# through release.yml.
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - "mkdocs.yml"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-22.04
+            artifact: loomtrak-linux-x64
+            exe: loomtrak
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            artifact: loomtrak-macos-arm64
+            exe: loomtrak
+          - name: Windows x64
+            os: windows-latest
+            artifact: loomtrak-windows-x64
+            exe: loomtrak.exe
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libasound2-dev
+
+      - name: Run tests
+        if: runner.os == 'Linux'
+        run: cargo test --locked --release
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="dist/${{ matrix.artifact }}"
+          mkdir -p "$STAGE"
+          cp "target/release/${{ matrix.exe }}" "$STAGE/"
+          cp README.md LICENSE "$STAGE/"
+          # A tarball keeps the executable bit on Linux/macOS.
+          tar -C dist -czf "dist/${{ matrix.artifact }}.tar.gz" "${{ matrix.artifact }}"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14

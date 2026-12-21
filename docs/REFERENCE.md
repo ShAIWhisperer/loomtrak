@@ -45,7 +45,8 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
+--crt LOOK               off | clean | arcade (CRT look; screenshots become 1920×1080)
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
@@ -106,6 +107,8 @@ Press **F1** inside the app for the visual contextual help overlay on the curren
 | `F1` | Toggle contextual visual help for the current screen or dialog (top-bar `? HELP F1` and dialog `?` buttons do the same) |
 | `F2` / `F3` / `F4` / `F12` | Pattern editor / Instrument editor / Sample editor / Orders & song settings |
 | `Ctrl+J` or the `JAM` tab | Live Jam clip launcher |
+| `Ctrl+K` or the `VIS` tab | Visualizer: per-channel scopes (click = mute), spectrum analyzer, stereo vectorscope/correlation, CRT controls |
+| `Ctrl+G` | Cycle the CRT display look OFF → CLEAN → ARCADE (settings saved to `display.conf`) |
 | `F5` / `F6` / `F7` / `F8` | Play song / Play pattern / Play from cursor order+row / Stop |
 | `P` or `Pause`, or top-bar `PAUSE`/`RESUME` | Pause / resume playback in place (position, row, tick, envelopes and sample offsets freeze; audio goes silent until resumed) |
 | `I`, or click the song name in the top bar | Open **Song Info**: name, author/tracker, format, source path/size, engine, channels, speed/BPM, patterns/orders, instruments/samples, arranger overrides and estimated length, with **Rename Name** and **Edit Author** buttons |
@@ -879,7 +882,7 @@ loss-aware and reports every conversion it made:
 ## Testing and verification
 
 ```bash
-cargo test                 # library unit tests + UI integration tests (135 tests)
+cargo test                 # library unit tests + UI integration tests (147 tests)
 cargo build --release
 ```
 

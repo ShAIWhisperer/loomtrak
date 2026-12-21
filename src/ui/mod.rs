@@ -2,15 +2,18 @@
 
 pub mod app;
 pub mod context_help;
+pub mod crt;
 pub mod fb;
 pub mod fx_assist;
 pub mod icon;
 pub mod input;
 pub mod layout;
 pub mod pattern_tools;
+pub mod prefs;
 pub mod render;
 pub mod sound_lab;
 pub mod tutorial;
+pub mod visualizer;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -34,6 +37,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     let mut mute_midi = false;
     let mut module_path: Option<PathBuf> = None;
     let mut dialog_override: Option<String> = None;
+    let mut crt_override: Option<crt::CrtSettings> = None;
     // ARM64 Linux (e.g. Raspberry Pi OS) defaults to the 960x540 window to
     // reduce software-scaling load; pass --scale 2 on a FullHD display.
     let mut initial_scale = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
@@ -55,10 +59,17 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 i += 1;
                 if i >= args.len() {
                     return Err(
-                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial)".into(),
+                        "--screen needs a value (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)".into(),
                     );
                 }
                 screen_override = Some(parse_screen(&args[i])?);
+            }
+            "--crt" => {
+                i += 1;
+                if i >= args.len() {
+                    return Err("--crt needs a value (off|clean|arcade)".into());
+                }
+                crt_override = Some(parse_crt_preset(&args[i])?);
             }
             "--mute-audio" => mute_audio = true,
             "--no-midi" => mute_midi = true,
@@ -88,7 +99,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
                 dialog_override = Some(args[i].clone());
             }
             "--help" | "-h" => {
-                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod]");
+                println!("usage: loomtrak [--screenshot FILE.ppm] [--screen NAME] [--dialog NAME] [--crt off|clean|arcade] [--mute-audio] [--no-midi] [--scale 1|2] [FILE.xm|FILE.mod]");
                 return Ok(());
             }
             other if other.starts_with('-') => {
@@ -168,6 +179,14 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         app.set_status("Welcome to LoomTrak - press F1 for help, F5 to play");
     }
     app.screenshot_path = screenshot.clone();
+    // Screenshots stay deterministic: only an explicit --crt applies there.
+    // Interactive sessions load (and save) the CRT look from display.conf.
+    if headless {
+        app.crt = crt_override.unwrap_or_default();
+    } else {
+        app.crt = crt_override.unwrap_or_else(prefs::load_crt);
+        app.persist_prefs = true;
+    }
 
     if let Some(dlg) = dialog_override {
         match dlg.as_str() {
@@ -226,17 +245,31 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
     }
 
     if let Some(path) = screenshot {
+        if app.screen == Screen::Visualizer || app.deck_spectrum {
+            // Give the analyzer something to show: render a short burst of
+            // the song so scopes, spectrum and vectorscope have signal.
+            prime_visuals(&mut app);
+        }
+        if app.crt.enabled {
+            app.crt_factor = 2;
+        }
         let (frame, _spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
         };
-        write_ppm(&path, &frame)?;
-        println!(
-            "Wrote screenshot {} ({}x{})",
-            path.display(),
-            SCREEN_W,
-            SCREEN_H
-        );
+        let (w, h) = if app.crt.enabled {
+            let mut renderer = crt::CrtRenderer::new();
+            // Two passes so phosphor persistence settles like a live frame.
+            renderer.process(&frame.px, &app.crt, 2);
+            let out = renderer.process(&frame.px, &app.crt, 2).to_vec();
+            let (w, h) = renderer.size();
+            write_ppm_buf(&path, &out, w, h)?;
+            (w, h)
+        } else {
+            write_ppm(&path, &frame)?;
+            (SCREEN_W, SCREEN_H)
+        };
+        println!("Wrote screenshot {} ({}x{})", path.display(), w, h);
         return Ok(());
     }
 
@@ -291,6 +324,7 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
 
     let mut last_clock = Instant::now();
     let mut clock_carry = 0.0f64;
+    let mut crt_renderer = crt::CrtRenderer::new();
 
     while window.is_open() && !app.quit {
         let keys = window.get_keys_pressed(KeyRepeat::No);
@@ -301,7 +335,8 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
         let (raw_x, raw_y) = window
             .get_unscaled_mouse_pos(MouseMode::Pass)
             .unwrap_or((-1.0, -1.0));
-        let (mx, my) = window_mouse_to_logical(ww, wh, raw_x, raw_y);
+        // With CRT curvature on, map clicks through the same tube geometry.
+        let (mx, my) = window_mouse_to_logical_curved(ww, wh, raw_x, raw_y, app.crt.curve_k());
         let down = window.get_mouse_down(MouseButton::Left);
         let right_down = window.get_mouse_down(MouseButton::Right);
         let scroll = window.get_scroll_wheel();
@@ -384,15 +419,28 @@ pub fn run_gui(args: Vec<String>) -> Result<(), String> {
             }
         }
 
+        app.update_visuals();
+        if app.crt.enabled {
+            app.crt_factor = crt::factor_for_window(ww, wh);
+        }
         let (frame, spots) = {
             let eng = app.lock();
             render::render(&app, &eng)
         };
         app.hotspots = spots;
 
-        window
-            .update_with_buffer(&frame.px, SCREEN_W, SCREEN_H)
-            .map_err(|e| format!("failed to present frame: {e}"))?;
+        if app.crt.enabled {
+            crt_renderer.process(&frame.px, &app.crt, app.crt_factor);
+            let (bw, bh) = crt_renderer.size();
+            let out = crt_renderer.output();
+            window
+                .update_with_buffer(out, bw, bh)
+                .map_err(|e| format!("failed to present frame: {e}"))?;
+        } else {
+            window
+                .update_with_buffer(&frame.px, SCREEN_W, SCREEN_H)
+                .map_err(|e| format!("failed to present frame: {e}"))?;
+        }
     }
     Ok(())
 }
@@ -448,18 +496,51 @@ fn parse_screen(s: &str) -> Result<Screen, String> {
         "jam" | "j" => Ok(Screen::Jam),
         "help" | "h" => Ok(Screen::Help),
         "tutorial" | "guide" | "tour" | "t" => Ok(Screen::Tutorial),
+        "vis" | "visualizer" | "visualiser" | "scopes" | "v" => Ok(Screen::Visualizer),
         other => Err(format!(
-            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial)"
+            "unknown screen '{other}' (pattern|instrument|sample|orders|arranger|jam|help|tutorial|vis)"
         )),
     }
 }
 
+fn parse_crt_preset(s: &str) -> Result<crt::CrtSettings, String> {
+    use crt::{CrtPreset, CrtSettings};
+    match s.to_ascii_lowercase().as_str() {
+        "off" | "0" | "none" => Ok(CrtSettings::preset(CrtPreset::Off)),
+        "clean" | "scanlines" | "1" => Ok(CrtSettings::preset(CrtPreset::Clean)),
+        "arcade" | "crt" | "on" | "2" => Ok(CrtSettings::preset(CrtPreset::Arcade)),
+        other => Err(format!("unknown --crt value '{other}' (off|clean|arcade)")),
+    }
+}
+
+/// Play the first ~0.4 s of the song offline so screenshot captures of the
+/// visualizer show live-looking scopes and a settled spectrum.
+fn prime_visuals(app: &mut App) {
+    {
+        let mut eng = app.lock();
+        eng.play_song(0, 0);
+        let mut buf = vec![0.0f32; 512 * 2];
+        let blocks = (eng.mix_rate as usize * 2 / 5) / 512;
+        for _ in 0..blocks {
+            eng.render(&mut buf);
+        }
+    }
+    // Let bars rise and peak caps settle as they would on screen.
+    for _ in 0..3 {
+        app.update_visuals();
+    }
+}
+
 fn write_ppm(path: &PathBuf, frame: &Frame) -> Result<(), String> {
+    write_ppm_buf(path, &frame.px, SCREEN_W, SCREEN_H)
+}
+
+fn write_ppm_buf(path: &PathBuf, px: &[u32], w: usize, h: usize) -> Result<(), String> {
     let mut file = std::fs::File::create(path)
         .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-    write!(file, "P6\n{} {}\n255\n", SCREEN_W, SCREEN_H).map_err(|e| e.to_string())?;
-    let mut buf = Vec::with_capacity(SCREEN_W * SCREEN_H * 3);
-    for &p in &frame.px {
+    write!(file, "P6\n{} {}\n255\n", w, h).map_err(|e| e.to_string())?;
+    let mut buf = Vec::with_capacity(w * h * 3);
+    for &p in px {
         buf.push(((p >> 16) & 0xFF) as u8);
         buf.push(((p >> 8) & 0xFF) as u8);
         buf.push((p & 0xFF) as u8);
@@ -476,6 +557,18 @@ pub fn window_mouse_to_logical(
     mouse_x: f32,
     mouse_y: f32,
 ) -> (i32, i32) {
+    window_mouse_to_logical_curved(win_w, win_h, mouse_x, mouse_y, 0.0)
+}
+
+/// Like [`window_mouse_to_logical`], but also undoes the CRT barrel
+/// curvature `k` so the pointer hits the control drawn under it.
+pub fn window_mouse_to_logical_curved(
+    win_w: usize,
+    win_h: usize,
+    mouse_x: f32,
+    mouse_y: f32,
+    k: f32,
+) -> (i32, i32) {
     if win_w == 0 || win_h == 0 || !mouse_x.is_finite() || !mouse_y.is_finite() {
         return (-1, -1);
     }
@@ -487,8 +580,15 @@ pub fn window_mouse_to_logical(
     let content_h = SCREEN_H as f32 * scale;
     let off_x = (win_w as f32 - content_w) / 2.0;
     let off_y = (win_h as f32 - content_h) / 2.0;
-    let lx = (mouse_x - off_x) / scale;
-    let ly = (mouse_y - off_y) / scale;
+    let mut lx = (mouse_x - off_x) / scale;
+    let mut ly = (mouse_y - off_y) / scale;
+    if k > 0.0 {
+        let u = lx / SCREEN_W as f32 * 2.0 - 1.0;
+        let v = ly / SCREEN_H as f32 * 2.0 - 1.0;
+        let (cu, cv) = crt::curve_point(k, u, v);
+        lx = (cu + 1.0) * 0.5 * SCREEN_W as f32;
+        ly = (cv + 1.0) * 0.5 * SCREEN_H as f32;
+    }
     if lx >= 0.0 && ly >= 0.0 && lx < SCREEN_W as f32 && ly < SCREEN_H as f32 {
         (lx.floor() as i32, ly.floor() as i32)
     } else {
@@ -525,5 +625,29 @@ mod tests {
         assert_eq!(window_mouse_to_logical(960, 540, 639.0, 539.0), (639, 539));
         // Degenerate size.
         assert_eq!(window_mouse_to_logical(0, 0, 1.0, 1.0), (-1, -1));
+    }
+
+    #[test]
+    fn curved_mouse_mapping_follows_crt_geometry() {
+        let k = crt::CrtSettings::preset(crt::CrtPreset::Arcade).curve_k();
+        assert!(k > 0.0);
+        // Screen centre and the middle of the left edge are unchanged.
+        assert_eq!(
+            window_mouse_to_logical_curved(1920, 1080, 960.0, 540.0, k),
+            (480, 270)
+        );
+        assert_eq!(
+            window_mouse_to_logical_curved(1920, 1080, 0.0, 540.0, k),
+            (0, 270)
+        );
+        // The extreme window corner is bezel, not the top-left UI pixel.
+        assert_eq!(
+            window_mouse_to_logical_curved(1920, 1080, 1.0, 1.0, k),
+            (-1, -1)
+        );
+        // Off-centre points are pushed outward like the picture is.
+        let (x, y) = window_mouse_to_logical_curved(1920, 1080, 200.0, 150.0, k);
+        let (fx, fy) = window_mouse_to_logical(1920, 1080, 200.0, 150.0);
+        assert!(x < fx && y < fy, "curved ({x},{y}) vs flat ({fx},{fy})");
     }
 }

@@ -8,7 +8,7 @@
 [![Documentation](https://img.shields.io/badge/docs-franticnick.github.io%2Floomtrak-blue.svg)](https://franticnick.github.io/loomtrak/)
 [![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version 0.6.2](https://img.shields.io/badge/version-0.6.2-informational.svg)](Cargo.toml)
-[![Tests: 135 passing](https://img.shields.io/badge/tests-135%20passing-brightgreen.svg)](#testing)
+[![Tests: 147 passing](https://img.shields.io/badge/tests-147%20passing-brightgreen.svg)](#testing)
 [![Release](https://img.shields.io/github/v/release/franticnick/loomtrak)](https://github.com/franticnick/loomtrak/releases)
 
 LoomTrak fuses the classic **FastTracker II (XM)** and **ProTracker (MOD)**
@@ -23,6 +23,12 @@ the app for the interactive **LoomTrak Academy** tutorial, or follow the
 [Quick start](#quick-start) below.
 
 ![LoomTrak playing the built-in Neon Circuit demo](assets/screenshots/playing.png)
+
+**New: CRT monitor mode and the Visualizer.** Press **`Ctrl+G`** for a
+curved, scanlined, glowing CRT tube, and **`Ctrl+K`** for per-channel
+oscilloscopes, an LED spectrum analyzer and a stereo vectorscope:
+
+![The VIS screen through the ARCADE CRT look](assets/screenshots/crt-arcade.jpg)
 
 **Full documentation site:** **[franticnick.github.io/loomtrak](https://franticnick.github.io/loomtrak/)** —
 including the complete [MIDI & Launchkey Mini MK3 guide](docs/MIDI_AND_LAUNCHKEY.md).
@@ -211,6 +217,24 @@ mode.
   confirmation, unsaved-changes prompt and editable Song Info
   (`I` — title, author/tracker, format, counts, engine, arranger overrides and
   estimated length).
+- **CRT monitor emulation (`Ctrl+G`)** — re-renders the VGA canvas at
+  1920×1080 through a CRT model: smooth **scanlines**, **barrel curvature**
+  with rounded tube corners and bezel, an **aperture-grille phosphor mask**,
+  **bloom/glow** with **phosphor persistence** (moving traces leave short
+  trails) and a **vignette**. `Ctrl+G` cycles **OFF → CLEAN → ARCADE**; the
+  VIS tab fine-tunes CURVE, SCAN, GLOW, MASK, VIGN and TRAIL (0–10 each). Mouse
+  clicks are mapped back through the curvature, so every control stays
+  clickable. Settings persist in `display.conf` (`~/.config/loomtrak/` on
+  Linux, `~/Library/Application Support/loomtrak/` on macOS,
+  `%APPDATA%\loomtrak\` on Windows). Rendering is table-driven and
+  multithreaded (about 4 ms a frame at 1080p on 4 cores); small windows use a
+  960×540 buffer automatically.
+- **Visualizer (`Ctrl+K` / `VIS` tab)** — zero-crossing-triggered
+  **oscilloscopes for every channel** (click one to mute it), a 40-band **LED
+  spectrum analyzer** (2048-point FFT, 30 Hz–18 kHz, falling peak caps), a
+  mid/side **stereo vectorscope** with a phase **correlation meter**, and the
+  CRT control panel. Click the deck's **SCOPE** box on any screen to flip it to
+  a mini spectrum.
 - **Built-in demo & learning** — the procedurally synthesized eight-channel
   *Neon Circuit* demo (all eight lanes populated in the startup view), the
   10-lesson in-app tutorial, the written [User Guide](docs/USER_GUIDE.md),
@@ -241,6 +265,8 @@ mode.
 | MANUAL tab: complete full-screen key reference | Orders, song settings, dual engine and export |
 | ![Audio Monitor & Limiter](assets/screenshots/audio-monitor.png) | ![Song Info](assets/screenshots/song-info.png) |
 | Audio Monitor & Limiter: DSP load, held peak, limiter ceiling and counters | Song Info: format, engine, counts and estimated length |
+| ![Visualizer](assets/screenshots/visualizer.png) | ![CRT ARCADE look](assets/screenshots/crt-arcade.jpg) |
+| Visualizer: channel scopes, spectrum, vectorscope and CRT controls | The same screen through the ARCADE CRT look |
 
 More screens are in [`assets/screenshots/`](assets/screenshots) (Lane Source
 picker, file dialogs and more).
@@ -298,7 +324,7 @@ picker, file dialogs and more).
 ```bash
 cargo build --release          # optimized binary at target/release/loomtrak
 cargo run --release            # build and launch immediately
-cargo test                     # 135 tests: 69 unit + 66 UI integration
+cargo test                     # 147 tests: 79 unit + 68 UI integration
 ```
 
 Release builds use thin LTO, one codegen unit, symbol stripping and
@@ -354,7 +380,9 @@ GUI options (mainly for testing and documentation):
 
 ```text
 --screenshot FILE.ppm    Render one screen to a binary PPM and exit (needs no display)
---screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial
+--screen NAME            pattern | instrument | sample | orders | arranger | jam | help | tutorial | vis
+--crt LOOK               off | clean | arcade — CRT look for this session; with --screenshot
+                         the PPM is written at 1920×1080 through the CRT
 --dialog NAME            open | save | project | export | import | message | confirm | prompt | fxassist | tools | soundlab | lanepicker | info | audio | help
 --mute-audio             Do not open an audio device
 --no-midi                Do not connect MIDI input ports
@@ -418,9 +446,12 @@ src/
     app.rs         Application state, dual-engine/file/Jam/pattern-block/Arranger/FX Assist/export operations
     input.rs       Keyboard/mouse state machine, keyjazz, selection/drag handling, Jam keys, dialogs
     render.rs      All screen drawing (including sidebar/panels) and hotspots
+    visualizer.rs  VIS screen: channel scopes, FFT spectrum, vectorscope, CRT panel
+    crt.rs         CRT post-process (scanlines, curvature, mask, glow, persistence)
+    prefs.rs       display.conf preferences (CRT look) in the platform config dir
     mod.rs         Argument parsing, headless screenshots, resizable minifb event loop, icon setup
 tests/
-  ui_tests.rs    66 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
+  ui_tests.rs    68 integration tests for editing, mouse block selection/header track select/edge auto-scroll, clipboard scopes, pattern tools, chords, Starter Kit, Sound Lab, sample-map paint/MAP ALL, instrument/sample workflow actions, envelope graph click/drag with shared ticks and right-click point delete, Launchkey mapping/LEDs, edit/record modes, live recording, global undo/redo history and labels, MIDI rescan/pattern WAV actions, transport, mixer volume/master controls, audio monitor/clipping counters/limiter settings, transparent lookahead limiter and smooth full-width play-row tint/follow scroll, alternating channel-lane shading and beat-row background bands, contextual F1/dialog help, dialogs, file I/O, Arranger, Jam, rendering
 docs/
   index.md                GitHub Pages home page (MkDocs Material)
   USER_GUIDE.md           Friendly walkthrough, workflow recipes and key reference
@@ -454,7 +485,7 @@ packaging/
 ## Testing
 
 ```bash
-cargo test          # 135 tests: 69 library unit tests + 66 UI integration tests
+cargo test          # 147 tests: 79 library unit tests + 68 UI integration tests
 cargo test --release
 cargo build --release
 ```
